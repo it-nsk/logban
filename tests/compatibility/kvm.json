@@ -4,13 +4,52 @@
     "cpu": 4,
     "memory": 4096
   },
-  "empty_check": "bookworm",
+  "parallel_os": 6,
+  "captcha_upgrade": {"image":"noble","argument":"--with-captcha"},
+  "custom_parser_check": "bookworm",
   "cache": "~/.cache/logban-kvm",
   "cpu": 2,
   "memory": 2048,
   "disk": "15G",
   "timeout": 900,
   "install_timeout": 600,
+  "firewall": {
+    "addresses": ["192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.4"],
+    "duration": 15,
+    "installer_args": "--firewall nftables",
+    "second_args": "--firewall iptables",
+    "backends": ["nftables", "iptables"],
+    "auto_args": "--firewall auto --auto-block",
+    "ipset_fixture": "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends iptables ipset nftables-"
+  },
+  "recovery_timeout": 15,
+  "monitoring": {
+    "timeout": 30,
+    "burst": 10,
+    "forbidden": "/lb-denied",
+    "missing": "/lb-missing"
+  },
+  "nginx": {
+    "timeout": 420,
+    "packages": {
+      "apt-get": "export DEBIAN_FRONTEND=noninteractive; apt-get -o Acquire::Retries=3 -o Acquire::http::No-Cache=true update -q && apt-get -o Acquire::Retries=3 install -y nginx",
+      "zypper": "zypper --non-interactive install nginx",
+      "dnf": "dnf -y install nginx",
+      "pacman": "pacman -Sy --noconfirm nginx"
+    },
+    "sites": [
+      {
+        "domain": "one.example.com",
+        "access": "access.log",
+        "format": "combined"
+      },
+      {
+        "domain": "two.example.com",
+        "access": "second.log",
+        "format": "lb_site"
+      }
+    ]
+  },
   "images": [
     {
       "group": "Ubuntu",
@@ -37,6 +76,7 @@
       "group": "Debian",
       "version": "11",
       "key": "bullseye",
+      "nginx_fallback": "DEBIAN_FRONTEND=noninteractive apt-get -y -t bullseye install nginx",
       "url": "https://cloud.debian.org/images/cloud/bullseye/latest/debian-11-genericcloud-amd64.qcow2",
       "checksum": "SHA512SUMS"
     },
