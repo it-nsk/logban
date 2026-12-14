@@ -1010,6 +1010,9 @@ else
                 log_source_args+=(--ssh-log-file "$ssh_log_file")
             elif ((ssh_discovery)); then
                 log_source_args+=(--discover-ssh)
+                if [[ "$log_source_help" == *allow-empty* ]]; then
+                    log_source_args+=(--allow-empty --skip-invalid)
+                fi
             fi
             echo "      Checking log access as ${service_user}"
             empty_inventory='{"log_sources":{}}'

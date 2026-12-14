@@ -42,6 +42,7 @@ func logSourcesCommand(args []string, input io.Reader, out, diagnostics io.Write
 	checkUser := flags.String("check-user", "logban", "require this account for the file access checks")
 	generateConfig := flags.Bool("generate-config", false, "emit a complete dry-run configuration")
 	skipInvalid := flags.Bool("skip-invalid", false, "skip invalid sources and paths hidden by the systemd service")
+	allowEmpty := flags.Bool("allow-empty", false, "start idle when automatic discovery finds no sources")
 	discoverSSH := flags.Bool("discover-ssh", false, "look for a readable system SSH log")
 	sshLogFile := flags.String("ssh-log-file", "", "use this SSH syslog file instead of the standard paths")
 	databasePath := flags.String("database-path", "", "override the SQLite path in the generated config")
@@ -54,6 +55,9 @@ func logSourcesCommand(args []string, input io.Reader, out, diagnostics io.Write
 	}
 	if flags.NArg() != 0 {
 		return errors.New("log-sources reads the discovery JSON from standard input")
+	}
+	if *allowEmpty && (!*generateConfig || !*discoverSSH || *sshLogFile != "") {
+		return errors.New("--allow-empty requires --generate-config --discover-ssh without --ssh-log-file")
 	}
 	if *databasePath != "" && (!*generateConfig || !filepath.IsAbs(*databasePath)) {
 		return errors.New("--database-path requires --generate-config and an absolute path")
@@ -177,7 +181,10 @@ func logSourcesCommand(args []string, input io.Reader, out, diagnostics io.Write
 		}
 	}
 	if len(checkedPaths) == 0 {
-		return errors.New("no usable log sources")
+		if !*allowEmpty {
+			return errors.New("no usable log sources")
+		}
+		fmt.Fprintln(diagnostics, "      [WARN] No usable sources. Monitoring paused until a source and rule are configured.")
 	}
 	slices.Sort(checkedPaths)
 	sources := namedLogSources(checkedPaths, byPath)

@@ -466,7 +466,7 @@ func parseLogSources(single string, named map[string]json.RawMessage) ([]LogSour
 		path := filepath.Clean(single)
 		return []LogSourceConfig{{ID: "default", Path: path, Paths: []string{path}, Format: LogFormatNginxCombined}}, nil
 	}
-	if len(named) == 0 {
+	if named == nil {
 		return nil, fmt.Errorf("log_file or log_sources is required")
 	}
 	result := make([]LogSourceConfig, 0, len(named))
@@ -495,6 +495,9 @@ func parseLogSources(single string, named map[string]json.RawMessage) ([]LogSour
 			if !found {
 				paths = append([]string{source.Path}, paths...)
 			}
+		}
+		if len(paths) == 0 {
+			return nil, fmt.Errorf("log_sources[%q]: missing file path", id)
 		}
 		if source.Path == "" {
 			source.Path = paths[0]
@@ -564,7 +567,8 @@ func parseEngine(data json.RawMessage, sources []LogSourceConfig) (EngineConfig,
 	if err := decoder.Decode(&raw); err != nil {
 		return EngineConfig{}, fmt.Errorf("decode engine: %w", err)
 	}
-	if len(raw.Rules) == 0 {
+	// Only an explicit empty source map and an explicit empty rule list mean standby.
+	if len(raw.Rules) == 0 && (len(sources) != 0 || raw.Rules == nil) {
 		return EngineConfig{}, fmt.Errorf("engine.rules must contain at least one rule")
 	}
 	result := EngineConfig{Rules: make([]RuleConfig, 0, len(raw.Rules)), IgnoreIPs: make([]string, 0, len(raw.IgnoreIPs))}

@@ -44,6 +44,9 @@ func installSummaryCommand(args []string, out io.Writer) error {
 	fmt.Fprintf(out, "  Protection mode: %s\n", mode)
 	fmt.Fprintf(out, "  Database:        %s\n", terminalText(cfg.DatabasePath))
 	fmt.Fprintf(out, "\n  Log sources (%d)\n", len(cfg.LogSources))
+	if len(cfg.LogSources) == 0 {
+		fmt.Fprintln(out, "    WARNING: No log sources. Monitoring is paused. Add a source and enable a rule.")
+	}
 	for _, source := range cfg.LogSources {
 		fmt.Fprintf(out, "    %s (%s)\n", terminalText(source.ID), source.Format)
 		for _, path := range source.Paths {

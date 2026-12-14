@@ -568,7 +568,7 @@ func (s *Service) Save(update Update) (Document, error) {
 		}
 		deleteSet[id] = true
 	}
-	if len(rules)-len(deleteSet)+len(update.AddRules) < 1 {
+	if len(rules)-len(deleteSet)+len(update.AddRules) < 1 && len(knownSources) > 0 {
 		return Document{}, fmt.Errorf("at least one rule must remain")
 	}
 	for _, added := range update.AddRules {

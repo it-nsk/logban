@@ -371,7 +371,10 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) (runErr erro
 		}
 	}
 	if len(followers) == 0 {
-		return fmt.Errorf("no enabled rules")
+		if opts.Once {
+			return fmt.Errorf("no enabled rules")
+		}
+		logger.Warn("No active log sources; monitoring is paused. Add a source and enable a rule.")
 	}
 
 	readerCtx, cancelReader := context.WithCancel(ctx)
@@ -532,12 +535,19 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) (runErr erro
 	}
 	var processingError error
 	readersRemaining := len(followers)
+	var idleDone <-chan struct{}
+	if readersRemaining == 0 {
+		idleDone = ctx.Done()
+	}
 readLoop:
 	for {
-		if readersRemaining == 0 && len(lines) == 0 {
+		// An idle daemon must still serve the configuration socket and accept its first rule.
+		if len(followers) > 0 && readersRemaining == 0 && len(lines) == 0 {
 			break
 		}
 		select {
+		case <-idleDone:
+			break readLoop
 		case line := <-lines:
 			statistics.linesRead++
 			if opts.PrintLines {
