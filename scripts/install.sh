@@ -245,16 +245,11 @@ print_install_summary() {
   Docker log paths (Compose example)
     Nginx container: /var/log/nginx/{access.log,error.log}
     Linux host:      /srv/logban/nginx-logs/{access.log,error.log}
-    LogBan container: /logs/nginx/{access.log,error.log} (read-only)
 
     LogBan on the host reads /etc/logban/config.json. On first install,
     discovery runs nginx -T on the host. For a container access log, pass
     --log-file /srv/logban/nginx-logs/access.log. For both logs, use --no-start,
     set log_sources to the host paths, then rerun without --no-start.
-
-    LogBan in Docker starts directly from Compose. Compose mounts
-    examples/docker-nginx-host/logban.container.json at /etc/logban/config.json.
-    Set log_sources to the paths under /logs/nginx in that config.
 EOF
     fi
 }

@@ -114,7 +114,7 @@ LogBan, используйте существующую учётную запи�
 - [Конфигурация и режимы защиты](docs/configuration.md) — параметры JSON и действия правил.
 - [CAPTCHA и soft-block (экспериментальная функция)](docs/captcha.md) — подключение HTTPS-сайта и проверка защиты.
 - [Firewall-блокировки](docs/firewall.md) — безопасное включение nftables или iptables.
-- [Docker](docs/docker.md) — LogBan на хосте или в Compose рядом с Nginx.
+- [Docker](docs/docker.md) — LogBan на Linux-хосте читает журналы Nginx из Docker через bind mount.
 - [Анализ исторических журналов](docs/history.md) — импорт архивов и просмотр результатов.
 - [Обслуживание и диагностика](docs/maintenance.md) — службы, обновление и устранение проблем.
 - [Данные и пути службы](docs/runtime.md) — конфигурация, базы и системные службы.

@@ -13,6 +13,7 @@ services:
       timeout: 1s
       retries: 10
 
+  # Experimental only. Unsupported, untested and not recommended for production.
   logban:
     profiles: ["container-logban"]
     platform: linux/amd64

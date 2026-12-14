@@ -13,7 +13,7 @@
 - [Конфигурация и режимы защиты](configuration.md) — параметры JSON и действия правил.
 - [CAPTCHA и soft-block (экспериментальная функция)](captcha.md) — подготовка HTTPS-сайта, подключение Nginx,
   проверка и откат.
-- [Docker](docker.md) — два варианта размещения и подключение журналов.
+- [Docker](docker.md) — LogBan на Linux-хосте читает журналы Nginx из Docker через bind mount.
 - [Firewall-блокировки](firewall.md) — безопасный переход от наблюдения к
   nftables или iptables.
 - [Обслуживание и устранение проблем](maintenance.md) — журналы службы, обновление,
