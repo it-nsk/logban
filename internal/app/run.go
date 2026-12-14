@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/netip"
 	"os"
 	"os/user"
@@ -324,7 +325,9 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) (runErr erro
 			return fmt.Errorf("open web statistics reader: %w", err)
 		}
 		defer webReader.Close()
+		ready := make(chan struct{})
 		service := &webcontrol.Service{
+			Ready:           ready,
 			Config:          &configservice.Service{Path: opts.Config},
 			LogFileOverride: opts.LogFile,
 			Stats:           webReader,
@@ -348,6 +351,19 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) (runErr erro
 		go func() {
 			localErrors <- webcontrol.Serve(localCtx, opts.WebSocketPath, service)
 		}()
+		// A refused socket must fail startup instead of hanging until systemd
+		// times out. The deferred shutdown waits only for unconsumed results.
+		select {
+		case <-ready:
+		case err := <-localErrors:
+			localServers--
+			if err == nil {
+				return errors.New("local API stopped during startup")
+			}
+			return fmt.Errorf("local API startup: %w", err)
+		case <-localCtx.Done():
+			return localCtx.Err()
+		}
 	}
 	if softFeedEnabled {
 		localServers++
@@ -419,6 +435,19 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) (runErr erro
 			sources[source.ID] = map[string]string{"path": source.Path, "format": source.Format}
 		}
 		logAttributes = append([]any{"log_sources", sources}, logAttributes...)
+	}
+	// Type=notify makes systemctl restart wait for the control socket and
+	// all configured log sources. Standalone runs have no notification socket.
+	if socket := os.Getenv("NOTIFY_SOCKET"); socket != "" {
+		conn, err := net.DialUnix("unixgram", nil, &net.UnixAddr{Name: socket, Net: "unixgram"})
+		if err != nil {
+			return fmt.Errorf("connect to systemd notification socket: %w", err)
+		}
+		_, err = conn.Write([]byte("READY=1"))
+		_ = conn.Close()
+		if err != nil {
+			return fmt.Errorf("notify systemd of readiness: %w", err)
+		}
 	}
 	logger.Info("service started", logAttributes...)
 	statistics := runStatistics{}

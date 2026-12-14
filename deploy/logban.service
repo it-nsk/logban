@@ -3,7 +3,7 @@ Description=LogBan access log analyzer
 After=local-fs.target nftables.service iptables.service
 
 [Service]
-Type=simple
+Type=notify
 User=logban
 Group=logban
 SupplementaryGroups=systemd-journal

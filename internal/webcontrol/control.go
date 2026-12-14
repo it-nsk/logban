@@ -40,6 +40,8 @@ type ConfigState struct {
 }
 
 type Service struct {
+	// Ready closes once the listener has its final permissions and can accept clients.
+	Ready           chan<- struct{}
 	Config          *configservice.Service
 	LogFileOverride string
 	Stats           *storage.Reader
@@ -285,6 +287,9 @@ func Serve(ctx context.Context, path string, service *Service) error {
 	server := &http.Server{Handler: service.handler(), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, MaxHeaderBytes: 8 << 10}
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(listener) }()
+	if service.Ready != nil {
+		close(service.Ready)
+	}
 	select {
 	case <-ctx.Done():
 		shutdown, cancel := context.WithTimeout(context.Background(), 3*time.Second)
