@@ -262,7 +262,7 @@ ensure_dependencies() {
     if [[ -z "${missing[0]-}" ]]; then
         return 0
     fi
-    for manager in apt-get dnf yum; do
+    for manager in apt-get dnf yum pacman zypper; do
         if command -v "$manager" >/dev/null; then
             break
         fi
@@ -274,8 +274,15 @@ ensure_dependencies() {
         DEBIAN_FRONTEND=noninteractive apt-get update ||
             fail "apt-get update failed; check the package repositories, install ${packages[*]}, then rerun the installer"
     fi
-    DEBIAN_FRONTEND=noninteractive "$manager" install -y "${packages[@]}" ||
-        fail "could not install ${packages[*]}; run 'sudo $manager install -y ${packages[*]}' and rerun the installer"
+    local -a install_cmd
+    case "$manager" in
+        # Avoid refreshing only the sync database or upgrading the entire Arch host.
+        pacman) install_cmd=(pacman -S --needed --noconfirm) ;;
+        zypper) install_cmd=(zypper --non-interactive install) ;;
+        *) install_cmd=("$manager" install -y) ;;
+    esac
+    DEBIAN_FRONTEND=noninteractive "${install_cmd[@]}" "${packages[@]}" ||
+        fail "could not install ${packages[*]}; run 'sudo ${install_cmd[*]} ${packages[*]}' and rerun the installer"
     for name in "${missing[@]}"; do
         command -v "$name" >/dev/null ||
             fail "missing command '$name' after package installation; install the package providing '$name' and rerun the installer"
