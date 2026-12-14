@@ -130,7 +130,7 @@ def expanded(directives, files, config_dir, stack):
             yield directive
             continue
         include = directive.words[1]
-        pattern = os.path.join(config_dir, include)
+        pattern = os.path.normpath(os.path.join(config_dir, include))
         if any(char in include for char in "*?["):
             paths = sorted(path for path in files if glob_matches(path, pattern))
         elif pattern in files:
@@ -165,7 +165,7 @@ def file_target(value, prefix, kind, format_name=None):
         return None
     if kind != "error" and "$" in value:
         return None
-    path = os.path.join(prefix, value)
+    path = os.path.normpath(os.path.join(prefix, value))
     if os.path.normpath(path).startswith(("/dev/", "/proc/")):
         return None
     return path, (kind, format_name)
@@ -191,7 +191,7 @@ def effective_logs(directives, inherited, prefix):
 
 
 def inventory(contents, prefix, access_default, error_default):
-    files = {path: parse_file(path, body) for path, body in contents.items()}
+    files = {os.path.normpath(path): parse_file(path, body) for path, body in contents.items()}
     root = next(iter(files))
     config_dir = os.path.dirname(root)
 
@@ -200,7 +200,12 @@ def inventory(contents, prefix, access_default, error_default):
 
     def collect(directives, inherited, paths):
         logs = effective_logs(directives, inherited, prefix)
-        for target in logs[0] + logs[1]:
+        # Multiple access_log directives in the same scope duplicate requests.
+        # Keep declaration order across include boundaries. A location can
+        # override its parent, so make this choice per effective context.
+        access = [target for target in logs[0] if target and target[1][0] == "access"]
+        preferred = next((t for t in access if t[1][1] == "combined"), None)
+        for target in ([preferred] if preferred else access[:1]) + logs[1]:
             if target is not None:
                 path, encoding = target
                 encodings[path].add(encoding)
@@ -249,7 +254,15 @@ def inventory(contents, prefix, access_default, error_default):
         elif kind == "access" and name in formats:
             sources[path] = {"format": "nginx_custom", "log_format": formats[name]}
 
+    # Do not attach a domain to a common error_log when building the
+    # access map. Aliases and HTTP/HTTPS vhosts may share a physical log.
+    access_map = {
+        domain: sorted(path for path in paths if path in sources
+                       and sources[path]["format"] != "nginx_error")
+        for domain, paths in sorted(domains.items())
+    }
     return {
+        "domain_access_logs": access_map,
         "domains": {
             domain: sorted(paths.intersection(sources))
             for domain, paths in sorted(domains.items())
@@ -278,7 +291,7 @@ def check_context(items):
 
 def captcha_locations(contents):
     root_path = next(iter(contents))
-    files = {path: parse_file(path, body) for path, body in contents.items()}
+    files = {os.path.normpath(path): parse_file(path, body) for path, body in contents.items()}
     root = files[root_path]
     http = one(root, "http")
     http_items = list(expanded(http.children, files, os.path.dirname(root_path), ()))
@@ -334,7 +347,7 @@ def active_https_servers(contents, hostname):
     if not re.fullmatch(HOSTNAME, hostname):
         raise ValueError("expected an exact hostname")
     root_path = next(iter(contents))
-    files = {path: parse_file(path, body) for path, body in contents.items()}
+    files = {os.path.normpath(path): parse_file(path, body) for path, body in contents.items()}
     http = one(files[root_path], "http")
     active = list(expanded(http.children, files, os.path.dirname(root_path), ()))
     matches = []
@@ -388,7 +401,7 @@ def plan_existing_site(contents, hostname, snippets, site_id, source_id, log_pat
     check_context([item for item in server.children
                    if item.words != ["include", server_include]])
     root_path = next(iter(contents))
-    files = {path: parse_file(path, body) for path, body in contents.items()}
+    files = {os.path.normpath(path): parse_file(path, body) for path, body in contents.items()}
     http = one(files[root_path], "http")
     http_items = list(expanded(http.children, files, os.path.dirname(root_path), ()))
     check_context(http_items)
@@ -832,9 +845,16 @@ def main():
         command.extend(["-p", args.prefix])
 
     try:
-        result = subprocess.run(
-            command, check=True, capture_output=True, text=True, errors="surrogateescape"
-        )
+        # Older packaged Nginx rejects -e. Retry only that specific error,
+        # preserving -c/-p and any actual configuration or permission failure.
+        options = dict(check=True, capture_output=True, text=True, errors="surrogateescape")
+        try:
+            result = subprocess.run(command, **options)
+        except subprocess.CalledProcessError as error:
+            if 'invalid option: "e"' not in (error.stderr or ''):
+                raise
+            del command[2:4]
+            result = subprocess.run(command, **options)
         files = config_files(result.stdout)
         if args.connect_all:
             with open(args.logban_config) as source:

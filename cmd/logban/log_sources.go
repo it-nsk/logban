@@ -27,7 +27,8 @@ type discoveredLog struct {
 }
 
 type checkedLogSource struct {
-	Path string `json:"path,omitempty"`
+	Path    string   `json:"path,omitempty"`
+	Domains []string `json:"domains,omitempty"`
 	discoveredLog
 }
 
@@ -75,7 +76,8 @@ func logSourcesCommand(args []string, input io.Reader, out, diagnostics io.Write
 	}
 
 	var inventory struct {
-		LogSources map[string]discoveredLog `json:"log_sources"`
+		LogSources       map[string]discoveredLog `json:"log_sources"`
+		DomainAccessLogs map[string][]string      `json:"domain_access_logs"`
 	}
 	decoder := json.NewDecoder(input)
 	if err := decoder.Decode(&inventory); err != nil {
@@ -193,6 +195,21 @@ func logSourcesCommand(args []string, input io.Reader, out, diagnostics io.Write
 	}
 	slices.Sort(checkedPaths)
 	sources := namedLogSources(checkedPaths, byPath)
+	// Preserve the vhost mapping only for files accepted by the access
+	// checks. A shared file still gets one reader and one starter rule.
+	domains := make(map[string][]string)
+	for host, paths := range inventory.DomainAccessLogs {
+		for _, path := range paths {
+			clean := filepath.Clean(path)
+			domains[clean] = append(domains[clean], host)
+		}
+	}
+	for id, source := range sources {
+		names := domains[source.Path]
+		slices.Sort(names)
+		source.Domains = slices.Compact(names)
+		sources[id] = source
+	}
 	if journal {
 		sources["system-journal"] = checkedLogSource{discoveredLog: discoveredLog{Format: parser.FormatJournal}}
 	}

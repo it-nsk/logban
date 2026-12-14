@@ -64,6 +64,7 @@ type Document struct {
 	Actions           []config.CustomActionConfig `json:"actions"`
 }
 type Source struct {
+	Domains   []string `json:"domains,omitempty"`
 	ID        string `json:"id"`
 	Path      string `json:"path"`
 	Format    string `json:"format"`
@@ -200,7 +201,7 @@ func document(data []byte) (Document, error) {
 		d.Rules = append(d.Rules, Rule{ID: r.ID, Enabled: r.Enabled, Type: r.Type, Action: r.Action, Command: r.Command, BlockDuration: blockDuration, RepeatBlockMultiplier: r.RepeatBlockMultiplier, RepeatBlockMaxDuration: repeatMax, LogSource: r.LogSource, PathRegex: r.PathRegex, QueryRegex: r.QueryRegex, Statuses: r.Statuses, Methods: r.Methods, UniqueBy: r.UniqueBy, GroupBy: r.GroupBy, Window: r.Window.String(), Threshold: r.Threshold, IgnoreIPs: ips})
 	}
 	for _, v := range cfg.LogSources {
-		d.Sources = append(d.Sources, Source{ID: v.ID, Path: v.Path, Format: v.Format, LogFormat: v.LogFormat})
+		d.Sources = append(d.Sources, Source{Domains: v.Domains, ID: v.ID, Path: v.Path, Format: v.Format, LogFormat: v.LogFormat})
 	}
 	return d, nil
 }

@@ -296,12 +296,30 @@ grant_nginx_log_access() {
         "$dir/access.log"|"$dir/error.log") ;;
         *) return 0 ;;
     esac
-    # Adjust only the stock log directory. A symlink or an operator-managed
-    # directory must be configured by its owner.
-    [[ -d "$dir" && "$(cd -P -- "$dir" && pwd)" == "$dir" &&
-        "$(stat -c '%u' "$dir")" == 0 ]] || return 0
+    [[ -d "$dir" && "$(cd -P -- "$dir" && pwd)" == "$dir" ]] || return 0
+    if [[ "$(stat -c '%u' "$dir")" != 0 ]]; then
+        # Leap ships a private nginx-owned directory with readable logs.
+        # Grant directory access only for the package layout. Never follow or
+        # change entries controlled by the Nginx worker as root.
+        if [[ -f /etc/os-release ]] && grep -Eq '^ID="?opensuse-leap"?$' /etc/os-release &&
+            [[ "$(stat -c '%U:%G:%a' "$dir")" == nginx:nginx:750 ]]; then
+            ensure_dependencies setfacl
+            setfacl -n -m "u:$service_user:r-x" "$dir" ||
+                fail "could not grant $service_user read/watch access on $dir"
+        fi
+        return 0
+    fi
     if [[ -L "$path" || ( -e "$path" && ! -f "$path" ) ]]; then
         return 0
+    fi
+    # Some distribution tmpfiles rules reapply 0711 on boot, masking the
+    # read bit required by inotify even though the named ACL is still present.
+    # Limit the fix to this stock layout and leave administrator files intact.
+    local acl_file=/etc/tmpfiles.d/zz-logban-nginx.conf
+    if grep -Eq '^[dDzZ][+!~-]*[[:space:]]+/var/log/nginx/?[[:space:]]+0?711[[:space:]]' /usr/lib/tmpfiles.d/*.conf 2>/dev/null &&
+        [[ ! -e "$acl_file" && ! -L "$acl_file" ]]; then
+        mkdir -p /etc/tmpfiles.d
+        printf 'a+ /var/log/nginx - - - - u:%s:r-x,m::r-x\n' "$service_user" > "$acl_file"
     fi
     if [[ ! -f /etc/almalinux-release ]] &&
         runuser -u "$service_user" -- test -r "$dir" &&
@@ -1007,7 +1025,7 @@ fi
 
 inventory=""
 if [[ -e "$config_path" || -L "$config_path" ]]; then
-    if [[ -z "$configured_log" && -f /etc/almalinux-release && -d /var/log/nginx && -s "$config_path" ]]; then
+    if [[ -z "$configured_log" && -d /var/log/nginx && -s "$config_path" ]]; then
         grant_nginx_logs_from_json "$config_path" config
     fi
     chown root:"$service_group" "$config_path"

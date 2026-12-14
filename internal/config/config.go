@@ -100,6 +100,7 @@ type SiteConfig struct {
 }
 
 type LogSourceConfig struct {
+	Domains        []string                `json:"domains,omitempty"`
 	JournalParsers []parser.JournalPattern `json:"journal_parsers,omitempty"`
 	ID             string `json:"-"`
 	Path           string `json:"path"`
