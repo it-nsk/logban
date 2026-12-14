@@ -79,11 +79,11 @@ func TestIPTablesInitializeUsesOnlyTaggedRules(t *testing.T) {
 	if err := backend.Initialize(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(commands) != 18 {
-		t.Fatalf("commands = %d, want 18: %#v", len(commands), commands)
+	if len(commands) != 22 {
+		t.Fatalf("commands = %d, want 22: %#v", len(commands), commands)
 	}
 	for _, command := range commands {
-		if command[0] != "ipset-test" {
+		if command[0] != "ipset-test" && command[1] != "-S" {
 			found := false
 			for _, value := range command {
 				if value == ipTablesComment {
@@ -103,5 +103,34 @@ func TestIPTablesRemoveTreatsAbsentAddressAsSuccess(t *testing.T) {
 	}}
 	if result := backend.Remove(context.Background(), netip.MustParseAddr("192.0.2.10")); result.Status != StatusAlreadyAbsent {
 		t.Fatalf("result = %#v", result)
+	}
+}
+
+func TestIPTablesRetiresOnlyObsoleteOwnedPorts(t *testing.T) {
+	const prefix = "-A INPUT -p tcp -m set --match-set antiddos_blocked_ipv4 src -m tcp --dport "
+	const suffix = ` -m comment --comment "antiddos-managed" -j DROP`
+	stale := prefix + "443" + suffix
+	listing := strings.Join([]string{
+		stale, prefix + "80" + suffix, strings.Replace(stale, "antiddos-managed", "other", 1),
+		strings.Replace(stale, IPSetIPv4, "foreign", 1), strings.Replace(stale, "INPUT", "OUTPUT", 1),
+		strings.Replace(stale, "-j DROP", "-j ACCEPT", 1),
+	}, "\n")
+	var deleted [][]string
+	backend := IPTables{BlockTCPPorts: []uint16{80}, run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		if args[0] == "-S" {
+			return []byte(listing), nil
+		}
+		if args[0] == "-D" {
+			deleted = append(deleted, args)
+		}
+		return nil, nil
+	}}
+	if err := backend.Initialize(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	old := IPTables{BlockTCPPorts: []uint16{443}}
+	want := append([]string{"-D", "INPUT"}, old.rules(IPSetIPv4)[0]...)
+	if !reflect.DeepEqual(deleted, [][]string{want}) {
+		t.Fatalf("unexpected deletions: %q", deleted)
 	}
 }

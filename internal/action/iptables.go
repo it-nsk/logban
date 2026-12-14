@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/netip"
 	"os/exec"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -177,6 +179,48 @@ func (iptables *IPTables) Initialize(ctx context.Context) error {
 					return commandError("install iptables rule in "+chain, err, output)
 				}
 			}
+			// Add replacements before removing obsolete matches so existing
+			// leases remain enforced on all ports still in scope.
+			if err := iptables.removeStaleRules(ctx, table.binary, chain, table.set); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// Match only the exact rules emitted by LogBan. iptables -S may quote
+// comments and prints the implicit TCP match explicitly. Never delete by
+// line number, since an unrelated writer can reorder the chain.
+var managedIPTablesRule = regexp.MustCompile(`^-A (INPUT|FORWARD) (-p tcp )?-m set --match-set (\w+) src( -m tcp --dport ([0-9]+))? -m comment --comment ("?` + ipTablesComment + `"?) -j DROP$`)
+
+func (iptables *IPTables) removeStaleRules(ctx context.Context, binary, chain, set string) error {
+	output, err := iptables.command(ctx, binary, "-S", chain)
+	if err != nil {
+		return commandError("list iptables rules in "+chain, err, output)
+	}
+	for _, line := range strings.Split(string(output), "\n") {
+		match := managedIPTablesRule.FindStringSubmatch(line)
+		if match == nil || match[1] != chain || match[3] != set || (match[2] == "") != (match[5] == "") {
+			continue
+		}
+		// An empty port list means all traffic. A port-specific rule
+		// must be retired on a switch to all traffic and vice versa.
+		old := IPTables{}
+		if match[5] == "" {
+			if len(iptables.BlockTCPPorts) == 0 {
+				continue
+			}
+		} else {
+			port, err := strconv.ParseUint(match[5], 10, 16)
+			if err != nil || port == 0 || slices.Contains(iptables.BlockTCPPorts, uint16(port)) {
+				continue
+			}
+			old.BlockTCPPorts = []uint16{uint16(port)}
+		}
+		args := append([]string{"-D", chain}, old.rules(set)[0]...)
+		if out, err := iptables.command(ctx, binary, args...); err != nil {
+			return commandError("remove stale iptables rule in "+chain, err, out)
 		}
 	}
 	return nil
