@@ -135,7 +135,7 @@ fi
 command -v nginx >/dev/null && systemctl is-active --quiet nginx.service ||
     fail "start Nginx before setting up HTTPS"
 systemctl is-active --quiet logban-web.service ||
-    fail "install and start LogBan with --web first"
+    fail "install and start LogBan with --with-web first"
 [[ -d /etc/nginx/conf.d ]] || fail "missing Nginx configuration directory /etc/nginx/conf.d"
 default_port=17002
 if [[ -f "$site" ]] && grep -Fxq "$marker" "$site"; then

@@ -115,7 +115,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 # Install the current checkout first. The installer preserves config, keys and users.
-bash "$repo_root/scripts/install.sh" --local --soft-block >"$out_dir/install.log" 2>&1
+bash "$repo_root/scripts/install.sh" --local --with-captcha >"$out_dir/install.log" 2>&1
 
 site_id=$(jq -r '.soft_block.sites | keys | if length == 1 then .[0] else empty end' "$config_file")
 [[ -n "$site_id" ]] || fail "the soak requires exactly one configured soft_block site"

@@ -1,5 +1,11 @@
 # Настроить CAPTCHA для HTTPS-сайта
 
+**Экспериментальная функция.** По умолчанию CAPTCHA не устанавливается. Добавьте `--with-captcha` для установки службы. Подключение к Nginx выполняется отдельно.
+
+> **Предупреждение.** Автонастройка Nginx через `--setup-captcha-nginx` экспериментальная.
+> Установщик выводит `WARNING` перед началом работы, может изменить конфигурацию
+> Nginx и применить её. Заранее сделайте резервную копию.
+
 Это руководство подключает CAPTCHA (soft-block) к выбранному сайту Nginx. При
 срабатывании правила запрос проходит локальную ALTCHA-проверку. После успеха
 браузер получает подписанную cookie допуска. Решение soft-block относится к
@@ -83,7 +89,7 @@ includes, проверьте `nginx -t` и примените изменения
 установите компоненты, не разрешая установщику менять активный Nginx:
 
 ```sh
-sh -c "$(curl -fsSL https://github.com/it-nsk/logban/releases/latest/download/bootstrap.sh)" logban-install --web --soft-block --skip-captcha-nginx-setup
+sh -c "$(curl -fsSL https://github.com/it-nsk/logban/releases/latest/download/bootstrap.sh)" logban-install --with-web --with-captcha
 ```
 
 Откройте `/etc/logban/config.json` и добавьте необходимые параметры в
@@ -263,7 +269,7 @@ sudo systemctl restart logban
 # Укажите фактический каталог, показанный командой nginx-snippet
 sudo rm -r /etc/nginx/snippets/logban-main
 # Выполните из checkout текущей ветки `dev` после отключения всех сайтов
-sudo bash scripts/install.sh --disable-soft-block --confirm-nginx-detached
+sudo bash scripts/install.sh --remove-captcha --confirm-nginx-detached
 ```
 
 Если нужен только откат Nginx после неудачной проверки, восстановите backup,

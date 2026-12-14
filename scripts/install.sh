@@ -34,8 +34,9 @@ log_file_override=""
 ssh_log_file=""
 release_version="latest"
 start_service=1
-skip_captcha_nginx_setup=0
 install_web=0
+firewall=auto
+auto_block=0
 install_soft_block=0
 auto_captcha=0
 captcha_prepared=0
@@ -60,26 +61,45 @@ Usage: sudo ./scripts/install.sh [OPTIONS]
 
 Install a verified release or a locally built checkout as systemd services.
 
-Options:
+Installation:
+  --with-web            Install the web management panel and create the initial admin on first install
+  --version TAG    Install this release instead of the latest published release
+  --local          Use the built binary and deploy files from this checkout (development only)
+  --no-start       Install files without enabling or starting the service
+
+Log sources:
   --log-file PATH  Use a single Nginx combined log instead of first-install detection
   --ssh-log-file PATH  Use this SSH syslog file on first install
-  --version TAG    Install this release instead of the latest published release
-  --no-start       Install files without enabling or starting the service
-  --skip-captcha-nginx-setup  Skip automatic CAPTCHA integration with Nginx (default)
-  --setup-captcha-nginx    Try to configure CAPTCHA on a supported Nginx site
-  --web            Install the web management panel and create the initial admin on first install
+
+Firewall:
+  --auto-block     Enable real blocking for newly detected rules (default: observe)
+  --firewall MODE  Prepare auto (default), nftables or iptables with ipset. Does not enable blocking.
+
+Experimental CAPTCHA:
+  --with-captcha   Install the experimental CAPTCHA checker (off by default)
+  --setup-captcha-nginx    Install experimental CAPTCHA and try to connect it to Nginx
+
+Diagnostics and help:
   --registration-preview  Preview registration without installing or sending data
-  --soft-block     Install the checker explicitly (also included by supported Quick Start installs)
-  --disable-soft-block  Stop and remove the challenge checker unit
-  --confirm-nginx-detached  Confirm all generated Nginx includes were removed and Nginx was reloaded
-  --migrate-from-nftables  Offline removal of the validated legacy nftables table when switching to soft-block
-  --local          Use the built binary and deploy files from this checkout (development only)
   -h, --help       Show this help
+  --help-maintenance  Show CAPTCHA removal and migration options
 
 Existing /etc/logban/config.json and SQLite data are preserved.
-Fresh installations look for a readable SSH syslog file and detect Nginx logs
-when Nginx and Python 3 are available.
+Fresh installations prefer journald for SSH, then try readable syslog files.
+Nginx discovery requires Nginx and Python 3. New rules observe by default.
 The installer attempts to install missing prerequisites using the system package manager.
+EOF
+}
+
+maintenance_usage() {
+    cat <<'EOF'
+Maintenance:
+  --remove-captcha --confirm-nginx-detached
+      Stop and remove the CAPTCHA service after disconnecting its Nginx
+      includes and reloading Nginx. Keys and configuration are preserved.
+  --with-captcha --migrate-from-nftables
+      Stop LogBan and remove its validated legacy nftables table offline
+      when migrating to CAPTCHA.
 EOF
 }
 
@@ -243,6 +263,7 @@ package_for_command() {
     case "$1" in
         setfacl|getfacl) echo acl ;;
         nft) echo nftables ;;
+        modprobe) echo kmod ;;
         runuser|setpriv) echo util-linux ;;
         *) echo "$1" ;;
     esac
@@ -287,6 +308,49 @@ ensure_dependencies() {
         command -v "$name" >/dev/null ||
             fail "missing command '$name' after package installation; install the package providing '$name' and rerun the installer"
     done
+}
+
+# Probe the running kernel as well as userspace. Never add a table or
+# change live rules while deciding which backend can be used.
+nft_ready() {
+    command -v nft >/dev/null && nft -c "add table inet logban_probe_$$" >/dev/null 2>&1
+}
+
+iptables_ready() {
+    local tool
+    for tool in iptables ip6tables ipset; do
+        command -v "$tool" >/dev/null || return 1
+    done
+    if command -v modprobe >/dev/null; then
+        modprobe -n ip_set_hash_ip && modprobe -n xt_set || return 1
+    fi
+    ipset list -n >/dev/null && iptables -S INPUT >/dev/null && ip6tables -S INPUT >/dev/null
+}
+
+prepare_iptables() {
+    local modules module
+    # EL minimal images may lack ipset modules. Match the booted kernel.
+    if command -v dnf >/dev/null; then
+        ensure_dependencies modprobe
+        if ! modprobe -n ip_set_hash_ip || ! modprobe -n xt_set; then
+            modules="kernel-modules-extra-$(uname -r)"
+            dnf -q list --available "$modules" >/dev/null ||
+                fail "$modules unavailable; boot a kernel with matching modules or use --firewall auto"
+            dnf install -y "$modules" ||
+                fail "install $modules for the running kernel or boot a kernel with matching modules, then retry"
+        fi
+        if ! command -v iptables >/dev/null || ! command -v ip6tables >/dev/null; then
+            dnf install -y iptables-nft || fail "install iptables and ip6tables for this distribution"
+        fi
+    fi
+    ensure_dependencies iptables ipset
+    command -v ip6tables >/dev/null || fail "install the package providing ip6tables"
+    if command -v modprobe >/dev/null; then
+        for module in ip_set_hash_ip xt_set; do
+            modprobe "$module" || fail "cannot load $module for $(uname -r); check matching kernel modules"
+        done
+    fi
+    iptables_ready || fail "iptables/ipset is not usable on the running kernel"
 }
 
 grant_nginx_log_access() {
@@ -603,7 +667,19 @@ while (($# > 0)); do
             release_version="$2"
             shift 2
             ;;
-        --web)
+        --auto-block)
+            auto_block=1
+            shift
+            ;;
+        --firewall)
+            (($# >= 2)) || fail "--firewall requires auto, nftables or iptables"
+            case "$2" in
+                auto|nftables|iptables) firewall="$2" ;;
+                *) fail "--firewall requires auto, nftables or iptables" ;;
+            esac
+            shift 2
+            ;;
+        --with-web)
             install_web=1
             shift
             ;;
@@ -611,11 +687,11 @@ while (($# > 0)); do
             registration_preview_only=1
             shift
             ;;
-        --soft-block)
+        --with-captcha)
             install_soft_block=1
             shift
             ;;
-        --disable-soft-block)
+        --remove-captcha)
             disable_soft_block=1
             shift
             ;;
@@ -635,9 +711,9 @@ while (($# > 0)); do
             start_service=0
             shift
             ;;
-        --skip-captcha-nginx-setup|--skip-nginx-setup)
-            skip_captcha_nginx_setup=1
-            shift
+        --help-maintenance)
+            maintenance_usage
+            exit 0
             ;;
         --setup-captcha-nginx)
             auto_nginx_captcha=1
@@ -661,22 +737,25 @@ fi
 ((EUID == 0)) || fail "run this script through sudo"
 
 if ((auto_nginx_captcha)); then
-    ((!skip_captcha_nginx_setup)) || fail "--setup-captcha-nginx and --skip-captcha-nginx-setup cannot be used together"
     ((start_service)) || fail "--setup-captcha-nginx cannot be used with --no-start"
     install_soft_block=1
 fi
 if ((install_soft_block && disable_soft_block)); then
-    fail "--soft-block and --disable-soft-block cannot be used together"
+    fail "--with-captcha and --remove-captcha cannot be used together"
 fi
 if ((confirm_nginx_detached && !disable_soft_block)); then
-    fail "--confirm-nginx-detached requires --disable-soft-block"
+    fail "--confirm-nginx-detached requires --remove-captcha"
 fi
 if ((migrate_from_nftables && !install_soft_block)); then
-    fail "--migrate-from-nftables requires --soft-block"
+    fail "--migrate-from-nftables requires --with-captcha"
+fi
+
+if ((auto_nginx_captcha)); then
+    echo "WARNING: Experimental CAPTCHA integration may modify Nginx configuration and reload Nginx. Back up your configuration first." >&2
 fi
 
 # Keep an existing soft-block installation intact when the operator upgrades
-# the main daemon without repeating --soft-block.
+# the main daemon without repeating --with-captcha.
 if [[ -f "$challenge_unit_path" || -f /etc/systemd/system/antiddos-challenge.service ]]; then
     install_soft_block=1
 fi
@@ -695,7 +774,7 @@ if ((disable_soft_block)); then
     systemctl daemon-reload
     echo "Challenge checker disabled and its unit removed after explicit Nginx-detached confirmation."
     echo "Keys, feed drop-in, groups, daemon, and database are preserved."
-    echo "Reinstall the checker with: sudo bash scripts/install.sh --soft-block"
+    echo "Reinstall the checker with: sudo bash scripts/install.sh --with-captcha"
     exit 0
 fi
 
@@ -724,8 +803,7 @@ systemd_version="$(systemctl --version | awk 'NR == 1 { print $2 }')"
 if [[ "$systemd_version" =~ ^[0-9]+$ ]] && ((systemd_version < 229)); then
     legacy_systemd=1
 fi
-if ((install_web && start_service)) && [[ "$systemd_version" =~ ^[0-9]+$ ]] && ((systemd_version >= 247)); then
-    install_soft_block=1
+if ((auto_nginx_captcha && install_web && start_service)) && [[ "$systemd_version" =~ ^[0-9]+$ ]] && ((systemd_version >= 247)); then
     if [[ ! -e "$config_path" && ! -L "$config_path" && ! -e "$legacy_config_path" && ! -L "$legacy_config_path" && -z "$log_file_override" ]]; then
         auto_captcha=1
     fi
@@ -743,7 +821,7 @@ if ((install_soft_block)); then
     # upgrades that preserve an existing configuration.
     dependencies+=(openssl logrotate python3)
 fi
-if ((migrate_from_nftables)) || ((install_web && !legacy_systemd)); then
+if ((migrate_from_nftables)); then
     dependencies+=(nft)
 fi
 # Legacy custom log trees can carry ACL entries for the old service account.
@@ -754,6 +832,50 @@ if [[ -d /etc/antiddos && ! -L /etc/antiddos && -f /etc/antiddos/config.json ]] 
     dependencies+=(python3 getfacl setfacl)
 fi
 ensure_dependencies "${dependencies[@]}"
+
+starter_action=dry_run
+if ((auto_block)); then
+    [[ ! -e "$config_path" && ! -e "$legacy_config_path" && -z "$log_file_override" ]] ||
+        fail "--auto-block only applies to first-install discovery; edit existing rules explicitly"
+    (( !legacy_systemd )) || fail "--auto-block requires a supported systemd service"
+fi
+# Explicit choices prepare only the requested backend, also on upgrades.
+# Never rewrite existing actions or silently substitute another backend.
+backend=""
+case "$firewall" in
+    nftables)
+        ensure_dependencies nft
+        nft_ready || fail "nftables is unavailable on the running kernel"
+        backend=nftables
+        ;;
+    iptables)
+        iptables_ready 2>/dev/null || prepare_iptables
+        backend=iptables
+        ;;
+    auto)
+        # Reuse an existing stack before installing packages. Subshells
+        # contain fail() so unavailable packages do not prevent observation.
+        if (( !legacy_systemd )) && [[ ! -e "$config_path" && ! -e "$legacy_config_path" ]]; then
+            if nft_ready; then
+                backend=nftables
+            elif iptables_ready 2>/dev/null; then
+                backend=iptables
+            elif ! command -v nft >/dev/null && (ensure_dependencies nft) && nft_ready; then
+                backend=nftables
+            elif (prepare_iptables); then
+                backend=iptables
+            fi
+            [[ -n "$backend" ]] || echo "WARNING: No firewall available" >&2
+        fi
+        ;;
+esac
+if [[ -n "$backend" ]]; then
+    echo "      Firewall: $backend"
+fi
+if ((auto_block)); then
+    [[ -n "$backend" ]] || fail "no usable firewall for --auto-block"
+    starter_action="$backend"
+fi
 
 build_dir="$(mktemp -d /tmp/logban-install.XXXXXX)"
 config_tmp=""
@@ -1035,6 +1157,7 @@ else
     config_tmp="$(mktemp "${config_path}.XXXXXX")"
     config_source=""
     if [[ -n "$configured_log" ]]; then
+        (( !auto_block )) || fail "--auto-block requires automatic source discovery"
         [[ -z "$ssh_log_file" ]] || fail "remove the existing LOGBAN_LOG_FILE override to use --ssh-log-file"
         printf '{"log_file":"%s","block_mode":"dry_run","block_tcp_ports":[80,443]}\n' "$(json_escape "$configured_log")" >"$config_tmp"
         config_source="the manually configured log"
@@ -1053,6 +1176,9 @@ else
         fi
         if ((ssh_discovery)) || [[ -n "$inventory" ]]; then
             log_source_args=(--generate-config)
+            if ((auto_block)); then
+                log_source_args+=(--starter-action "$starter_action")
+            fi
             if [[ -n "$ssh_log_file" ]]; then
                 log_source_args+=(--ssh-log-file "$ssh_log_file")
             elif ((ssh_discovery)); then
@@ -1065,7 +1191,7 @@ else
             empty_inventory='{"log_sources":{}}'
             if printf '%s\n' "${inventory:-$empty_inventory}" |
                 "${discovery_user[@]}" -- "$binary_path" log-sources "${log_source_args[@]}" >"$config_tmp"; then
-                config_source="detected logs (dry_run)"
+                config_source="detected logs ($starter_action)"
             elif [[ -n "$ssh_log_file" ]]; then
                 fail "could not prepare log sources with --ssh-log-file; check the paths, formats and permissions reported above"
             fi

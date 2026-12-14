@@ -34,9 +34,9 @@ sudo nginx -T 2>/dev/null | grep -nE '^[[:space:]]*(server_name|log_format|acces
    Для обоих нужен `group_by: ip`; для `iptables` на сервере также должны быть
    установлены `iptables`, `ip6tables` и `ipset`. Soft-block CAPTCHA — отдельное
    действие, это не firewall.
-   Quick Start с `--web` на современных systemd-системах устанавливает
-   `nftables` автоматически. Если ставили daemon другим способом или команда
-   `nft` отсутствует, установите пакет вручную:
+   Установщик с `--firewall auto` сохраняет рабочий стек iptables и ipset,
+   если nftables отсутствует. Для установки nftables укажите `--firewall nftables`
+   или установите пакет вручную:
 
    ```sh
    # Ubuntu 24.04 / Debian 13

@@ -42,7 +42,8 @@ func logSourcesCommand(args []string, input io.Reader, out, diagnostics io.Write
 	flags := flag.NewFlagSet("log-sources", flag.ContinueOnError)
 	flags.SetOutput(diagnostics)
 	checkUser := flags.String("check-user", "logban", "require this account for the file access checks")
-	generateConfig := flags.Bool("generate-config", false, "emit a complete dry-run configuration")
+	generateConfig := flags.Bool("generate-config", false, "emit a complete configuration (observe by default)")
+	starterAction := flags.String("starter-action", config.RuleActionDryRun, "action for newly generated rules (dry_run, nftables, iptables)")
 	skipInvalid := flags.Bool("skip-invalid", false, "skip invalid sources and paths hidden by the systemd service")
 	allowEmpty := flags.Bool("allow-empty", false, "start idle when automatic discovery finds no sources")
 	discoverSSH := flags.Bool("discover-ssh", false, "look for a readable system SSH log")
@@ -57,6 +58,9 @@ func logSourcesCommand(args []string, input io.Reader, out, diagnostics io.Write
 	}
 	if flags.NArg() != 0 {
 		return errors.New("log-sources reads the discovery JSON from standard input")
+	}
+	if *starterAction != config.RuleActionDryRun && (!*generateConfig || (*starterAction != config.RuleActionNFTables && *starterAction != config.RuleActionIPTables)) {
+		return errors.New("--starter-action requires --generate-config and dry_run, nftables or iptables")
 	}
 	if *allowEmpty && (!*generateConfig || !*discoverSSH || *sshLogFile != "") {
 		return errors.New("--allow-empty requires --generate-config --discover-ssh without --ssh-log-file")
@@ -225,13 +229,17 @@ func logSourcesCommand(args []string, input io.Reader, out, diagnostics io.Write
 		document["block_mode"] = config.BlockModeDryRun
 		document["block_tcp_ports"] = []int{80, 443}
 		rules := starterLogRules(sources)
+		// Keep the global mode neutral so subsequent per-rule edits take effect.
+		for i := range rules {
+			rules[i].Action = *starterAction
+		}
 		document["engine"] = map[string][]starterLogRule{"rules": rules}
-		fmt.Fprintf(diagnostics, "Prepared %d log sources and %d rules in dry_run mode\n", len(sources), len(rules))
+		fmt.Fprintf(diagnostics, "Prepared %d log sources and %d rules in %s mode\n", len(sources), len(rules), *starterAction)
 		for _, rule := range rules {
 			if sources[rule.LogSource].Format == parser.FormatJournal {
-				fmt.Fprintf(diagnostics, "      [RULE] %s: %d records per IP in %s (dry_run)\n", rule.ID, rule.Threshold, rule.Window)
+				fmt.Fprintf(diagnostics, "      [RULE] %s: %d records per IP in %s (%s)\n", rule.ID, rule.Threshold, rule.Window, rule.Action)
 			} else if sources[rule.LogSource].Format == parser.FormatSyslogSSHD {
-				fmt.Fprintf(diagnostics, "      [RULE] %s: 5 failed SSH authentication records per IP in 60s (dry_run)\n", rule.ID)
+				fmt.Fprintf(diagnostics, "      [RULE] %s: 5 failed SSH authentication records per IP in 60s (%s)\n", rule.ID, rule.Action)
 			}
 		}
 	}

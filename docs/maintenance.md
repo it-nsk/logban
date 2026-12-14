@@ -14,23 +14,41 @@
   наследуют её права. Используйте только доверенные команды. Веб-панель
   запускается от другого пользователя и не получает эту группу.
   Обновление сохраняет текущие источники и отключает старый SSH-посредник.
-- `--web` добавляет веб-панель для просмотра трафика и настройки правил.
+- `--with-web` добавляет веб-панель для просмотра трафика и настройки правил.
   Без этого флага новая установка включает службу и CLI.
-- `--skip-captcha-nginx-setup` пропускает автоматическое подключение CAPTCHA
-  к Nginx. Это поведение по умолчанию. Обнаружение журналов продолжает работать.
-- `--setup-captcha-nginx` пытается подключить CAPTCHA к подходящему сайту
-  Nginx. Если требуется ручная настройка, установщик сообщит об этом.
+- `--auto-block` включает [реальные блокировки](firewall.md) в новых правилах
+  при первой автонастройке. Без флага правила только фиксируют события.
+- `--firewall auto` выбирает доступный блокировщик. Это поведение по умолчанию.
+  Для явного выбора укажите `--firewall nftables` или `--firewall iptables`.
+  Выбор подготавливает зависимости. Включение блокировок требует `--auto-block`
+  при первой автонастройке или изменения правил в панели.
+- `--with-captcha` устанавливает экспериментальную службу CAPTCHA. По умолчанию
+  она отключена даже с `--with-web`. Обновление сохраняет установленную службу.
+  Конфигурация Nginx остаётся без изменений.
+- `--setup-captcha-nginx` устанавливает CAPTCHA и пытается подключить её к подходящему
+  сайту. **Экспериментальная функция.** Перед настройкой установщик выводит
+  `WARNING`. Сохраните резервную копию конфигурации Nginx заранее. Установщик
+  может изменить конфигурацию и перезагрузить её.
   Доступ к самой [веб-панели по HTTPS](#веб-панель-по-https) настраивается отдельно.
 
 Чтобы установить веб-панель и попробовать подключить CAPTCHA к Nginx:
 
 ```sh
-sh -c "$(curl -fsSL https://github.com/it-nsk/logban/releases/latest/download/bootstrap.sh)" logban-install --web --setup-captcha-nginx
+sh -c "$(curl -fsSL https://github.com/it-nsk/logban/releases/latest/download/bootstrap.sh)" logban-install --with-web --setup-captcha-nginx
 ```
 
 Для регистрации можно принять предложенный домен нажатием Enter или ввести
 другой. После подтверждения API получит email, IP подключения и домен, если
 он указан. При недоступности API установка завершится без регистрации.
+
+## Обслуживание CAPTCHA
+
+Отдельная справка доступна через `bash scripts/install.sh --help-maintenance`.
+
+- `--remove-captcha --confirm-nginx-detached` останавливает и удаляет службу,
+  сохраняя ключи и конфигурацию. Сначала [отключите CAPTCHA в Nginx](captcha.md#полностью-убрать-настройку-captcha).
+- `--with-captcha --migrate-from-nftables` останавливает LogBan и удаляет
+  проверенную старую таблицу nftables при переходе на CAPTCHA.
 
 ## Переход со старой установки AntiDDoS
 
@@ -45,7 +63,7 @@ sudo cp -a /etc/antiddos /etc/antiddos.before-logban
 Затем запустите обновление. Пример включает веб-панель:
 
 ```sh
-sh -c "$(curl -fsSL https://github.com/it-nsk/logban/releases/latest/download/bootstrap.sh)" logban-install --web --skip-captcha-nginx-setup
+sh -c "$(curl -fsSL https://github.com/it-nsk/logban/releases/latest/download/bootstrap.sh)" logban-install --with-web
 ```
 
 Мигратор останавливает старые службы перед копированием SQLite-баз, сохраняет
@@ -106,7 +124,7 @@ sudo -u logban /usr/local/bin/logban monitor --once --limit 50
 
 ```sh
 sudo cp -a /etc/logban/config.json /etc/logban/config.json.before-update
-sh -c "$(curl -fsSL https://github.com/it-nsk/logban/releases/latest/download/bootstrap.sh)" logban-install --web --skip-captcha-nginx-setup
+sh -c "$(curl -fsSL https://github.com/it-nsk/logban/releases/latest/download/bootstrap.sh)" logban-install --with-web
 ```
 
 Обычный установщик сам перезапускает `logban` и проверяет его монитором;
@@ -121,7 +139,7 @@ sudo systemctl restart logban
 
 ## Веб-панель по HTTPS
 
-После установки LogBan с `--web` запустите отдельный скрипт на сервере с
+После установки LogBan с `--with-web` запустите отдельный скрипт на сервере с
 работающим Nginx и выпущенным сертификатом для домена панели. Скачайте его по
 [инструкции в «Быстром старте»](../README.md#2-откройте-веб-панель) или
 запустите из корня клонированного репозитория:

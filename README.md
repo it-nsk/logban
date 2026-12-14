@@ -1,7 +1,7 @@
 # logban
 
 LogBan анализирует журналы Nginx и других источников, показывает трафик и
-срабатывания в веб-панели. После проверки правил можно включить CAPTCHA или
+срабатывания в веб-панели. После проверки правил можно включить экспериментальную CAPTCHA или
 временные блокировки IP через nftables либо iptables + ipset.
 
 ## Поддерживаемые ОС
@@ -18,13 +18,13 @@ LogBan анализирует журналы Nginx и других источн�
 Выполните на сервере:
 
 ```shell
-sh -c "$(curl -fsSL https://github.com/it-nsk/logban/releases/latest/download/bootstrap.sh)" logban-install --web
+sh -c "$(curl -fsSL https://github.com/it-nsk/logban/releases/latest/download/bootstrap.sh)" logban-install --with-web
 ```
 
 Та же установка через `wget`:
 
 ```shell
-sh -c "$(wget -qO- https://github.com/it-nsk/logban/releases/latest/download/bootstrap.sh)" logban-install --web
+sh -c "$(wget -qO- https://github.com/it-nsk/logban/releases/latest/download/bootstrap.sh)" logban-install --with-web
 ```
 
 Нужна конкретная версия? Добавьте `--version v0.8.28` в конец команды.
@@ -112,7 +112,7 @@ LogBan, используйте существующую учётную запи�
 
 - [Источники и правила](docs/rules.md) — журналы, пресеты, фильтры и исключения.
 - [Конфигурация и режимы защиты](docs/configuration.md) — параметры JSON и действия правил.
-- [CAPTCHA и soft-block](docs/captcha.md) — подключение HTTPS-сайта и проверка защиты.
+- [CAPTCHA и soft-block (экспериментальная функция)](docs/captcha.md) — подключение HTTPS-сайта и проверка защиты.
 - [Firewall-блокировки](docs/firewall.md) — безопасное включение nftables или iptables.
 - [Docker](docs/docker.md) — LogBan на хосте или в Compose рядом с Nginx.
 - [Анализ исторических журналов](docs/history.md) — импорт архивов и просмотр результатов.
