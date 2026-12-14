@@ -15,6 +15,7 @@ import (
 	"unicode"
 
 	"github.com/it-nsk/logban/internal/hostpattern"
+	"github.com/it-nsk/logban/internal/parser"
 )
 
 const DefaultPath = "/etc/logban/config.json"
@@ -57,6 +58,7 @@ const (
 	LogFormatNginxCombined = "nginx_combined"
 	LogFormatNginxCustom   = "nginx_custom"
 	LogFormatNginxError    = "nginx_error"
+	LogFormatJournal       = "journald"
 	LogFormatSyslogSSHD    = "syslog_sshd"
 	LogFormatNetfilterLog  = "netfilter_log"
 )
@@ -98,8 +100,9 @@ type SiteConfig struct {
 }
 
 type LogSourceConfig struct {
-	ID   string `json:"-"`
-	Path string `json:"path"`
+	JournalParsers []parser.JournalPattern `json:"journal_parsers,omitempty"`
+	ID             string `json:"-"`
+	Path           string `json:"path"`
 	// Paths are physical files belonging to this one logical source.  Path is
 	// retained as the primary path for old configurations and API clients.
 	Paths     []string `json:"paths,omitempty"`
@@ -483,6 +486,26 @@ func parseLogSources(single string, named map[string]json.RawMessage) ([]LogSour
 				return nil, fmt.Errorf("log_sources[%q]: expected a path string or object with path, format, and log_format", id)
 			}
 		}
+		if source.JournalParsers != nil {
+			if source.Format != LogFormatJournal {
+				return nil, fmt.Errorf("log_sources[%q]: journal_parsers requires journald", id)
+			}
+			if _, err := parser.NewJournal(source.JournalParsers); err != nil {
+				return nil, fmt.Errorf("log_sources[%q]: %w", id, err)
+			}
+		}
+		// Normalize the old SSH-only name without rewriting existing files.
+		if source.Format == "journald_sshd" {
+			source.Format = LogFormatJournal
+		}
+		if source.Format == LogFormatJournal {
+			if source.Path != "" || len(source.Paths) != 0 || source.LogFormat != "" {
+				return nil, fmt.Errorf("log_sources[%q]: journald takes no path, paths or log_format", id)
+			}
+			source.ID = id
+			result = append(result, source)
+			continue
+		}
 		paths := append([]string(nil), source.Paths...)
 		if source.Path != "" {
 			found := false
@@ -544,6 +567,22 @@ func parseLogSources(single string, named map[string]json.RawMessage) ([]LogSour
 		source.Path = filepath.Clean(source.Path)
 		source.Paths = cleanPaths
 		result = append(result, source)
+	}
+	// Reading the same SSH events twice would double-count failures per IP.
+	journal, file := false, false
+	for _, source := range result {
+		switch source.Format {
+		case LogFormatJournal:
+			if journal || file {
+				return nil, fmt.Errorf("journald must be the only SSH source")
+			}
+			journal = true
+		case LogFormatSyslogSSHD:
+			if journal {
+				return nil, fmt.Errorf("journald must be the only SSH source")
+			}
+			file = true
+		}
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
 	return result, nil

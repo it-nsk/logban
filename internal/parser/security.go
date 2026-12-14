@@ -97,6 +97,9 @@ func (parser syslogSSHDParser) Parse(line string) (request.Event, error) {
 	}
 	path := ""
 	switch {
+	case strings.HasPrefix(lower, "error: maximum authentication attempts exceeded for ") || strings.HasPrefix(lower, "maximum authentication attempts exceeded for "):
+		// Classify the limit before a possible "invalid user" in the same record.
+		path = "/ssh/max-attempts"
 	case strings.Contains(lower, "invalid user") && ipMatch != nil:
 		path = "/ssh/invalid-user"
 	case strings.Contains(lower, "failed password"), strings.Contains(lower, "failed publickey"), strings.Contains(lower, "authentication failure"):

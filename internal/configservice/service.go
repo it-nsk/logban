@@ -20,6 +20,7 @@ import (
 	"github.com/it-nsk/logban/internal/config"
 	"github.com/it-nsk/logban/internal/hostpattern"
 	"github.com/it-nsk/logban/internal/parser"
+	"github.com/it-nsk/logban/internal/reader"
 	"golang.org/x/sys/unix"
 )
 
@@ -453,6 +454,16 @@ func (s *Service) Save(update Update) (Document, error) {
 			}
 			if added.ID == "" || len(added.ID) > 64 {
 				return Document{}, fmt.Errorf("log source id must contain 1 to 64 characters")
+			}
+			if added.Format == config.LogFormatJournal {
+				if added.Path != "" || added.LogFormat != "" {
+					return Document{}, fmt.Errorf("journald does not use a file")
+				}
+				if err := reader.CheckJournal(); err != nil {
+					return Document{}, fmt.Errorf("System journal unavailable: %w", err)
+				}
+				sources[added.ID], _ = json.Marshal(map[string]string{"format": added.Format})
+				continue
 			}
 			if !filepath.IsAbs(added.Path) {
 				return Document{}, fmt.Errorf("log source %q path must be absolute", added.ID)

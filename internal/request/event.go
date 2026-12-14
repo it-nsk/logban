@@ -10,6 +10,8 @@ import (
 
 // Event is one request observed in the Nginx access log.
 type Event struct {
+	// Journal events may use an application-defined method outside the HTTP vocabulary.
+	FromJournal bool `json:"-"`
 	Timestamp time.Time
 	IP        netip.Addr
 	Method    string

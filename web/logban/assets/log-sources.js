@@ -61,6 +61,7 @@ function initSources(initial) {
 
   const format = get('format');
   const name = get('name');
+  formats.journald = {label:'Системный журнал · journald', path:'', pattern:'Все службы systemd · по умолчанию 4 правила наблюдения SSH'};
   const path = get('path');
   const pattern = get('pattern');
   for (const [value, preset] of Object.entries(formats)) format.add(new Option(preset.label, value));
@@ -83,6 +84,7 @@ function initSources(initial) {
   function render() {
     const list = get('list');
     list.replaceChildren();
+    get('idle').hidden = sources.length !== 0 || !editable;
     get('add').hidden = !editable;
     get('actions').hidden = !editable;
     for (const source of pager.rows(sources)) {
@@ -90,7 +92,7 @@ function initSources(initial) {
       row.insertCell().textContent = source.name;
       const file = row.insertCell();
       file.className = 'font-monospace text-break';
-      file.textContent = source.path;
+      file.textContent = source.format === 'journald' ? 'journald' : source.path;
       row.insertCell().textContent = formats[source.format].label;
       if (editable) {
         const button = document.createElement('button');
@@ -125,6 +127,9 @@ function initSources(initial) {
   function changeFormat() {
     const preset = formats[format.value];
     pattern.value = drafts.get(format.value) ?? preset.pattern;
+    path.disabled = format.value === 'journald';
+    path.required = !path.disabled;
+    path.parentElement.hidden = path.disabled;
     path.placeholder = preset.path;
     get('help').hidden = format.value !== 'nginx_custom';
     pattern.readOnly = format.value !== 'nginx_custom';
@@ -191,11 +196,11 @@ function initSources(initial) {
         return;
       }
       const others = latest.filter(source => source.name !== original?.name);
-      const record = {name: name.value.trim(), path: path.value.trim(), format: format.value, pattern: pattern.value};
+      const record = {name: name.value.trim(), path: path.disabled ? '' : path.value.trim(), format: format.value, pattern: pattern.value};
       const errors = [
         [name, !record.name || /\s/u.test(record.name) ? 'Введите имя источника без пробелов.' :
           others.some(source => source.name === record.name) ? 'Источник с таким именем уже есть.' : ''],
-        [path, !record.path.startsWith('/') ? 'Укажите абсолютный путь к файлу лога.' :
+        [path, path.disabled ? '' : !record.path.startsWith('/') ? 'Укажите абсолютный путь к файлу лога.' :
           others.some(source => source.path === record.path) ? 'Этот путь уже указан у другого источника.' : ''],
         [pattern, format.value === 'nginx_custom' && !pattern.value.trim() ? 'Введите log_format Nginx.' : '']
       ];
@@ -211,7 +216,11 @@ function initSources(initial) {
       const next = original ? latest.map(source => source.name === original.name ? record : source) : [...latest, record];
       if(original) throw new Error('Изменение существующего источника пока не поддерживается API.');
       await saveConfig({add_sources:[{id:record.name,path:record.path,format:record.format,log_format:record.format === 'nginx_custom' ? record.pattern : ''}],
-        add_rules:[{id:record.name+'-monitor',enabled:false,type:'rate',log_source:record.name,path_regex:'.*',window:'1m',threshold:100,group_by:'ip',ignore_ips:[],action:'dry_run'}]});
+        add_rules:record.format === 'journald' ? [
+          ['failed','failed','60s',5],['invalid','invalid-user','60s',3],
+          ['slow','failed','10m',15],['limit','max-attempts','5m',2]
+        ].map(([label,event,window,threshold])=>({id:'ssh-'+label+'-'+record.name,enabled:true,type:'rate',log_source:record.name,
+          path_regex:'^/ssh/'+event+'$',window,threshold,group_by:'ip',ignore_ips:[],action:'dry_run'})) : [{id:record.name+'-monitor',enabled:false,type:'rate',log_source:record.name,path_regex:'.*',window:'1m',threshold:100,group_by:'ip',ignore_ips:[],action:'dry_run'}]});
       document.dispatchEvent(new Event('logban-config'));
       sources = next;
       pager.showRow(next.indexOf(record));

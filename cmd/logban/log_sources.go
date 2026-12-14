@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"slices"
@@ -26,7 +27,7 @@ type discoveredLog struct {
 }
 
 type checkedLogSource struct {
-	Path string `json:"path"`
+	Path string `json:"path,omitempty"`
 	discoveredLog
 }
 
@@ -130,7 +131,11 @@ func logSourcesCommand(args []string, input io.Reader, out, diagnostics io.Write
 	if len(failures) != 0 {
 		return errors.Join(failures...)
 	}
-	if *discoverSSH || *sshLogFile != "" {
+	// An explicit path overrides discovery. Only one transport may feed SSH rules.
+	journal := *discoverSSH && *sshLogFile == "" && exec.Command("systemctl", "is-active", "--quiet", "ssh.service", "sshd.service", "ssh.socket", "sshd.socket").Run() == nil && reader.CheckJournal() == nil
+	if journal {
+		fmt.Fprintln(diagnostics, "      [OK] SSH via systemd journal (journald)")
+	} else if *discoverSSH || *sshLogFile != "" {
 		sshSource := discoveredLog{Format: parser.FormatSyslogSSHD}
 		candidates := []string{"/var/log/auth.log", "/var/log/secure"}
 		if *sshLogFile != "" {
@@ -164,7 +169,7 @@ func logSourcesCommand(args []string, input io.Reader, out, diagnostics io.Write
 		}
 		if selectedPath == "" {
 			fmt.Fprintln(diagnostics, "      [SKIP] SSH rule: no usable /var/log/auth.log or /var/log/secure.")
-			fmt.Fprintln(diagnostics, "             Use --ssh-log-file PATH for a readable syslog file. For journal-only SSH, configure file logging first.")
+			fmt.Fprintln(diagnostics, "             Use --ssh-log-file PATH for a readable syslog file. Check the systemd-journal group of logban.service.")
 		} else {
 			if !slices.Contains(checkedPaths, selectedPath) {
 				byPath[selectedPath] = sshSource
@@ -180,7 +185,7 @@ func logSourcesCommand(args []string, input io.Reader, out, diagnostics io.Write
 			}
 		}
 	}
-	if len(checkedPaths) == 0 {
+	if len(checkedPaths) == 0 && !journal {
 		if !*allowEmpty {
 			return errors.New("no usable log sources")
 		}
@@ -188,6 +193,9 @@ func logSourcesCommand(args []string, input io.Reader, out, diagnostics io.Write
 	}
 	slices.Sort(checkedPaths)
 	sources := namedLogSources(checkedPaths, byPath)
+	if journal {
+		sources["system-journal"] = checkedLogSource{discoveredLog: discoveredLog{Format: parser.FormatJournal}}
+	}
 	encoder := json.NewEncoder(out)
 	encoder.SetIndent("", "  ")
 	document := map[string]any{"log_sources": sources}
@@ -203,7 +211,9 @@ func logSourcesCommand(args []string, input io.Reader, out, diagnostics io.Write
 		document["engine"] = map[string][]starterLogRule{"rules": rules}
 		fmt.Fprintf(diagnostics, "Prepared %d log sources and %d rules in dry_run mode\n", len(sources), len(rules))
 		for _, rule := range rules {
-			if sources[rule.LogSource].Format == parser.FormatSyslogSSHD {
+			if sources[rule.LogSource].Format == parser.FormatJournal {
+				fmt.Fprintf(diagnostics, "      [RULE] %s: %d records per IP in %s (dry_run)\n", rule.ID, rule.Threshold, rule.Window)
+			} else if sources[rule.LogSource].Format == parser.FormatSyslogSSHD {
 				fmt.Fprintf(diagnostics, "      [RULE] %s: 5 failed SSH authentication records per IP in 60s (dry_run)\n", rule.ID)
 			}
 		}
@@ -279,8 +289,24 @@ func starterLogRules(sources map[string]checkedLogSource) []starterLogRule {
 		switch sources[id].Format {
 		case parser.FormatNginxError:
 			rule.ID, rule.PathRegex, rule.Window, rule.Threshold = "basic-auth-"+id, "^/auth/basic/failure$", "60s", 5
+		case parser.FormatJournal:
+			// Count records per IP. Short bursts and sustained failures have separate windows.
+			for _, preset := range []struct {
+				name, path, window string
+				threshold          int
+			}{
+				{"failed", "failed", "60s", 5}, {"invalid", "invalid-user", "60s", 3},
+				{"slow", "failed", "10m", 15}, {"limit", "max-attempts", "5m", 2},
+			} {
+				rule.ID = "ssh-" + preset.name + "-" + id
+				rule.PathRegex = "^/ssh/" + preset.path + "$"
+				rule.Window, rule.Threshold = preset.window, preset.threshold
+				rules = append(rules, rule)
+			}
+			continue
 		case parser.FormatSyslogSSHD:
 			rule.ID, rule.PathRegex, rule.Window, rule.Threshold = "ssh-password-"+id, "^/ssh/failed$", "60s", 5
+
 		default:
 			rule.ID, rule.PathRegex, rule.Window, rule.Threshold = "home-burst-"+id, "^/$", "5s", 10
 		}

@@ -65,6 +65,7 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) (runErr erro
 		cfg.StartPosition = string(reader.StartAtBeginning)
 	}
 	rulesBySource := make(map[string][]engine.Rule, len(cfg.LogSources))
+	journalSources := make(map[string]bool)
 	parsersBySource := make(map[string]parser.Parser, len(cfg.LogSources))
 	ruleSource := make(map[string]string, len(cfg.Engine.Rules))
 	ruleActions := make(map[string]string, len(cfg.Engine.Rules))
@@ -102,6 +103,13 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) (runErr erro
 		sourceParser, err := parser.NewWithOriginRequirement(source.Format, source.LogFormat, config.UsesSoftBlock(cfg) && softSources[source.ID])
 		if err != nil {
 			return fmt.Errorf("initialize parser for log source %q: %w", source.ID, err)
+		}
+		journalSources[source.ID] = source.Format == config.LogFormatJournal
+		if source.JournalParsers != nil {
+			sourceParser, err = parser.NewJournal(source.JournalParsers)
+			if err != nil {
+				return err
+			}
 		}
 		parsersBySource[source.ID] = sourceParser
 		if len(rulesBySource[source.ID]) == 0 {
@@ -347,13 +355,22 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) (runErr erro
 			localErrors <- softfeed.ServeWithGroup(localCtx, softFeedPath, softManager, softFeedEpoch, softFeedGroupID)
 		}()
 	}
-	followers := make([]*reader.Follower, 0, len(cfg.LogSources))
+	type follower interface {
+		Run(context.Context, chan<- reader.Line) error
+		Close()
+	}
+	followers := make([]follower, 0, len(cfg.LogSources))
 	configuredSources := make(map[string]bool)
 	for _, rule := range cfg.Engine.Rules {
+		// Disabled rules still collect traffic statistics for the source.
 		configuredSources[rule.LogSource] = true
 	}
 	for _, source := range cfg.LogSources {
 		if !configuredSources[source.ID] {
+			continue
+		}
+		if source.Format == config.LogFormatJournal {
+			followers = append(followers, reader.NewJournal(source.ID, logger, opts.Once))
 			continue
 		}
 		for _, physicalPath := range source.Paths {
@@ -381,8 +398,8 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) (runErr erro
 	defer cancelReader()
 	lines := make(chan reader.Line, lineBufferSize*len(followers))
 	readerDone := make(chan error, len(followers))
-	for _, follower := range followers {
-		go func(follower *reader.Follower) { readerDone <- follower.Run(readerCtx, lines) }(follower)
+	for _, stream := range followers {
+		go func(follower follower) { readerDone <- follower.Run(readerCtx, lines) }(stream)
 	}
 
 	logAttributes := []any{
@@ -550,12 +567,20 @@ readLoop:
 			break readLoop
 		case line := <-lines:
 			statistics.linesRead++
-			if opts.PrintLines {
+			if opts.PrintLines && !journalSources[line.Source] {
 				fmt.Fprintln(os.Stdout, line.Text)
 			}
 
 			sourceParser := parsersBySource[line.Source]
 			event, err := sourceParser.Parse(line.Text)
+			if journalSources[line.Source] {
+				// Unrelated system records are normal. Never log the JSON envelope
+				// or echo it back into journald through the service's stdout.
+				if parser.IsIgnored(err) {
+					continue
+				}
+				line.Text = event.RawLine
+			}
 			if err != nil {
 				statistics.parseFailures++
 				if opts.PrintEvents {

@@ -144,6 +144,9 @@ func historyRunCommand(ctx context.Context, args []string, out io.Writer) error 
 				return fmt.Errorf("--result requires an explicit --source when analyzing multiple sources")
 			}
 			for _, source := range cfg.LogSources {
+				if source.Format == config.LogFormatJournal {
+					continue
+				}
 				sourceArgs := append(append([]string(nil), args...), "--source", source.ID)
 				if err := historyRunCommand(ctx, sourceArgs, out); err != nil {
 					if strings.Contains(err.Error(), "no supported events were parsed") {

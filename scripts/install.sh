@@ -976,6 +976,35 @@ if [[ -n "$configured_log" ]]; then
     done
 fi
 
+# Match the service's supplementary groups only for the discovery process.
+# runuser -G replaces the normal group list, so preserve existing log access.
+journal_support=0
+discovery_user=(runuser -u "$service_user")
+if [[ "$log_source_help" == *allow-empty* ]]; then
+    journal_support=1
+    if getent group systemd-journal >/dev/null; then
+        discovery_user+=(-g "$service_group" -G systemd-journal)
+        for group in $(id -Gn "$service_user"); do
+            if [[ "$group" != "$service_group" && "$group" != systemd-journal ]]; then
+                discovery_user+=(-G "$group")
+            fi
+        done
+    else
+        # A missing supplementary group would prevent systemd starting the daemon.
+        sed -i '/^SupplementaryGroups=systemd-journal$/d' "$unit_path"
+    fi
+    # Retire only the former LogBan helper units, never administrator replacements.
+    old_socket=/etc/systemd/system/logban-ssh-journal.socket
+    old_helper=/etc/systemd/system/logban-ssh-journal@.service
+    if grep -qxF 'ListenStream=/run/logban-ssh-journal.sock' "$old_socket" 2>/dev/null &&
+       grep -qxF 'ExecStart=/usr/local/bin/logban journal-ssh' "$old_helper" 2>/dev/null; then
+        systemctl disable --now logban-ssh-journal.socket
+        systemctl stop 'logban-ssh-journal@*.service'
+        rm -f -- "$old_socket" "$old_helper"
+        systemctl daemon-reload
+    fi
+fi
+
 inventory=""
 if [[ -e "$config_path" || -L "$config_path" ]]; then
     if [[ -z "$configured_log" && -f /etc/almalinux-release && -d /var/log/nginx && -s "$config_path" ]]; then
@@ -1010,14 +1039,14 @@ else
                 log_source_args+=(--ssh-log-file "$ssh_log_file")
             elif ((ssh_discovery)); then
                 log_source_args+=(--discover-ssh)
-                if [[ "$log_source_help" == *allow-empty* ]]; then
+                if ((journal_support)); then
                     log_source_args+=(--allow-empty --skip-invalid)
                 fi
             fi
             echo "      Checking log access as ${service_user}"
             empty_inventory='{"log_sources":{}}'
             if printf '%s\n' "${inventory:-$empty_inventory}" |
-                runuser -u "$service_user" -- "$binary_path" log-sources "${log_source_args[@]}" >"$config_tmp"; then
+                "${discovery_user[@]}" -- "$binary_path" log-sources "${log_source_args[@]}" >"$config_tmp"; then
                 config_source="detected logs (dry_run)"
             elif [[ -n "$ssh_log_file" ]]; then
                 fail "could not prepare log sources with --ssh-log-file; check the paths, formats and permissions reported above"

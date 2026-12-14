@@ -1,0 +1,28 @@
+{
+  "units": [
+    "ssh.service",
+    "sshd.service"
+  ],
+  "commands": [
+    "sshd",
+    "sshd-session",
+    "sshd-auth"
+  ],
+  "uid": "0",
+  "method": "SSH",
+  "status": 401,
+  "events": [
+    {
+      "path": "/ssh/max-attempts",
+      "pattern": "(?i)^(?:error: )?maximum authentication attempts exceeded for .* from (?P<ip>[0-9a-f:.]+)(?:\\s|$)"
+    },
+    {
+      "path": "/ssh/invalid-user",
+      "pattern": "(?i)^(?:Invalid user |Failed (?:password|publickey) for invalid user ).* from (?P<ip>[0-9a-f:.]+)(?:\\s|$)"
+    },
+    {
+      "path": "/ssh/failed",
+      "pattern": "(?i)^(?:Failed (?:password|publickey) for .* from |.*authentication failure.*rhost=)(?P<ip>[0-9a-f:.]+)(?:\\s|$)"
+    }
+  ]
+}

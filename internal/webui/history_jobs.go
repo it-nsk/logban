@@ -256,6 +256,9 @@ func (m *historyJobs) rewriteConfig(documents []configservice.Document) (config.
 	}
 	var cfg config.Config
 	for _, source := range documents[0].Sources {
+		if source.Format == config.LogFormatJournal {
+			continue
+		}
 		cfg.LogSources = append(cfg.LogSources, config.LogSourceConfig{
 			ID: source.ID, Path: source.Path, Format: source.Format, LogFormat: source.LogFormat,
 		})
@@ -414,6 +417,9 @@ func (m *historyJobs) ruleArchiveRequest(cfg config.Config, sourceID string) (Hi
 	for _, source := range cfg.LogSources {
 		if source.ID != sourceID {
 			continue
+		}
+		if source.Format == config.LogFormatJournal {
+			return HistoryJobRequest{}, fmt.Errorf("Для journald доступно только наблюдение в реальном времени")
 		}
 		directory := filepath.Dir(source.Path)
 		if err := history.ValidateAllowedDirectory(directory, m.archiveRoots(directory)); err != nil {

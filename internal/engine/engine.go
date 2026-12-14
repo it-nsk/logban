@@ -389,7 +389,7 @@ func (rule *compiledRule) matches(event request.Event) bool {
 		if _, ok := rule.methods[event.Method]; !ok {
 			return false
 		}
-	} else {
+	} else if !event.FromJournal {
 		switch event.Method {
 		case "GET", "SSH", "NETFILTER", "NGINX_ERROR":
 		default:

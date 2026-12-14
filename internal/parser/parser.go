@@ -17,6 +17,7 @@ const (
 	FormatNginxCombined = "nginx_combined"
 	FormatNginxCustom   = "nginx_custom"
 	FormatNginxError    = "nginx_error"
+	FormatJournal       = "journald"
 	FormatSyslogSSHD    = "syslog_sshd"
 	FormatNetfilterLog  = "netfilter_log"
 )
@@ -98,6 +99,14 @@ func NewWithOriginRequirement(format, logFormat string, required bool) (Parser, 
 			return nil, fmt.Errorf("soft-block sources require an HTTP access log")
 		}
 		return nginxErrorParser{}, nil
+	case FormatJournal:
+		if required {
+			return nil, fmt.Errorf("soft-block sources require an HTTP access log")
+		}
+		if logFormat != "" {
+			return nil, fmt.Errorf("journald uses journal_parsers")
+		}
+		return NewJournal(nil)
 	case FormatSyslogSSHD:
 		if logFormat != "" {
 			return nil, fmt.Errorf("log_format is not valid for %s", FormatSyslogSSHD)
