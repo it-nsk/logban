@@ -7,12 +7,12 @@ func TestMatchAndOverlap(t *testing.T) {
 		pattern, host string
 		want          bool
 	}{
-		{"*.bankturov.ru", "novosibirsk.bankturov.ru", true},
-		{"*.bankturov.ru", "x.y.bankturov.ru", true},
-		{"*.bankturov.ru", "bankturov.ru", false},
-		{"*.bankturov.ru", "evilbankturov.ru", false},
-		{"*.bankturov.ru", "bankturov.ru.evil.test", false},
-		{"bankturov.ru", "bankturov.ru", true},
+		{"*.example.org", "region.example.org", true},
+		{"*.example.org", "x.y.example.org", true},
+		{"*.example.org", "example.org", false},
+		{"*.example.org", "evilexample.org", false},
+		{"*.example.org", "example.org.evil.test", false},
+		{"example.org", "example.org", true},
 	} {
 		if got := Match(tc.pattern, tc.host); got != tc.want {
 			t.Errorf("Match(%q,%q)=%v", tc.pattern, tc.host, got)
@@ -22,10 +22,10 @@ func TestMatchAndOverlap(t *testing.T) {
 		a, b string
 		want bool
 	}{
-		{"*.bankturov.ru", "city.bankturov.ru", true},
-		{"*.bankturov.ru", "*.city.bankturov.ru", true},
-		{"*.bankturov.ru", "bankturov.ru", false},
-		{"*.bankturov.ru", "*.other.ru", false},
+		{"*.example.org", "city.example.org", true},
+		{"*.example.org", "*.city.example.org", true},
+		{"*.example.org", "example.org", false},
+		{"*.example.org", "*.other.ru", false},
 	} {
 		if got := Overlap(tc.a, tc.b); got != tc.want {
 			t.Errorf("Overlap(%q,%q)=%v", tc.a, tc.b, got)

@@ -20,8 +20,8 @@ func TestReaderListsOnlyActiveSoftDecisions(t *testing.T) {
 	defer store.Close()
 	now := time.Now().UTC()
 	for _, l := range []SoftBlockLease{
-		{SiteID: "bgt", RuleID: "demo", SourceID: "web", IP: netip.MustParseAddr("192.0.2.1"), CreatedAt: now.Add(-time.Minute), ExpiresAt: now.Add(time.Minute)},
-		{SiteID: "bgt", RuleID: "demo", SourceID: "web", IP: netip.MustParseAddr("192.0.2.2"), CreatedAt: now.Add(-2 * time.Minute), ExpiresAt: now.Add(-time.Minute)},
+		{SiteID: "site", RuleID: "demo", SourceID: "web", IP: netip.MustParseAddr("192.0.2.1"), CreatedAt: now.Add(-time.Minute), ExpiresAt: now.Add(time.Minute)},
+		{SiteID: "site", RuleID: "demo", SourceID: "web", IP: netip.MustParseAddr("192.0.2.2"), CreatedAt: now.Add(-2 * time.Minute), ExpiresAt: now.Add(-time.Minute)},
 	} {
 		if err := store.CreateSoftBlockLease(context.Background(), l); err != nil {
 			t.Fatal(err)
@@ -33,7 +33,7 @@ func TestReaderListsOnlyActiveSoftDecisions(t *testing.T) {
 	}
 	defer reader.Close()
 	leases, err := reader.ActiveSoftBlocks(context.Background(), now, 1)
-	if err != nil || len(leases) != 1 || leases[0].IP.String() != "192.0.2.1" || leases[0].SiteID != "bgt" {
+	if err != nil || len(leases) != 1 || leases[0].IP.String() != "192.0.2.1" || leases[0].SiteID != "site" {
 		t.Fatalf("leases=%+v err=%v", leases, err)
 	}
 	if _, err := reader.ActiveSoftBlocks(context.Background(), now, 1001); err == nil {

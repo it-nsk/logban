@@ -7,8 +7,8 @@ speed=${2:-1.0}
 awk -v speed="$speed" 'BEGIN { exit !(speed > 0) }' || { echo 'speed must be positive' >&2; exit 2; }
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
-src=/home/semyon/Downloads/bgtweb_logs/bgtweb_logs
-for file in nginx/bgtweb_access.log.1 nginx/bgtweb_all_access.log.1 nginx/error.log.1 system/auth.log system/kern.log.1; do
+src="${LOGBAN_SAMPLE_DIR:-/srv/logban/sample-logs}"
+for file in nginx/site_access.log.1 nginx/site_all_access.log.1 nginx/error.log.1 system/auth.log system/kern.log.1; do
   [[ -r "$src/$file" ]] || { echo "missing real source: $src/$file" >&2; exit 1; }
 done
 
@@ -93,8 +93,8 @@ sampler_pid=$!
 
 echo "Sources: access/error rotated logs, current SSH auth and rotated kernel log; timeline speed=${speed}x."
 python3 "$repo/scripts/log-study-replay.py" --speed "$speed" --duration "$duration" --output "$out/replay" \
-  --source web_access access "$src/nginx/bgtweb_access.log.1" \
-  --source nginx_all_access access "$src/nginx/bgtweb_all_access.log.1" \
+  --source web_access access "$src/nginx/site_access.log.1" \
+  --source nginx_all_access access "$src/nginx/site_all_access.log.1" \
   --source nginx_error error "$src/nginx/error.log.1" \
   --source ssh_auth syslog "$src/system/auth.log" \
   --source netfilter syslog "$src/system/kern.log.1"

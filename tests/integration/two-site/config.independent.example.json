@@ -5,13 +5,13 @@
   "database_path": "/var/lib/logban/logban.sqlite",
   "start_position": "end",
   "log_sources": {
-    "bgt_access": {
-      "path": "/var/log/nginx/bgtweb_logban.log",
+    "site_access": {
+      "path": "/var/log/nginx/site_logban.log",
       "format": "nginx_custom",
       "log_format": "$remote_addr - - [$time_local] \"$request\" $status $body_bytes_sent \"$http_referer\" \"$http_user_agent\" \"$logban_response_origin\""
     },
-    "bgt2_access": {
-      "path": "/var/log/nginx/bgt2_access.log",
+    "site2_access": {
+      "path": "/var/log/nginx/site2_access.log",
       "format": "nginx_combined"
     }
   },
@@ -19,9 +19,9 @@
     "ignore_ips": [],
     "rules": [
       {
-        "id": "bgt-soft",
+        "id": "site-soft",
         "action": "soft_block",
-        "log_source": "bgt_access",
+        "log_source": "site_access",
         "path_regex": "^/captcha-demo$",
         "window": "10s",
         "threshold": 8,
@@ -29,9 +29,9 @@
         "ignore_ips": []
       },
       {
-        "id": "bgt-hard",
+        "id": "site-hard",
         "action": "nftables",
-        "log_source": "bgt_access",
+        "log_source": "site_access",
         "path_regex": "^/captcha-demo$",
         "window": "1s",
         "threshold": 10,
@@ -39,9 +39,9 @@
         "ignore_ips": []
       },
       {
-        "id": "bgt2-observe",
+        "id": "site2-observe",
         "action": "dry_run",
-        "log_source": "bgt2_access",
+        "log_source": "site2_access",
         "path_regex": "^/captcha-demo$",
         "window": "10s",
         "threshold": 8,
@@ -53,9 +53,9 @@
   "soft_block": {
     "cookie_ttl": "1m",
     "sites": {
-      "bgt": {
-        "hosts": ["bgt.my"],
-        "log_sources": ["bgt_access"]
+      "site": {
+        "hosts": ["site.test"],
+        "log_sources": ["site_access"]
       }
     }
   }

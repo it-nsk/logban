@@ -11,7 +11,7 @@ func TestNginxErrorParser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	event, err := p.Parse("2026/10/26 13:20:01 [error] 123#1: *7 user \"admin\": password mismatch, client: 203.0.113.7, server: bgt.my, request: \"GET /admin HTTP/1.1\"")
+	event, err := p.Parse("2026/10/26 13:20:01 [error] 123#1: *7 user \"admin\": password mismatch, client: 203.0.113.7, server: site.test, request: \"GET /admin HTTP/1.1\"")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,11 +36,11 @@ func TestSyslogSSHDParser(t *testing.T) {
 
 func TestSyslogSSHDParserAcceptsISOTime(t *testing.T) {
 	p, _ := New(FormatSyslogSSHD, "")
-	event, err := p.Parse("2026-10-25T00:08:42.695344+00:00 bgt-web sshd[96647]: Failed password for root from 45.198.224.51 port 12284 ssh2")
+	event, err := p.Parse("2026-10-25T00:08:42.695344+00:00 site-web sshd[96647]: Failed password for root from 192.0.2.51 port 12284 ssh2")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if event.IP.String() != "45.198.224.51" || event.Path != "/ssh/failed" {
+	if event.IP.String() != "192.0.2.51" || event.Path != "/ssh/failed" {
 		t.Fatalf("event=%+v", event)
 	}
 }
@@ -50,7 +50,7 @@ func TestSyslogSSHDParserDoesNotMisclassifySuccessfulLogin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = p.Parse("2026-10-25T00:08:42.695344+00:00 example-host sshd[96647]: Accepted publickey for deploy from 45.198.224.51 port 12284 ssh2")
+	_, err = p.Parse("2026-10-25T00:08:42.695344+00:00 example-host sshd[96647]: Accepted publickey for deploy from 192.0.2.51 port 12284 ssh2")
 	if err == nil || !IsIgnored(err) {
 		t.Fatalf("successful SSH login error = %v, want ignored record", err)
 	}

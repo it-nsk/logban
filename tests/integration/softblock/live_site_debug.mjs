@@ -3,7 +3,7 @@ import { chromium } from '../../../web/node_modules/playwright/index.mjs';
 const browser = await chromium.launch({
   executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
   headless: true,
-  args: ['--no-sandbox', '--no-proxy-server', '--host-resolver-rules=MAP bgt.my 127.0.0.1', '--ignore-certificate-errors'],
+  args: ['--no-sandbox', '--no-proxy-server', '--host-resolver-rules=MAP site.test 127.0.0.1', '--ignore-certificate-errors'],
 });
 
 try {
@@ -19,14 +19,14 @@ try {
       console.log(`verify body=${(await response.text()).slice(0, 500)}`);
     }
   });
-  const initial = await page.goto('https://bgt.my/captcha-demo', { waitUntil: 'domcontentloaded' });
+  const initial = await page.goto('https://site.test/captcha-demo', { waitUntil: 'domcontentloaded' });
   console.log(`initial status=${initial.status()} url=${page.url()}`);
   await page.locator('altcha-widget').waitFor();
   await page.getByText('Verified', { exact: true }).waitFor({ timeout: 30000 });
   const request = await page.locator('form').evaluate(form => Object.fromEntries(new FormData(form)));
   console.log(`form fields=${JSON.stringify(Object.keys(request))}`);
   await page.locator('button[type=submit]').click();
-  await page.waitForURL('https://bgt.my/captcha-demo', { timeout: 15000 });
+  await page.waitForURL('https://site.test/captcha-demo', { timeout: 15000 });
   console.log(`final url=${page.url()}`);
   const cookies = await context.cookies();
   const pass = cookies.find(cookie => cookie.name === '__Host-logban_pass');

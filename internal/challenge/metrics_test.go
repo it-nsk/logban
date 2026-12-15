@@ -15,7 +15,7 @@ func TestMetricsAdminEndpointAndFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.record(now, "bgt", metricIssued)
+	m.record(now, "site", metricIssued)
 	if err := m.flush(now); err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func TestMetricsAdminEndpointAndFailure(t *testing.T) {
 	if err := m.close(); err != nil {
 		t.Fatal(err)
 	}
-	m.record(now, "bgt", metricSolved)
+	m.record(now, "site", metricSolved)
 	if err := m.flush(now); err == nil || m.dropped() != 1 {
 		t.Fatalf("failure err=%v lost=%d", err, m.dropped())
 	}
@@ -47,9 +47,9 @@ func TestMetricsBatchPersistenceAndRetention(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.record(now, "bgt", metricIssued)
-	m.record(now.Add(time.Second), "bgt", metricIssued)
-	m.record(now, "bgt", metricSolved)
+	m.record(now, "site", metricIssued)
+	m.record(now.Add(time.Second), "site", metricIssued)
+	m.record(now, "site", metricSolved)
 	if err := m.flush(now); err != nil {
 		t.Fatal(err)
 	}
@@ -85,9 +85,9 @@ func TestMetricsBoundedAndRejectsUntrustedDimensions(t *testing.T) {
 	defer m.close()
 	now := time.Now()
 	for i := 0; i < maxMetricKeys+1; i++ {
-		m.record(now.Add(time.Duration(i)*metricBucket), "bgt", metricIssued)
+		m.record(now.Add(time.Duration(i)*metricBucket), "site", metricIssued)
 	}
-	m.record(now, "bgt", "untrusted")
+	m.record(now, "site", "untrusted")
 	if m.dropped() != 2 {
 		t.Fatalf("dropped = %d", m.dropped())
 	}
@@ -101,10 +101,10 @@ func TestMetricsKeepsLegacyFifteenSecondBucketsReadable(t *testing.T) {
 	}
 	defer m.close()
 	legacyBucket := now.Add(-15 * time.Second).Unix()
-	if _, err := m.db.Exec(`INSERT INTO metrics(bucket,site,reason,count) VALUES(?,?,?,?)`, legacyBucket, "bgt", metricIssued, 7); err != nil {
+	if _, err := m.db.Exec(`INSERT INTO metrics(bucket,site,reason,count) VALUES(?,?,?,?)`, legacyBucket, "site", metricIssued, 7); err != nil {
 		t.Fatal(err)
 	}
-	m.record(now.Add(time.Second), "bgt", metricSolved)
+	m.record(now.Add(time.Second), "site", metricSolved)
 	if err := m.flush(now.Add(2 * time.Second)); err != nil {
 		t.Fatal(err)
 	}

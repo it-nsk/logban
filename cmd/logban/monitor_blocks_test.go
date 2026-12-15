@@ -54,7 +54,7 @@ func TestMonitorShowsUnexpiredBlockRecords(t *testing.T) {
 
 func TestMonitorLogFileOverrideUsesServiceEnvironmentFile(t *testing.T) {
 	environmentFile := filepath.Join(t.TempDir(), "antiddos.env")
-	if err := os.WriteFile(environmentFile, []byte("# installer override\nANTIDDOS_LOG_FILE=/www/bgtweb/runtime/antiddos_access.log\n"), 0o600); err != nil {
+	if err := os.WriteFile(environmentFile, []byte("# installer override\nANTIDDOS_LOG_FILE=/www/site/runtime/antiddos_access.log\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -62,7 +62,7 @@ func TestMonitorLogFileOverrideUsesServiceEnvironmentFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "/www/bgtweb/runtime/antiddos_access.log"; got != want {
+	if want := "/www/site/runtime/antiddos_access.log"; got != want {
 		t.Fatalf("monitorLogFileOverride() = %q, want %q", got, want)
 	}
 }

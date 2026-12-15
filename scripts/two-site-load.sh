@@ -9,7 +9,7 @@ command_name="${1:-help}"
 argument="${2:-}"
 config=/etc/logban/config.json
 binary=/usr/local/bin/logban
-hosts=(bgt.my bgt2.test)
+hosts=(site.test site2.test)
 # Use a fresh benchmark subnet on every invocation. Soft decisions are
 # intentionally persisted in SQLite, so reusing a source IP would make a
 # subsequent hard-burst start in an already-challenged state.
@@ -47,13 +47,13 @@ validate(){
     require_commands
     [[ -x "$binary" && -r "$config" ]] || fail "LogBan binary/config is unavailable"
     jq -e '
-      .log_sources.bgt_access.path == "/var/log/nginx/bgtweb_logban.log" and
-      .log_sources.bgt2_access.path == "/var/log/nginx/bgt2_logban.log" and
-      .soft_block.sites.bgt.hosts == ["bgt.my"] and
-      .soft_block.sites.bgt.log_sources == ["bgt_access"] and
-      .soft_block.sites.bgt2.hosts == ["bgt2.test"] and
-      .soft_block.sites.bgt2.log_sources == ["bgt2_access"]
-    ' "$config" >/dev/null || fail "config does not have isolated bgt/bgt2 sources and sites"
+      .log_sources.site_access.path == "/var/log/nginx/site_logban.log" and
+      .log_sources.site2_access.path == "/var/log/nginx/site2_logban.log" and
+      .soft_block.sites.site.hosts == ["site.test"] and
+      .soft_block.sites.site.log_sources == ["site_access"] and
+      .soft_block.sites.site2.hosts == ["site2.test"] and
+      .soft_block.sites.site2.log_sources == ["site2_access"]
+    ' "$config" >/dev/null || fail "config does not have isolated site/site2 sources and sites"
     if [[ -n "$expected" ]]; then
         [[ "$(jq -r .block_mode "$config")" == "$expected" ]] || fail "expected block_mode=$expected"
     fi
@@ -71,15 +71,15 @@ validate_independent(){
     [[ -x "$binary" && -r "$config" ]] || fail "LogBan binary/config is unavailable"
     jq -e '
       .block_mode == "hybrid" and
-      .log_sources.bgt_access.path == "/var/log/nginx/bgtweb_logban.log" and
-      .log_sources.bgt2_access.path == "/var/log/nginx/bgt2_access.log" and
-      .soft_block.sites.bgt.hosts == ["bgt.my"] and
-      .soft_block.sites.bgt.log_sources == ["bgt_access"] and
-      (.soft_block.sites | has("bgt2") | not) and
-      any(.engine.rules[]; .log_source == "bgt_access" and .action == "soft_block") and
-      any(.engine.rules[]; .log_source == "bgt_access" and .action == "nftables") and
-      any(.engine.rules[]; .log_source == "bgt2_access" and .action == "dry_run") and
-      (all(.engine.rules[] | select(.log_source == "bgt2_access"); .action == "dry_run"))
+      .log_sources.site_access.path == "/var/log/nginx/site_logban.log" and
+      .log_sources.site2_access.path == "/var/log/nginx/site2_access.log" and
+      .soft_block.sites.site.hosts == ["site.test"] and
+      .soft_block.sites.site.log_sources == ["site_access"] and
+      (.soft_block.sites | has("site2") | not) and
+      any(.engine.rules[]; .log_source == "site_access" and .action == "soft_block") and
+      any(.engine.rules[]; .log_source == "site_access" and .action == "nftables") and
+      any(.engine.rules[]; .log_source == "site2_access" and .action == "dry_run") and
+      (all(.engine.rules[] | select(.log_source == "site2_access"); .action == "dry_run"))
     ' "$config" >/dev/null || fail "config does not match the independent hybrid profile"
     systemctl is-active --quiet logban.service || fail "logban.service is not active"
     systemctl is-active --quiet logban-challenge.service || fail "challenge checker is not active"
@@ -108,7 +108,7 @@ hard_probe(){
     sleep 0.3
     status=$(request "$host" "$source")
     printf '%s hard source=%s post_burst_http=%s (000 means nftables dropped it)\n' "$host" "$source" "$status"
-    "$binary" monitor --once --limit 200 | grep -qE "${host%%.*}-hard|bgt2-hard|bgt-hard" || { printf 'ERROR: hard detection is absent from monitor for %s\n' "$host" >&2; return 1; }
+    "$binary" monitor --once --limit 200 | grep -qE "${host%%.*}-hard|site2-hard|site-hard" || { printf 'ERROR: hard detection is absent from monitor for %s\n' "$host" >&2; return 1; }
 }
 nft_contains(){
     local source=$1
@@ -164,7 +164,7 @@ case "$command_name" in
     soft_probe 0 || fail 'independent soft probe failed'
     rapid_expect 0 firewall || fail 'independent firewall probe failed'
     rapid_expect 1 application || fail 'independent dry-run probe failed'
-    printf 'Independent profile OK: bgt.my uses CAPTCHA+nftables; bgt2.test is detection-only.\n'
+    printf 'Independent profile OK: site.test uses CAPTCHA+nftables; site2.test is detection-only.\n'
     ;;
   browser)
     validate "${argument:-hybrid}"

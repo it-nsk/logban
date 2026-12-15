@@ -17,10 +17,10 @@ command -v jq >/dev/null && command -v flock >/dev/null || { echo 'jq and flock 
 config=/etc/logban/config.json
 stamp=$(date +%Y%m%d-%H%M%S)
 out=/var/log/logban/log-study-replay-$stamp
-src=/home/semyon/Downloads/bgtweb_logs/bgtweb_logs
+src="${LOGBAN_SAMPLE_DIR:-/srv/logban/sample-logs}"
 exec 9>/run/logban-log-study-replay.lock
 flock -n 9 || { echo 'another log-study replay is running'; exit 1; }
-for f in nginx/bgtweb_access.log.1 nginx/bgtweb_all_access.log.1 nginx/error.log.1 system/auth.log.1 system/kern.log.1; do
+for f in nginx/site_access.log.1 nginx/site_all_access.log.1 nginx/error.log.1 system/auth.log.1 system/kern.log.1; do
   [[ -r "$src/$f" ]] || { echo "missing real log source: $src/$f"; exit 1; }
 done
 
@@ -82,16 +82,16 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 mkdir -p "$out/replay"
-touch "$out/replay/nginx_bgt_access.log" "$out/replay/nginx_all_access.log" "$out/replay/nginx_error.log" "$out/replay/ssh_auth.log" "$out/replay/netfilter.log"
+touch "$out/replay/nginx_site_access.log" "$out/replay/nginx_all_access.log" "$out/replay/nginx_error.log" "$out/replay/ssh_auth.log" "$out/replay/netfilter.log"
 chown logban:logban "$out/replay"/*.log
 chmod 0640 "$out/replay"/*.log
-jq --arg a "$out/replay/nginx_bgt_access.log" \
+jq --arg a "$out/replay/nginx_site_access.log" \
    --arg all "$out/replay/nginx_all_access.log" \
    --arg e "$out/replay/nginx_error.log" \
    --arg s "$out/replay/ssh_auth.log" \
    --arg n "$out/replay/netfilter.log" \
   '.block_mode="dry_run" |
-   .log_sources.nginx_bgt_access.path=$a |
+   .log_sources.nginx_site_access.path=$a |
    .log_sources.nginx_all_access.path=$all |
    .log_sources.nginx_error={path:$e,format:"nginx_error"} |
    .log_sources.ssh_auth={path:$s,format:"syslog_sshd"} |
@@ -103,7 +103,7 @@ soak_hash=$(sha256sum "$config" | awk '{print $1}')
 systemctl restart logban.service
 systemctl is-active --quiet logban.service
 started=$(date --iso-8601=seconds)
-for source in nginx_bgt_access nginx_all_access nginx_error ssh_auth netfilter; do
+for source in nginx_site_access nginx_all_access nginx_error ssh_auth netfilter; do
   for _ in $(seq 1 50); do
     journalctl -u logban --since "$started" --no-pager 2>/dev/null | grep -q "log file opened.*source=$source " && break
     sleep 0.1
@@ -112,7 +112,7 @@ for source in nginx_bgt_access nginx_all_access nginx_error ssh_auth netfilter; 
 done
 {
   echo "Replay speed=$speed duration=${duration}s; detection-only mode"
-  echo "Sources: $src/nginx/bgtweb_access.log.1, $src/nginx/bgtweb_all_access.log.1, $src/nginx/error.log.1, $src/system/auth.log.1, $src/system/kern.log.1"
+  echo "Sources: $src/nginx/site_access.log.1, $src/nginx/site_all_access.log.1, $src/nginx/error.log.1, $src/system/auth.log.1, $src/system/kern.log.1"
 } | tee "$out/README.txt"
 
 (
@@ -125,8 +125,8 @@ done
 sampler=$!
 
 python3 scripts/log-study-replay.py --speed "$speed" --duration "$duration" --output "$out/replay" \
-  --source nginx_bgt_access access "$src/nginx/bgtweb_access.log.1" \
-  --source nginx_all_access access "$src/nginx/bgtweb_all_access.log.1" \
+  --source nginx_site_access access "$src/nginx/site_access.log.1" \
+  --source nginx_all_access access "$src/nginx/site_all_access.log.1" \
   --source nginx_error error "$src/nginx/error.log.1" \
   --source ssh_auth syslog "$src/system/auth.log.1" \
   --source netfilter syslog "$src/system/kern.log.1"

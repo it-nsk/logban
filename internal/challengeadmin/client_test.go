@@ -44,14 +44,14 @@ func TestClientReadsMetricsAndEnforcesBounds(t *testing.T) {
 		if r.URL.Path != "/v1/metrics" || r.URL.Query().Get("limit") != "10" {
 			t.Errorf("unexpected request %s", r.URL.String())
 		}
-		_, _ = w.Write([]byte(`[{"bucket":1792756800,"site":"bgt","reason":"issued","count":2}]`))
+		_, _ = w.Write([]byte(`[{"bucket":1792756800,"site":"site","reason":"issued","count":2}]`))
 	})}
 	go server.Serve(listener)
 	defer server.Close()
 	client := &Client{SocketPath: path}
 	now := time.Now().UTC()
 	rows, err := client.Metrics(context.Background(), now.Add(-time.Hour), now, 10)
-	if err != nil || len(rows) != 1 || rows[0].Count != 2 || rows[0].Site != "bgt" {
+	if err != nil || len(rows) != 1 || rows[0].Count != 2 || rows[0].Site != "site" {
 		t.Fatalf("metrics=%+v error=%v", rows, err)
 	}
 	if _, err := client.Metrics(context.Background(), now.Add(-8*24*time.Hour), now, 10); err == nil {

@@ -70,7 +70,7 @@ error_log $case_dir/nginx/error.log notice;
 events {}
 http {
   access_log $case_dir/access.log combined;
-  server { listen 127.0.0.1:18080; server_name bgt.my; location / { return 200 "bgt.my firewall reconcile test\\n"; } }
+  server { listen 127.0.0.1:18080; server_name site.test; location / { return 200 "site.test firewall reconcile test\\n"; } }
 }
 EOF
 nginx -p "$case_dir/nginx" -c "$case_dir/nginx.conf"
@@ -102,16 +102,16 @@ PY
 run_backend() {
     local backend=$1 external=198.51.100.77 client=127.0.0.2
     cat >"$case_dir/config.json" <<EOF
-{"log_sources":{"bgt":{"path":"$case_dir/access.log","format":"nginx_combined"}},"database_path":"$case_dir/state.sqlite","start_position":"end","block_mode":"$backend","block_duration":"1m","block_tcp_ports":[18080],"engine":{"rules":[{"id":"bgt-request","log_source":"bgt","path_regex":"^/$","window":"1s","threshold":1,"group_by":"ip"}]}}
+{"log_sources":{"site":{"path":"$case_dir/access.log","format":"nginx_combined"}},"database_path":"$case_dir/state.sqlite","start_position":"end","block_mode":"$backend","block_duration":"1m","block_tcp_ports":[18080],"engine":{"rules":[{"id":"site-request","log_source":"site","path_regex":"^/$","window":"1s","threshold":1,"group_by":"ip"}]}}
 EOF
     "$binary" launch --config "$case_dir/config.json" >"$case_dir/$backend-daemon.log" 2>&1 &
     daemon_pid=$!
     wait_for 100 test -S /run/logban/control.sock || fail "$backend daemon control socket was not created"
 
-    # bgt.my is resolved only for this request. The non-primary loopback source
+    # site.test is resolved only for this request. The non-primary loopback source
     # lets the test later prove the real input-chain ban without losing access
     # to the test server itself.
-    curl --noproxy '*' --interface "$client" --resolve bgt.my:18080:127.0.0.1 -fsS http://bgt.my:18080/ >/dev/null
+    curl --noproxy '*' --interface "$client" --resolve site.test:18080:127.0.0.1 -fsS http://site.test:18080/ >/dev/null
     if [[ "$backend" == nftables ]]; then
         wait_for 100 nft_has "$client" || fail 'nftables detection did not create a managed block'
         nft add table inet firewall_reconcile_foreign

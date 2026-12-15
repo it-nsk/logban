@@ -21,7 +21,7 @@ func TestNginxSnippetPreviewAndWrite(t *testing.T) {
 		}},
 		"database_path": "/tmp/state.sqlite", "block_mode": "dry_run", "block_duration": "1m",
 		"soft_block": map[string]any{"cookie_ttl": "30m", "sites": map[string]any{
-			"bgt": map[string]any{"hosts": []string{"bgt.my"}, "log_sources": []string{"web"}},
+			"site": map[string]any{"hosts": []string{"site.test"}, "log_sources": []string{"web"}},
 		}},
 		"engine": map[string]any{"rules": []any{map[string]any{
 			"id": "limit", "log_source": "web", "path_regex": "^/$", "window": "5s", "threshold": 2, "group_by": "ip",
@@ -34,7 +34,7 @@ func TestNginxSnippetPreviewAndWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	outputDir := filepath.Join(root, "snippets")
-	args := []string{"nginx-snippet", "--config", configFile, "--site", "bgt", "--output", outputDir}
+	args := []string{"nginx-snippet", "--config", configFile, "--site", "site", "--output", outputDir}
 	var preview bytes.Buffer
 	if err := executeCommand(context.Background(), args, slog.Default(), &preview); err != nil {
 		t.Fatal(err)

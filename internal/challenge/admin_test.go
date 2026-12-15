@@ -13,7 +13,7 @@ import (
 func TestAdminStatusIsReadOnlyAndAbsentFromPublicMux(t *testing.T) {
 	now := time.Now().UTC()
 	state := softfeed.NewState()
-	snapshot := softfeed.Snapshot{Protocol: 1, Epoch: "status-epoch", Revision: 7, Mode: "soft_block", ConfigRevision: "cfg7", CookieTTL: "30m", Sites: []softfeed.Site{{ID: "bgt", Hosts: []string{"bgt.my"}}}, Decisions: []softfeed.Decision{}}
+	snapshot := softfeed.Snapshot{Protocol: 1, Epoch: "status-epoch", Revision: 7, Mode: "soft_block", ConfigRevision: "cfg7", CookieTTL: "30m", Sites: []softfeed.Site{{ID: "site", Hosts: []string{"site.test"}}}, Decisions: []softfeed.Decision{}}
 	raw, _ := json.Marshal(snapshot)
 	if err := state.ApplyJSON(raw, now); err != nil {
 		t.Fatal(err)

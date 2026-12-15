@@ -20,7 +20,7 @@ func TestRotateCredentialsKeepsProviderAndGraceOrRevokesCookies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldCookie, err := IssuePassCookie(before, "bgt", "bgt.my", 30*time.Minute, now)
+	oldCookie, err := IssuePassCookie(before, "site", "site.test", 30*time.Minute, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func TestRotateCredentialsKeepsProviderAndGraceOrRevokesCookies(t *testing.T) {
 	if got := after.Previous[0].AcceptUntil; !got.Equal(now.Add(time.Hour)) {
 		t.Fatalf("grace expiry=%s", got)
 	}
-	if err := VerifyPassCookie(after, oldCookie, "bgt", "bgt.my", 30*time.Minute, now.Add(time.Minute)); err != nil {
+	if err := VerifyPassCookie(after, oldCookie, "site", "site.test", 30*time.Minute, now.Add(time.Minute)); err != nil {
 		t.Fatalf("old cookie rejected during grace: %v", err)
 	}
 	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0600 {
@@ -55,7 +55,7 @@ func TestRotateCredentialsKeepsProviderAndGraceOrRevokesCookies(t *testing.T) {
 	if len(revoked.Previous) != 0 {
 		t.Fatalf("revoke retained %d previous keys", len(revoked.Previous))
 	}
-	if err := VerifyPassCookie(revoked, oldCookie, "bgt", "bgt.my", 30*time.Minute, now.Add(3*time.Minute)); err == nil {
+	if err := VerifyPassCookie(revoked, oldCookie, "site", "site.test", 30*time.Minute, now.Add(3*time.Minute)); err == nil {
 		t.Fatal("revoked cookie remained valid")
 	}
 }

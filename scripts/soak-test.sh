@@ -120,7 +120,7 @@ while (( $(date +%s) < ended_epoch )); do
       timestamp=$(date --iso-8601=seconds)
       code=$(curl --noproxy '*' -k -sS -o /dev/null -w '%{http_code}' \
         --connect-timeout "$connect_timeout" --max-time "$connect_timeout" \
-        --resolve bgt.my:443:127.0.0.1 https://bgt.my/ 2>>"$out_dir/curl-errors.log" || true)
+        --resolve site.test:443:127.0.0.1 https://site.test/ 2>>"$out_dir/curl-errors.log" || true)
       printf '%s,%d,%s\n' "$timestamp" "$i" "${code:-000}" >>"$out_dir/requests.csv"
       sleep "$request_gap"
     done

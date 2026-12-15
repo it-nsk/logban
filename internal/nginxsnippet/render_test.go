@@ -11,15 +11,15 @@ import (
 
 func TestRenderSiteIncludes(t *testing.T) {
 	files, err := Render(config.SiteConfig{
-		ID:         "bgt",
-		Hosts:      []string{"bgt.my"},
+		ID:         "site",
+		Hosts:      []string{"site.test"},
 		LogSources: []string{"web"},
 	}, []config.LogSourceConfig{{
 		ID:        "web",
-		Path:      "/var/log/nginx/bgt-access.log",
+		Path:      "/var/log/nginx/site-access.log",
 		Format:    config.LogFormatNginxCustom,
 		LogFormat: `$remote_addr [$time_local] "$request" $status $body_bytes_sent $logban_response_origin`,
-	}}, "/etc/nginx/snippets/logban-bgt")
+	}}, "/etc/nginx/snippets/logban-site")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,11 +34,11 @@ func TestRenderSiteIncludes(t *testing.T) {
 	}
 	for name, wants := range map[string][]string{
 		"http-shared.conf":      {"map $sent_http_x_logban_response_origin $logban_response_origin"},
-		"http-site.conf":        {`log_format logban_bgt_web '$remote_addr [$time_local]`},
-		"server-context.conf":   {"location = /__logban_check", "proxy_pass http://unix:/run/logban-challenge-check/check.sock:/__logban_check;", "proxy_set_header Upgrade $http_upgrade;", "@logban_bgt_challenge", "add_header X-LogBan-Response-Origin service always;"},
+		"http-site.conf":        {`log_format logban_site_web '$remote_addr [$time_local]`},
+		"server-context.conf":   {"location = /__logban_check", "proxy_pass http://unix:/run/logban-challenge-check/check.sock:/__logban_check;", "proxy_set_header Upgrade $http_upgrade;", "@logban_site_challenge", "add_header X-LogBan-Response-Origin service always;"},
 		"proxy-location.conf":   {"auth_request /__logban_check;", "proxy_intercept_errors off;"},
 		"fastcgi-location.conf": {"fastcgi_intercept_errors off;", "fastcgi_hide_header X-LogBan-Response-Origin;"},
-		"README.txt":            {`Include "/etc/nginx/snippets/logban-bgt/http-shared.conf" once`, `configured backend access log "/var/log/nginx/bgt-access.log"`, "only application locations", "Do not protect static assets", "Do not add a separate CAPTCHA access_log", "normal business access_log", "worker account must belong to the logban-check group", "After changing group membership, restart Nginx"},
+		"README.txt":            {`Include "/etc/nginx/snippets/logban-site/http-shared.conf" once`, `configured backend access log "/var/log/nginx/site-access.log"`, "only application locations", "Do not protect static assets", "Do not add a separate CAPTCHA access_log", "normal business access_log", "worker account must belong to the logban-check group", "After changing group membership, restart Nginx"},
 	} {
 		for _, want := range wants {
 			if !strings.Contains(byName[name], want) {
@@ -54,8 +54,8 @@ func TestRenderRejectsUnsafeSiteAndLogSourceIDs(t *testing.T) {
 		site    config.SiteConfig
 		sources []config.LogSourceConfig
 	}{
-		{name: "site path injection", site: config.SiteConfig{ID: "../bgt"}, sources: []config.LogSourceConfig{{ID: "web"}}},
-		{name: "source path injection", site: config.SiteConfig{ID: "bgt"}, sources: []config.LogSourceConfig{{ID: "web; include /tmp/x"}}},
+		{name: "site path injection", site: config.SiteConfig{ID: "../site"}, sources: []config.LogSourceConfig{{ID: "web"}}},
+		{name: "source path injection", site: config.SiteConfig{ID: "site"}, sources: []config.LogSourceConfig{{ID: "web; include /tmp/x"}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
