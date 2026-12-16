@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/it-nsk/logban/internal/engine"
 	"github.com/it-nsk/logban/internal/parser"
+	"github.com/it-nsk/logban/internal/request"
 )
 
 const validYAML09Sample = `
@@ -84,6 +86,9 @@ func TestDecodeYAML09SampleShape(t *testing.T) {
 	if cfg.System.Database != "/var/lib/logban/db.sqlite" || len(cfg.System.Whitelist) != 2 || cfg.System.RewriteHistory || cfg.System.ReleaseMissing {
 		t.Fatalf("system = %+v", cfg.System)
 	}
+	if cfg.System.BlockDuration != 5*time.Minute || len(cfg.System.BlockTCPPorts) != 0 {
+		t.Fatalf("default firewall policy = %s/%v", cfg.System.BlockDuration, cfg.System.BlockTCPPorts)
+	}
 	if cfg.SoftBlock == nil || cfg.SoftBlock.CookieTTL != 30*time.Minute || len(cfg.SoftBlock.Sites) != 1 {
 		t.Fatalf("soft block = %+v", cfg.SoftBlock)
 	}
@@ -104,6 +109,146 @@ func TestDecodeYAML09SampleShape(t *testing.T) {
 	}
 	if cfg.Actions["observe"].Type != "void" || cfg.Actions["observe"].DedupeFor != time.Minute || cfg.Actions["firewall_nft"].Backend != "nftables" {
 		t.Fatalf("actions = %+v", cfg.Actions)
+	}
+}
+
+func TestYAML09FirewallPoliciesReachUniversalDetection(t *testing.T) {
+	doc := strings.Replace(validYAML09Sample, "system:\n", "system:\n  block_duration: 20m\n  block_tcp_ports: [80, 443]\n", 1)
+	doc = strings.Replace(doc, "    threshold: 8\n", "    threshold: 1\n", 1)
+	doc = strings.Replace(doc, "    action: challenge_1\n", "    action: firewall_iptables\n    block_duration: 1s\n    repeat_block_multiplier: 3\n    repeat_block_max_duration: 24h\n", 1)
+	cfg, err := DecodeYAML09(strings.NewReader(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.System.BlockDuration != 20*time.Minute || len(cfg.System.BlockTCPPorts) != 2 || cfg.System.BlockTCPPorts[0] != 80 || cfg.System.BlockTCPPorts[1] != 443 {
+		t.Fatalf("system firewall policy = %+v", cfg.System)
+	}
+	rule := cfg.Rules["site-soft"]
+	if rule.BlockDuration != time.Second || rule.BlockPermanent || rule.RepeatBlockMultiplier != 3 || rule.RepeatBlockMaxDuration != 24*time.Hour {
+		t.Fatalf("parsed firewall rule policy = %+v", rule)
+	}
+	instance, err := cfg.BuildUniversalEngine()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ip := netip.MustParseAddr("203.0.113.8")
+	event := request.UniversalEvent{Timestamp: time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC), SourceID: "nginx_access_log1", ParserID: "nginx_access_1", IP: &ip, Fields: map[string]request.TypedField{
+		"path": {Type: request.FieldString, Value: "/"},
+	}}
+	results, matched, err := instance.Process(event)
+	if err != nil || !matched || len(results) != 1 || results[0].Detection == nil {
+		t.Fatalf("universal detection result=%+v matched=%v err=%v", results, matched, err)
+	}
+	detection := results[0].Detection
+	if detection.ActionType != "firewall" || detection.ActionBackend != "iptables" || detection.BlockDuration != time.Second || detection.BlockPermanent || detection.RepeatBlockMultiplier != 3 || detection.RepeatBlockMaxDuration != 24*time.Hour || len(detection.BlockTCPPorts) != 2 || detection.BlockTCPPorts[0] != 80 || detection.BlockTCPPorts[1] != 443 {
+		t.Fatalf("action policy lost in detection: %+v", detection)
+	}
+}
+
+func TestYAML09FirewallPolicyDefaultsAndPermanentNftables(t *testing.T) {
+	for _, tc := range []struct {
+		name, ruleFields string
+		wantDuration     time.Duration
+		wantPermanent    bool
+	}{
+		{name: "global default", wantDuration: 5 * time.Minute},
+		{name: "permanent nftables", ruleFields: "    block_duration: permanent\n", wantPermanent: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := strings.Replace(validYAML09Sample, "    action: challenge_1\n", "    action: firewall_nft\n"+tc.ruleFields, 1)
+			doc = strings.Replace(doc, "    threshold: 8\n", "    threshold: 1\n", 1)
+			cfg, err := DecodeYAML09(strings.NewReader(doc))
+			if err != nil {
+				t.Fatal(err)
+			}
+			instance, err := cfg.BuildUniversalEngine()
+			if err != nil {
+				t.Fatal(err)
+			}
+			ip := netip.MustParseAddr("203.0.113.8")
+			event := request.UniversalEvent{Timestamp: time.Now(), SourceID: "nginx_access_log1", ParserID: "nginx_access_1", IP: &ip, Fields: map[string]request.TypedField{"path": {Type: request.FieldString, Value: "/"}}}
+			results, _, err := instance.Process(event)
+			if err != nil || len(results) != 1 || results[0].Detection == nil {
+				t.Fatalf("universal detection result=%+v err=%v", results, err)
+			}
+			detection := results[0].Detection
+			if detection.BlockDuration != tc.wantDuration || detection.BlockPermanent != tc.wantPermanent || detection.RepeatBlockMultiplier != 1 {
+				t.Fatalf("resolved firewall policy = %+v", detection)
+			}
+		})
+	}
+}
+
+func TestYAML09VoidDedupeForReachesUniversalDetection(t *testing.T) {
+	doc := strings.Replace(validYAML09Sample, "    threshold: 8\n", "    threshold: 1\n", 1)
+	doc = strings.Replace(doc, "    action: challenge_1\n", "    action: observe\n", 1)
+	cfg, err := DecodeYAML09(strings.NewReader(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	instance, err := cfg.BuildUniversalEngine()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ip := netip.MustParseAddr("203.0.113.8")
+	event := request.UniversalEvent{Timestamp: time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC), SourceID: "nginx_access_log1", ParserID: "nginx_access_1", IP: &ip, Fields: map[string]request.TypedField{
+		"path": {Type: request.FieldString, Value: "/"},
+	}}
+	results, matched, err := instance.Process(event)
+	if err != nil || !matched || len(results) != 1 || results[0].Detection == nil {
+		t.Fatalf("universal detection result=%+v matched=%v err=%v", results, matched, err)
+	}
+	detection := results[0].Detection
+	if detection.ActionType != "void" || detection.DedupeFor != time.Minute {
+		t.Fatalf("void dedupe policy lost in detection: %+v", detection)
+	}
+}
+
+func TestDecodeYAML09ValidatesLegacyFirewallPolicyLimits(t *testing.T) {
+	permanentIPTables := strings.Replace(validYAML09Sample, "action: challenge_1", "action: firewall_iptables", 1)
+	permanentIPTables = strings.Replace(permanentIPTables, "    action: firewall_iptables\n", "    action: firewall_iptables\n    block_duration: permanent\n", 1)
+	tooLongIPTables := strings.Replace(validYAML09Sample, "action: challenge_1", "action: firewall_iptables", 1)
+	tooLongIPTables = strings.Replace(tooLongIPTables, "    action: firewall_iptables\n", "    action: firewall_iptables\n    block_duration: 2147484s\n", 1)
+	missingRepeatMax := strings.Replace(validYAML09Sample, "action: challenge_1", "action: firewall_nft", 1)
+	missingRepeatMax = strings.Replace(missingRepeatMax, "    action: firewall_nft\n", "    action: firewall_nft\n    repeat_block_multiplier: 2\n", 1)
+	challengeDuration := strings.Replace(validYAML09Sample, "    action: challenge_1\n", "    action: challenge_1\n    block_duration: 10m\n", 1)
+	invalidSystemDuration := strings.Replace(validYAML09Sample, "system:\n", "system:\n  block_duration: 90s\n", 1)
+	duplicatePorts := strings.Replace(validYAML09Sample, "system:\n", "system:\n  block_tcp_ports: [80, 80]\n", 1)
+	badPort := strings.Replace(validYAML09Sample, "system:\n", "system:\n  block_tcp_ports: [65536]\n", 1)
+	tooLongRepeatIPTables := strings.Replace(validYAML09Sample, "action: challenge_1", "action: firewall_iptables", 1)
+	tooLongRepeatIPTables = strings.Replace(tooLongRepeatIPTables, "    action: firewall_iptables\n", "    action: firewall_iptables\n    repeat_block_multiplier: 2\n    repeat_block_max_duration: 2147484s\n", 1)
+	tooShortRuleDuration := strings.Replace(validYAML09Sample, "action: challenge_1", "action: firewall_nft", 1)
+	tooShortRuleDuration = strings.Replace(tooShortRuleDuration, "    action: firewall_nft\n", "    action: firewall_nft\n    block_duration: 999ms\n", 1)
+	tooShortRepeatMax := strings.Replace(validYAML09Sample, "action: challenge_1", "action: firewall_nft", 1)
+	tooShortRepeatMax = strings.Replace(tooShortRepeatMax, "    action: firewall_nft\n", "    action: firewall_nft\n    repeat_block_multiplier: 2\n    repeat_block_max_duration: 999ms\n", 1)
+	tooLargeMultiplier := strings.Replace(validYAML09Sample, "action: challenge_1", "action: firewall_nft", 1)
+	tooLargeMultiplier = strings.Replace(tooLargeMultiplier, "    action: firewall_nft\n", "    action: firewall_nft\n    repeat_block_multiplier: 17\n    repeat_block_max_duration: 24h\n", 1)
+	zeroMultiplier := strings.Replace(validYAML09Sample, "action: challenge_1", "action: firewall_nft", 1)
+	zeroMultiplier = strings.Replace(zeroMultiplier, "    action: firewall_nft\n", "    action: firewall_nft\n    repeat_block_multiplier: 0\n", 1)
+	for _, tc := range []struct{ name, doc string }{
+		{"permanent iptables", permanentIPTables},
+		{"iptables duration cap", tooLongIPTables},
+		{"iptables repeat cap", tooLongRepeatIPTables},
+		{"missing repeat max", missingRepeatMax},
+		{"challenge rejects firewall duration", challengeDuration},
+		{"global duration must use whole minutes", invalidSystemDuration},
+		{"duplicate ports", duplicatePorts},
+		{"out of range port", badPort},
+		{"rule duration minimum", tooShortRuleDuration},
+		{"repeat max minimum", tooShortRepeatMax},
+		{"repeat multiplier maximum", tooLargeMultiplier},
+		{"explicit zero repeat multiplier", zeroMultiplier},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := DecodeYAML09(strings.NewReader(tc.doc)); err == nil {
+				t.Fatal("invalid firewall policy was accepted")
+			}
+		})
+	}
+	maxDuration := strings.Replace(validYAML09Sample, "action: challenge_1", "action: firewall_iptables", 1)
+	maxDuration = strings.Replace(maxDuration, "    action: firewall_iptables\n", "    action: firewall_iptables\n    block_duration: 2147483s\n", 1)
+	if _, err := DecodeYAML09(strings.NewReader(maxDuration)); err != nil {
+		t.Fatalf("iptables exact maximum duration was rejected: %v", err)
 	}
 }
 

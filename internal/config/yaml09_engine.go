@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"sort"
+	"time"
 
 	"github.com/it-nsk/logban/internal/engine"
 )
@@ -31,11 +32,27 @@ func (config *YAML09Config) BuildUniversalEngine() (*engine.UniversalEngine, err
 				Field: condition.Field, Operator: condition.Operator, Value: value,
 			})
 		}
+		action := config.Actions[configured.Action]
+		blockDuration := time.Duration(0)
+		var blockTCPPorts []uint16
+		if action.Type == "challenge" {
+			blockDuration = config.System.BlockDuration
+		} else if action.Type == "firewall" && !configured.BlockPermanent {
+			blockDuration = configured.BlockDuration
+			if blockDuration == 0 {
+				blockDuration = config.System.BlockDuration
+			}
+		}
+		if action.Type == "firewall" {
+			blockTCPPorts = append([]uint16(nil), config.System.BlockTCPPorts...)
+		}
 		rules = append(rules, engine.UniversalRule{
 			ID: ruleID, Event: configured.Event, Conditions: conditions,
 			Window: configured.Window, Threshold: configured.Threshold,
 			GroupBy: append([]string(nil), configured.GroupBy...), Action: configured.Action,
-			ActionType: config.Actions[configured.Action].Type,
+			ActionType: action.Type, ActionBackend: action.Backend, DedupeFor: action.DedupeFor, BlockTCPPorts: blockTCPPorts,
+			BlockDuration: blockDuration, BlockPermanent: configured.BlockPermanent,
+			RepeatBlockMultiplier: configured.RepeatBlockMultiplier, RepeatBlockMaxDuration: configured.RepeatBlockMaxDuration,
 		})
 	}
 	return engine.NewUniversalEngine(rules, engine.UniversalOptions{Whitelist: append([]string(nil), config.System.Whitelist...)})

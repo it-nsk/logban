@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/it-nsk/logban/internal/blockpolicy"
 	"github.com/it-nsk/logban/internal/hostpattern"
 	"github.com/it-nsk/logban/internal/request"
 	"gopkg.in/yaml.v3"
@@ -31,10 +32,12 @@ type YAML09Config struct {
 }
 
 type YAML09System struct {
-	Database       string   `yaml:"database"`
-	Whitelist      []string `yaml:"whitelist"`
-	RewriteHistory bool     `yaml:"rewrite_history"`
-	ReleaseMissing bool     `yaml:"release_missing"`
+	Database       string        `yaml:"database"`
+	Whitelist      []string      `yaml:"whitelist"`
+	RewriteHistory bool          `yaml:"rewrite_history"`
+	ReleaseMissing bool          `yaml:"release_missing"`
+	BlockDuration  time.Duration `yaml:"block_duration"`
+	BlockTCPPorts  []uint16      `yaml:"block_tcp_ports,omitempty"`
 }
 
 type YAML09SoftBlock struct {
@@ -71,12 +74,16 @@ type YAML09Timestamp struct {
 }
 
 type YAML09Rule struct {
-	Event      string            `yaml:"event"`
-	Conditions []YAML09Condition `yaml:"conditions"`
-	Window     time.Duration     `yaml:"window"`
-	Threshold  int               `yaml:"threshold"`
-	GroupBy    []string          `yaml:"group_by"`
-	Action     string            `yaml:"action"`
+	Event                  string            `yaml:"event"`
+	Conditions             []YAML09Condition `yaml:"conditions"`
+	Window                 time.Duration     `yaml:"window"`
+	Threshold              int               `yaml:"threshold"`
+	GroupBy                []string          `yaml:"group_by"`
+	Action                 string            `yaml:"action"`
+	BlockDuration          time.Duration     `yaml:"block_duration,omitempty"`
+	BlockPermanent         bool              `yaml:"block_permanent,omitempty"`
+	RepeatBlockMultiplier  int               `yaml:"repeat_block_multiplier,omitempty"`
+	RepeatBlockMaxDuration time.Duration     `yaml:"repeat_block_max_duration,omitempty"`
 }
 
 type YAML09Condition struct {
@@ -104,6 +111,8 @@ type yaml09RawSystem struct {
 	Whitelist      *[]string `yaml:"whitelist"`
 	RewriteHistory *bool     `yaml:"rewrite_history"`
 	ReleaseMissing *bool     `yaml:"release_missing"`
+	BlockDuration  string    `yaml:"block_duration,omitempty"`
+	BlockTCPPorts  []int     `yaml:"block_tcp_ports,omitempty"`
 }
 
 type yaml09RawSoftBlock struct {
@@ -140,12 +149,15 @@ type yaml09RawTimestamp struct {
 }
 
 type yaml09RawRule struct {
-	Event      string               `yaml:"event"`
-	Conditions []yaml09RawCondition `yaml:"conditions"`
-	Window     string               `yaml:"window"`
-	Threshold  int                  `yaml:"threshold"`
-	GroupBy    []string             `yaml:"group_by"`
-	Action     string               `yaml:"action"`
+	Event                  string               `yaml:"event"`
+	Conditions             []yaml09RawCondition `yaml:"conditions"`
+	Window                 string               `yaml:"window"`
+	Threshold              int                  `yaml:"threshold"`
+	GroupBy                []string             `yaml:"group_by"`
+	Action                 string               `yaml:"action"`
+	BlockDuration          string               `yaml:"block_duration,omitempty"`
+	RepeatBlockMultiplier  *int                 `yaml:"repeat_block_multiplier,omitempty"`
+	RepeatBlockMaxDuration string               `yaml:"repeat_block_max_duration,omitempty"`
 }
 
 type yaml09RawCondition struct {
@@ -231,6 +243,30 @@ func validateYAML09(raw yaml09Raw) (YAML09Config, error) {
 	if system.RewriteHistory == nil || system.ReleaseMissing == nil {
 		return YAML09Config{}, fmt.Errorf("system.rewrite_history and system.release_missing are required booleans")
 	}
+	blockDuration := DefaultBlockDuration
+	if system.BlockDuration != "" {
+		duration, err := ParseDuration(system.BlockDuration)
+		if err != nil {
+			return YAML09Config{}, fmt.Errorf("system.block_duration must be between %s and %s", blockpolicy.MinDuration(), blockpolicy.MaxDuration())
+		}
+		blockDuration = duration
+	}
+	if err := blockpolicy.ValidateDuration(blockDuration); err != nil {
+		return YAML09Config{}, fmt.Errorf("system.block_duration: %w", err)
+	}
+	blockTCPPorts := make([]uint16, 0, len(system.BlockTCPPorts))
+	seenPorts := make(map[int]bool, len(system.BlockTCPPorts))
+	for index, port := range system.BlockTCPPorts {
+		if port < 1 || port > 65535 {
+			return YAML09Config{}, fmt.Errorf("system.block_tcp_ports[%d] must be between 1 and 65535", index)
+		}
+		if seenPorts[port] {
+			return YAML09Config{}, fmt.Errorf("system.block_tcp_ports contains duplicate port %d", port)
+		}
+		seenPorts[port] = true
+		blockTCPPorts = append(blockTCPPorts, uint16(port))
+	}
+	sort.Slice(blockTCPPorts, func(i, j int) bool { return blockTCPPorts[i] < blockTCPPorts[j] })
 	whitelist, err := canonicalYAML09Whitelist(*system.Whitelist)
 	if err != nil {
 		return YAML09Config{}, err
@@ -249,6 +285,7 @@ func validateYAML09(raw yaml09Raw) (YAML09Config, error) {
 		System: YAML09System{
 			Database: filepath.Clean(system.Database), Whitelist: whitelist,
 			RewriteHistory: *system.RewriteHistory, ReleaseMissing: *system.ReleaseMissing,
+			BlockDuration: blockDuration, BlockTCPPorts: blockTCPPorts,
 		},
 		Sources: make(map[string]YAML09Source, len(raw.Sources)),
 		Rules:   make(map[string]YAML09Rule, len(raw.Rules)),
@@ -408,8 +445,57 @@ func validateYAML09Rule(ruleID string, raw yaml09RawRule, config YAML09Config) (
 	if len(raw.GroupBy) != 1 || raw.GroupBy[0] != "ip" {
 		return YAML09Rule{}, "", fmt.Errorf("rules[%q].group_by must contain exactly [ip]", ruleID)
 	}
-	if _, exists := config.Actions[raw.Action]; !exists {
+	action, exists := config.Actions[raw.Action]
+	if !exists {
 		return YAML09Rule{}, "", fmt.Errorf("rules[%q] references unknown action %q", ruleID, raw.Action)
+	}
+	blockDuration := time.Duration(0)
+	blockPermanent := false
+	if raw.BlockDuration == "permanent" {
+		blockPermanent = true
+	} else if raw.BlockDuration != "" {
+		blockDuration, err = ParseDuration(raw.BlockDuration)
+		if err != nil || blockDuration < time.Second {
+			return YAML09Rule{}, "", fmt.Errorf("rules[%q].block_duration must be permanent or a positive duration", ruleID)
+		}
+	}
+	repeatMultiplier := 1
+	if raw.RepeatBlockMultiplier != nil {
+		repeatMultiplier = *raw.RepeatBlockMultiplier
+	}
+	if repeatMultiplier < 1 || repeatMultiplier > 16 {
+		return YAML09Rule{}, "", fmt.Errorf("rules[%q].repeat_block_multiplier must be between 1 and 16", ruleID)
+	}
+	repeatMax := time.Duration(0)
+	if raw.RepeatBlockMaxDuration != "" {
+		repeatMax, err = ParseDuration(raw.RepeatBlockMaxDuration)
+		if err != nil || repeatMax < time.Second {
+			return YAML09Rule{}, "", fmt.Errorf("rules[%q].repeat_block_max_duration must be a positive duration", ruleID)
+		}
+	}
+	usesFirewallPolicy := raw.BlockDuration != "" || raw.RepeatBlockMultiplier != nil || raw.RepeatBlockMaxDuration != ""
+	if usesFirewallPolicy && action.Type != "firewall" {
+		return YAML09Rule{}, "", fmt.Errorf("rules[%q] firewall duration/escalation fields require a firewall action", ruleID)
+	}
+	if action.Type == "firewall" {
+		if blockPermanent && action.Backend != "nftables" {
+			return YAML09Rule{}, "", fmt.Errorf("rules[%q].block_duration permanent requires nftables", ruleID)
+		}
+		if repeatMultiplier > 1 && repeatMax == 0 {
+			return YAML09Rule{}, "", fmt.Errorf("rules[%q].repeat_block_max_duration is required when repeat_block_multiplier is greater than 1", ruleID)
+		}
+		if action.Backend == "iptables" {
+			effectiveDuration := config.System.BlockDuration
+			if blockDuration > 0 {
+				effectiveDuration = blockDuration
+			}
+			if effectiveDuration > IPSetMaxTimeout {
+				return YAML09Rule{}, "", fmt.Errorf("rules[%q].block_duration exceeds iptables+ipset maximum %s; use nftables", ruleID, IPSetMaxTimeout)
+			}
+			if repeatMax > IPSetMaxTimeout {
+				return YAML09Rule{}, "", fmt.Errorf("rules[%q].repeat_block_max_duration exceeds iptables+ipset maximum %s", ruleID, IPSetMaxTimeout)
+			}
+		}
 	}
 	if len(raw.Conditions) == 0 {
 		return YAML09Rule{}, "", fmt.Errorf("rules[%q].conditions must contain at least one condition", ruleID)
@@ -433,6 +519,8 @@ func validateYAML09Rule(ruleID string, raw yaml09RawRule, config YAML09Config) (
 	return YAML09Rule{
 		Event: raw.Event, Conditions: conditions, Window: window, Threshold: raw.Threshold,
 		GroupBy: append([]string(nil), raw.GroupBy...), Action: raw.Action,
+		BlockDuration: blockDuration, BlockPermanent: blockPermanent,
+		RepeatBlockMultiplier: repeatMultiplier, RepeatBlockMaxDuration: repeatMax,
 	}, parts[0], nil
 }
 

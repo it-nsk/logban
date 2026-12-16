@@ -29,14 +29,21 @@ type UniversalCondition struct {
 // UniversalRule is a source-independent rule for UniversalEvent records.
 // Event uses the source_id.event_id identity carried by UniversalEvent.
 type UniversalRule struct {
-	ID         string
-	Event      string
-	Conditions []UniversalCondition
-	Window     time.Duration
-	Threshold  int
-	GroupBy    []string
-	Action     string
-	ActionType string
+	ID                     string
+	Event                  string
+	Conditions             []UniversalCondition
+	Window                 time.Duration
+	Threshold              int
+	GroupBy                []string
+	Action                 string
+	ActionType             string
+	ActionBackend          string
+	DedupeFor              time.Duration
+	BlockTCPPorts          []uint16
+	BlockDuration          time.Duration
+	BlockPermanent         bool
+	RepeatBlockMultiplier  int
+	RepeatBlockMaxDuration time.Duration
 }
 
 type UniversalOptions struct {
@@ -45,17 +52,24 @@ type UniversalOptions struct {
 }
 
 type UniversalDetection struct {
-	RuleID         string
-	RuleRevision   string
-	SourceID       string
-	ParserID       string
-	Action         string
-	ActionType     string
-	GroupIP        netip.Addr
-	EventTimestamp time.Time
-	Count          int
-	Window         time.Duration
-	Threshold      int
+	RuleID                 string
+	RuleRevision           string
+	SourceID               string
+	ParserID               string
+	Action                 string
+	ActionType             string
+	ActionBackend          string
+	DedupeFor              time.Duration
+	BlockTCPPorts          []uint16
+	BlockDuration          time.Duration
+	BlockPermanent         bool
+	RepeatBlockMultiplier  int
+	RepeatBlockMaxDuration time.Duration
+	GroupIP                netip.Addr
+	EventTimestamp         time.Time
+	Count                  int
+	Window                 time.Duration
+	Threshold              int
 }
 
 type UniversalEvaluation struct {
@@ -85,17 +99,24 @@ type compiledUniversalCondition struct {
 }
 
 type compiledUniversalRule struct {
-	id         string
-	revision   string
-	sourceID   string
-	parserID   string
-	action     string
-	actionType string
-	window     time.Duration
-	threshold  int
-	conditions []compiledUniversalCondition
-	groups     map[GroupKey]*timestampWindow
-	expiry     expiryHeap
+	id                     string
+	revision               string
+	sourceID               string
+	parserID               string
+	action                 string
+	actionType             string
+	actionBackend          string
+	dedupeFor              time.Duration
+	blockTCPPorts          []uint16
+	blockDuration          time.Duration
+	blockPermanent         bool
+	repeatBlockMultiplier  int
+	repeatBlockMaxDuration time.Duration
+	window                 time.Duration
+	threshold              int
+	conditions             []compiledUniversalCondition
+	groups                 map[GroupKey]*timestampWindow
+	expiry                 expiryHeap
 }
 
 // NewUniversalEngine compiles rules for UniversalEvent without changing the
@@ -121,6 +142,61 @@ func NewUniversalEngine(rules []UniversalRule, options UniversalOptions) (*Unive
 		if !validUniversalID(rule.Action) {
 			return nil, fmt.Errorf("rule[%q].action must match %q", rule.ID, universalIDPattern.String())
 		}
+		repeatMultiplier := rule.RepeatBlockMultiplier
+		if repeatMultiplier == 0 {
+			repeatMultiplier = 1
+		}
+		if repeatMultiplier < 1 || repeatMultiplier > 16 {
+			return nil, fmt.Errorf("rule[%q].repeat_block_multiplier must be between 1 and 16", rule.ID)
+		}
+		if rule.DedupeFor < 0 || rule.BlockDuration < 0 || rule.RepeatBlockMaxDuration < 0 || (rule.RepeatBlockMaxDuration > 0 && rule.RepeatBlockMaxDuration < time.Second) {
+			return nil, fmt.Errorf("rule[%q] action durations must be positive", rule.ID)
+		}
+		if rule.BlockPermanent && rule.BlockDuration != 0 {
+			return nil, fmt.Errorf("rule[%q] permanent block cannot also have block_duration", rule.ID)
+		}
+		seenPorts := make(map[uint16]bool, len(rule.BlockTCPPorts))
+		for _, port := range rule.BlockTCPPorts {
+			if port == 0 || seenPorts[port] {
+				return nil, fmt.Errorf("rule[%q].block_tcp_ports must contain unique ports between 1 and 65535", rule.ID)
+			}
+			seenPorts[port] = true
+		}
+		if rule.ActionType != "" {
+			switch rule.ActionType {
+			case "void":
+				if rule.DedupeFor <= 0 {
+					return nil, fmt.Errorf("rule[%q].dedupe_for must be positive for a void action", rule.ID)
+				}
+				if rule.ActionBackend != "" || len(rule.BlockTCPPorts) != 0 || rule.BlockDuration != 0 || rule.BlockPermanent || rule.RepeatBlockMaxDuration != 0 || repeatMultiplier != 1 {
+					return nil, fmt.Errorf("rule[%q] firewall policy requires a firewall action", rule.ID)
+				}
+			case "challenge":
+				if rule.ActionBackend != "" || len(rule.BlockTCPPorts) != 0 || rule.DedupeFor != 0 || rule.BlockPermanent || rule.RepeatBlockMaxDuration != 0 || repeatMultiplier != 1 {
+					return nil, fmt.Errorf("rule[%q] firewall policy requires a firewall action", rule.ID)
+				}
+			case "firewall":
+				if rule.DedupeFor != 0 {
+					return nil, fmt.Errorf("rule[%q].dedupe_for is only valid for a void action", rule.ID)
+				}
+				if rule.ActionBackend != "nftables" && rule.ActionBackend != "iptables" {
+					return nil, fmt.Errorf("rule[%q].action_backend must be nftables or iptables", rule.ID)
+				}
+				if rule.BlockPermanent && rule.ActionBackend != "nftables" {
+					return nil, fmt.Errorf("rule[%q] permanent blocks require nftables", rule.ID)
+				}
+				if repeatMultiplier > 1 && rule.RepeatBlockMaxDuration == 0 {
+					return nil, fmt.Errorf("rule[%q].repeat_block_max_duration is required when repeat_block_multiplier is greater than 1", rule.ID)
+				}
+				if rule.ActionBackend == "iptables" && (rule.BlockDuration > time.Duration(2147483)*time.Second || rule.RepeatBlockMaxDuration > time.Duration(2147483)*time.Second) {
+					return nil, fmt.Errorf("rule[%q] duration exceeds iptables+ipset maximum", rule.ID)
+				}
+			default:
+				return nil, fmt.Errorf("rule[%q].action_type must be void, challenge, or firewall", rule.ID)
+			}
+		} else if rule.ActionBackend != "" || rule.DedupeFor != 0 || len(rule.BlockTCPPorts) != 0 || rule.BlockDuration > 0 || rule.BlockPermanent || rule.RepeatBlockMaxDuration > 0 || repeatMultiplier > 1 {
+			return nil, fmt.Errorf("rule[%q] action type is required for firewall policy", rule.ID)
+		}
 		parts := strings.Split(rule.Event, ".")
 		if len(parts) != 2 || !validUniversalID(parts[0]) || !validUniversalID(parts[1]) {
 			return nil, fmt.Errorf("rule[%q].event must be source_id.event_id", rule.ID)
@@ -145,12 +221,15 @@ func NewUniversalEngine(rules []UniversalRule, options UniversalOptions) (*Unive
 			}
 			conditions = append(conditions, compiled)
 		}
+		rule.RepeatBlockMultiplier = repeatMultiplier
 		revision, revisionErr := universalRuleRevision(rule, parts[0], parts[1])
 		if revisionErr != nil {
 			return nil, fmt.Errorf("rule[%q] revision: %w", rule.ID, revisionErr)
 		}
 		result.rules = append(result.rules, compiledUniversalRule{
 			id: rule.ID, revision: revision, sourceID: parts[0], parserID: parts[1], action: rule.Action, actionType: rule.ActionType,
+			actionBackend: rule.ActionBackend, dedupeFor: rule.DedupeFor, blockTCPPorts: append([]uint16(nil), rule.BlockTCPPorts...), blockDuration: rule.BlockDuration, blockPermanent: rule.BlockPermanent,
+			repeatBlockMultiplier: repeatMultiplier, repeatBlockMaxDuration: rule.RepeatBlockMaxDuration,
 			window: rule.Window, threshold: rule.Threshold, conditions: conditions,
 			groups: make(map[GroupKey]*timestampWindow),
 		})
@@ -285,7 +364,10 @@ func (engine *UniversalEngine) Process(event request.UniversalEvent) ([]Universa
 		if violated {
 			evaluation.Detection = &UniversalDetection{
 				RuleID: rule.id, RuleRevision: rule.revision, SourceID: event.SourceID, ParserID: event.ParserID,
-				Action: rule.action, ActionType: rule.actionType, GroupIP: address, EventTimestamp: event.Timestamp,
+				Action: rule.action, ActionType: rule.actionType, ActionBackend: rule.actionBackend, DedupeFor: rule.dedupeFor, BlockTCPPorts: append([]uint16(nil), rule.blockTCPPorts...),
+				BlockDuration: rule.blockDuration, BlockPermanent: rule.blockPermanent,
+				RepeatBlockMultiplier: rule.repeatBlockMultiplier, RepeatBlockMaxDuration: rule.repeatBlockMaxDuration,
+				GroupIP: address, EventTimestamp: event.Timestamp,
 				Count: count, Window: rule.window, Threshold: rule.threshold,
 			}
 		}
@@ -406,20 +488,29 @@ func (engine *UniversalEngine) AdvanceWallClock(now time.Time) {
 
 func universalRuleRevision(rule UniversalRule, sourceID, parserID string) (string, error) {
 	canonical := struct {
-		Version    string               `json:"version"`
-		ID         string               `json:"id"`
-		SourceID   string               `json:"source_id"`
-		ParserID   string               `json:"parser_id"`
-		Action     string               `json:"action"`
-		ActionType string               `json:"action_type"`
-		Conditions []UniversalCondition `json:"conditions"`
-		WindowNS   int64                `json:"window_ns"`
-		Threshold  int                  `json:"threshold"`
-		GroupBy    []string             `json:"group_by"`
+		Version                  string               `json:"version"`
+		ID                       string               `json:"id"`
+		SourceID                 string               `json:"source_id"`
+		ParserID                 string               `json:"parser_id"`
+		Action                   string               `json:"action"`
+		ActionType               string               `json:"action_type"`
+		ActionBackend            string               `json:"action_backend"`
+		DedupeForNS              int64                `json:"dedupe_for_ns"`
+		BlockTCPPorts            []uint16             `json:"block_tcp_ports"`
+		Conditions               []UniversalCondition `json:"conditions"`
+		WindowNS                 int64                `json:"window_ns"`
+		Threshold                int                  `json:"threshold"`
+		GroupBy                  []string             `json:"group_by"`
+		BlockDurationNS          int64                `json:"block_duration_ns"`
+		BlockPermanent           bool                 `json:"block_permanent"`
+		RepeatBlockMultiplier    int                  `json:"repeat_block_multiplier"`
+		RepeatBlockMaxDurationNS int64                `json:"repeat_block_max_duration_ns"`
 	}{
 		Version: "universal-rule-v1", ID: rule.ID, SourceID: sourceID, ParserID: parserID,
-		Action: rule.Action, ActionType: rule.ActionType, Conditions: append([]UniversalCondition(nil), rule.Conditions...),
+		Action: rule.Action, ActionType: rule.ActionType, ActionBackend: rule.ActionBackend, DedupeForNS: int64(rule.DedupeFor), BlockTCPPorts: append([]uint16(nil), rule.BlockTCPPorts...), Conditions: append([]UniversalCondition(nil), rule.Conditions...),
 		WindowNS: int64(rule.Window), Threshold: rule.Threshold, GroupBy: append([]string(nil), rule.GroupBy...),
+		BlockDurationNS: int64(rule.BlockDuration), BlockPermanent: rule.BlockPermanent,
+		RepeatBlockMultiplier: rule.RepeatBlockMultiplier, RepeatBlockMaxDurationNS: int64(rule.RepeatBlockMaxDuration),
 	}
 	encoded, err := json.Marshal(canonical)
 	if err != nil {
