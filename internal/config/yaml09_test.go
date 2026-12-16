@@ -1,0 +1,323 @@
+package config
+
+import (
+	"errors"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/it-nsk/logban/internal/parser"
+)
+
+const validYAML09Sample = `
+system:
+  database: /var/lib/logban/db.sqlite
+  whitelist:
+    - 192.0.2.10
+    - 198.51.100.0/24
+  rewrite_history: false
+  release_missing: false
+
+soft_block:
+  cookie_ttl: 30m
+  sites:
+    main:
+      hosts:
+        - example.test
+      log_sources:
+        - nginx_access_log1
+
+sources:
+  nginx_access_log1:
+    type: file
+    path: /var/log/nginx/site_logban.log
+    events:
+      nginx_access_1:
+        match: '^(?P<ip>\S+) - - \[(?P<timestamp>[^\]]+)\] "(?P<method>\S+) (?P<path>[^? ]+)(?:\?[^ ]*)? (?P<protocol>[^"]+)" (?P<status>\d{3}) (?P<bytes>\d+) "(?:[^"\\]|\\.)*" "(?P<user_agent>(?:[^"\\]|\\.)*)" "(?P<response_origin>[^"]*)"$'
+        parse:
+          timestamp:
+            type: datetime
+            format: '02/Jan/2006:15:04:05 -0700'
+          ip: ip
+          fields:
+            method: string
+            path: string
+            status: int
+            bytes: int
+            user_agent: string
+            response_origin: string
+
+rules:
+  site-soft:
+    event: nginx_access_log1.nginx_access_1
+    conditions:
+      - field: path
+        operator: regex
+        value: '^/$'
+    window: 10s
+    threshold: 8
+    group_by: [ip]
+    action: challenge_1
+
+actions:
+  observe:
+    type: void
+    dedupe_for: 1m
+  challenge_1:
+    type: challenge
+  firewall_nft:
+    type: firewall
+    backend: nftables
+  firewall_iptables:
+    type: firewall
+    backend: iptables
+`
+
+func TestDecodeYAML09SampleShape(t *testing.T) {
+	cfg, err := DecodeYAML09(strings.NewReader(validYAML09Sample))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.System.Database != "/var/lib/logban/db.sqlite" || len(cfg.System.Whitelist) != 2 || cfg.System.RewriteHistory || cfg.System.ReleaseMissing {
+		t.Fatalf("system = %+v", cfg.System)
+	}
+	if cfg.SoftBlock == nil || cfg.SoftBlock.CookieTTL != 30*time.Minute || len(cfg.SoftBlock.Sites) != 1 {
+		t.Fatalf("soft block = %+v", cfg.SoftBlock)
+	}
+	source, ok := cfg.Sources["nginx_access_log1"]
+	if !ok || source.Type != "file" || source.Path != "/var/log/nginx/site_logban.log" || len(source.Events) != 1 {
+		t.Fatalf("source = %+v present=%v", source, ok)
+	}
+	event := source.Events["nginx_access_1"]
+	if event.Match == "" || event.Parse.Timestamp.Type != "datetime" || event.Parse.IP != "ip" || event.Parse.Fields["status"] != "int" {
+		t.Fatalf("event definition = %+v", event)
+	}
+	rule := cfg.Rules["site-soft"]
+	if rule.Event != "nginx_access_log1.nginx_access_1" || rule.Window != 10*time.Second || rule.Threshold != 8 || len(rule.GroupBy) != 1 || rule.GroupBy[0] != "ip" || rule.Action != "challenge_1" {
+		t.Fatalf("rule = %+v", rule)
+	}
+	if len(rule.Conditions) != 1 || rule.Conditions[0].Field != "path" || rule.Conditions[0].Operator != "regex" || rule.Conditions[0].Value != "^/$" {
+		t.Fatalf("conditions = %+v", rule.Conditions)
+	}
+	if cfg.Actions["observe"].Type != "void" || cfg.Actions["observe"].DedupeFor != time.Minute || cfg.Actions["firewall_nft"].Backend != "nftables" {
+		t.Fatalf("actions = %+v", cfg.Actions)
+	}
+}
+
+func TestDecodeYAML09CurrentConfigFileWhenPresent(t *testing.T) {
+	data, err := os.ReadFile("../../config.yaml")
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			t.Skip("config.yaml is a local working-tree sample and is not included in every checkout")
+		}
+		t.Fatal(err)
+	}
+	if _, err := DecodeYAML09(strings.NewReader(string(data))); err != nil {
+		t.Fatalf("current config.yaml is invalid: %v", err)
+	}
+}
+
+func TestYAML09ConfigCompilesSourceAndParsesFixture(t *testing.T) {
+	data, err := os.ReadFile("../../config.yaml")
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			t.Skip("config.yaml is a local working-tree sample and is not included in every checkout")
+		}
+		t.Fatal(err)
+	}
+	decoded, err := DecodeYAML09(strings.NewReader(string(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, ok := decoded.Sources["nginx_access_log1"]
+	if !ok {
+		t.Fatal("config.yaml is missing nginx_access_log1")
+	}
+	compiled, err := source.CompileParser("nginx_access_log1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := `203.0.113.7 - - [10/Oct/2000:13:55:36 -0700] "GET /?a=1 HTTP/1.1" 200 123 "-" "fixture-agent" "origin.test"`
+	event, err := compiled.ParseRecord(line, parser.YAML09ParseContext{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyParser, err := parser.New(parser.FormatNginxCustom, `'$remote_addr - - [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" "$logban_response_origin"';`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := legacyParser.Parse(line)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if event.SourceID != "nginx_access_log1" || event.ParserID != "nginx_access_1" || event.Raw != line || event.Timestamp.Year() != 2000 {
+		t.Fatalf("event metadata = %+v", event)
+	}
+	if event.IP == nil || event.IP.String() != "203.0.113.7" {
+		t.Fatalf("event IP = %v", event.IP)
+	}
+	for name, want := range map[string]any{"method": "GET", "path": "/", "status": int64(200), "bytes": int64(123), "response_origin": "origin.test"} {
+		field, exists := event.Fields[name]
+		if !exists || field.Value != want {
+			t.Errorf("field %q = %#v, present=%v; want %#v", name, field.Value, exists, want)
+		}
+	}
+	if !event.Timestamp.Equal(legacy.Timestamp) || event.IP == nil || *event.IP != legacy.IP {
+		t.Errorf("timestamp/IP differ from legacy: YAML09=(%v,%v), legacy=(%v,%v)", event.Timestamp, event.IP, legacy.Timestamp, legacy.IP)
+	}
+	parityFields := map[string]any{
+		"method": legacy.Method, "path": legacy.Path, "status": int64(legacy.Status),
+		"user_agent": legacy.UserAgent, "response_origin": legacy.ResponseOrigin,
+	}
+	if legacy.ResponseBytes == nil {
+		t.Fatal("legacy parser did not produce response bytes")
+	}
+	parityFields["bytes"] = *legacy.ResponseBytes
+	for name, want := range parityFields {
+		if got := event.Fields[name].Value; got != want {
+			t.Errorf("YAML09 field %q = %#v; legacy = %#v", name, got, want)
+		}
+	}
+}
+
+func TestDecodeYAML09AcceptsDayDurationSuffix(t *testing.T) {
+	doc := strings.Replace(validYAML09Sample, "window: 10s", "window: 1d", 1)
+	doc = strings.Replace(doc, "dedupe_for: 1m", "dedupe_for: 1d", 1)
+	doc = strings.Replace(doc, "cookie_ttl: 30m", "cookie_ttl: 1d", 1)
+	cfg, err := DecodeYAML09(strings.NewReader(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Rules["site-soft"].Window != 24*time.Hour {
+		t.Errorf("window = %s, want 24h", cfg.Rules["site-soft"].Window)
+	}
+	if cfg.Actions["observe"].DedupeFor != 24*time.Hour {
+		t.Errorf("dedupe_for = %s, want 24h", cfg.Actions["observe"].DedupeFor)
+	}
+	if cfg.SoftBlock.CookieTTL != 24*time.Hour {
+		t.Errorf("cookie_ttl = %s, want 24h", cfg.SoftBlock.CookieTTL)
+	}
+}
+
+func TestDecodeYAML09AcceptsPathOrPaths(t *testing.T) {
+	pathsOnly := strings.Replace(
+		validYAML09Sample,
+		"    path: /var/log/nginx/site_logban.log\n",
+		"    paths:\n      - /var/log/nginx/site_logban.log\n",
+		1,
+	)
+	cfg, err := DecodeYAML09(strings.NewReader(pathsOnly))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := cfg.Sources["nginx_access_log1"]
+	if source.Path != "/var/log/nginx/site_logban.log" || len(source.Paths) != 1 || source.Paths[0] != source.Path {
+		t.Fatalf("paths-only source = %+v", source)
+	}
+
+	pathAndPaths := strings.Replace(
+		validYAML09Sample,
+		"    path: /var/log/nginx/site_logban.log\n",
+		"    path: /var/log/nginx/site_logban.log\n    paths:\n      - /var/log/nginx/site_logban-rotated.log\n",
+		1,
+	)
+	cfg, err = DecodeYAML09(strings.NewReader(pathAndPaths))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source = cfg.Sources["nginx_access_log1"]
+	if source.Path != "/var/log/nginx/site_logban.log" || len(source.Paths) != 2 || source.Paths[1] != "/var/log/nginx/site_logban-rotated.log" {
+		t.Fatalf("path plus paths source = %+v", source)
+	}
+}
+
+func TestDecodeYAML09RejectsUnknownFieldsAndMultipleDocuments(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		doc  string
+	}{
+		{name: "unknown top-level field", doc: strings.Replace(validYAML09Sample, "system:\n", "unexpected: true\nsystem:\n", 1)},
+		{name: "unknown nested field", doc: strings.Replace(validYAML09Sample, "    type: file\n", "    type: file\n    parser: legacy\n", 1)},
+		{name: "unknown condition field", doc: strings.Replace(validYAML09Sample, "        operator: regex\n", "        operator: regex\n        regex_flags: i\n", 1)},
+		{name: "second document", doc: validYAML09Sample + "\n---\nother: true\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := DecodeYAML09(strings.NewReader(tc.doc)); err == nil {
+				t.Fatal("invalid YAML document was accepted")
+			}
+		})
+	}
+}
+
+func TestDecodeYAML09ValidatesRequiredTypesAndReferences(t *testing.T) {
+	existsWithNull := strings.Replace(
+		validYAML09Sample,
+		`      - field: path
+        operator: regex
+        value: '^/$'`,
+		`      - field: path
+        operator: exists
+        value: null`,
+		1,
+	)
+	if _, err := DecodeYAML09(strings.NewReader(existsWithNull)); err == nil {
+		t.Fatal("exists condition with explicit null value was accepted")
+	}
+
+	cases := []struct {
+		name string
+		doc  string
+	}{
+		{name: "missing system boolean", doc: strings.Replace(validYAML09Sample, "  release_missing: false\n", "", 1)},
+		{name: "invalid database path", doc: strings.Replace(validYAML09Sample, "/var/lib/logban/db.sqlite", "relative.sqlite", 1)},
+		{name: "wrong condition value type", doc: strings.Replace(validYAML09Sample, "value: '^/$'", "value: 42", 1)},
+		{name: "unknown condition field", doc: strings.Replace(validYAML09Sample, "field: path", "field: missing", 1)},
+		{name: "invalid event reference", doc: strings.Replace(validYAML09Sample, "nginx_access_log1.nginx_access_1", "nginx_access_log1.no_such_event", 1)},
+		{name: "unknown action reference", doc: strings.Replace(validYAML09Sample, "action: challenge_1", "action: missing_action", 1)},
+		{name: "group_by must be an ip list", doc: strings.Replace(validYAML09Sample, "group_by: [ip]", "group_by: ip", 1)},
+		{name: "invalid duration", doc: strings.Replace(validYAML09Sample, "window: 10s", "window: someday", 1)},
+		{name: "invalid whitelist IP", doc: strings.Replace(validYAML09Sample, "192.0.2.10", "example.test", 1)},
+		{name: "invalid event regex", doc: strings.Replace(validYAML09Sample, `match: '^(?P<ip>\S+) - - \[(?P<timestamp>[^\]]+)\] "(?P<method>\S+) (?P<path>[^? ]+)(?:\?[^ ]*)? (?P<protocol>[^"]+)" (?P<status>\d{3}) (?P<bytes>\d+) "(?:[^"\\]|\\.)*" "(?P<user_agent>(?:[^"\\]|\\.)*)" "(?P<response_origin>[^"]*)"$'`, `match: '['`, 1)},
+		{name: "invalid condition regex", doc: strings.Replace(validYAML09Sample, "value: '^/$'", "value: '['", 1)},
+		{name: "missing void dedupe", doc: strings.Replace(validYAML09Sample, "    dedupe_for: 1m\n", "", 1)},
+		{name: "invalid firewall backend", doc: strings.Replace(validYAML09Sample, "backend: nftables", "backend: shell", 1)},
+		{name: "challenge source unbound", doc: strings.Replace(validYAML09Sample, "        - nginx_access_log1\n", "        - another_source\n", 1)},
+		{name: "invalid site host", doc: strings.Replace(validYAML09Sample, "- example.test", "- Example.TEST", 1)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := DecodeYAML09(strings.NewReader(tc.doc)); err == nil {
+				t.Fatal("invalid YAML configuration was accepted")
+			}
+		})
+	}
+}
+
+func TestDecodeYAML09ValidatesTypedEqualsInAndExistsConditions(t *testing.T) {
+	validConditions := strings.Replace(validYAML09Sample, `      - field: path
+        operator: regex
+        value: '^/$'`, `      - field: status
+        operator: equals
+        value: 403
+      - field: status
+        operator: in
+        value: [403, 404]
+      - field: bytes
+        operator: exists`, 1)
+	cfg, err := DecodeYAML09(strings.NewReader(validConditions))
+	if err != nil {
+		t.Fatal(err)
+	}
+	conditions := cfg.Rules["site-soft"].Conditions
+	if len(conditions) != 3 || conditions[0].Value != int64(403) {
+		t.Fatalf("typed conditions = %+v", conditions)
+	}
+	inValues, ok := conditions[1].Value.([]any)
+	if !ok || len(inValues) != 2 || inValues[0] != int64(403) || inValues[1] != int64(404) {
+		t.Fatalf("in values = %#v", conditions[1].Value)
+	}
+	if conditions[2].Value != nil || conditions[2].Operator != "exists" {
+		t.Fatalf("exists condition = %+v", conditions[2])
+	}
+}

@@ -1,0 +1,76 @@
+# Целевой пример конфигурации 0.9.
+# Фиксирует согласованный контракт; текущий код пока читает JSON 0.8.x.
+
+system:
+  database: /var/lib/logban/db.sqlite
+  whitelist:
+    - 192.0.2.10
+    - 198.51.100.0/24
+  rewrite_history: false
+  release_missing: false
+  # При rewrite_history действия пересчитанных правил берутся из rules.<id>.action.
+  # void не блокирует; challenge создаёт challenge lease; firewall использует backend действия.
+
+soft_block:
+  cookie_ttl: 30m
+  sites:
+    main:
+      hosts:
+        - example.test
+      log_sources:
+        - nginx_access_log1
+
+sources:
+  nginx_access_log1:
+    type: file
+    path: /var/log/nginx/site_logban.log
+    events:
+      nginx_access_1:
+        # Имена capture-групп совпадают с именами полей в parse.
+        match: '^(?P<ip>\S+) - - \[(?P<timestamp>[^\]]+)\] "(?P<method>\S+) (?P<path>[^? ]+)(?:\?[^ ]*)? (?P<protocol>[^"]+)" (?P<status>\d{3}) (?P<bytes>\d+) "(?:[^"\\]|\\.)*" "(?P<user_agent>(?:[^"\\]|\\.)*)" "(?P<response_origin>[^"]*)"$'
+        parse:
+          timestamp:
+            type: datetime
+            format: '02/Jan/2006:15:04:05 -0700'
+          ip: ip
+          fields:
+            method: string
+            path: string
+            protocol: string
+            status: int
+            bytes: int
+            user_agent: string
+            response_origin: string
+        # raw берётся из прочитанной записи автоматически; в YAML не настраивается.
+
+rules:
+  site-soft:
+    event: nginx_access_log1.nginx_access_1
+    conditions:
+      - field: path
+        operator: regex
+        value: '^/$'
+    window: 10s
+    threshold: 8
+    group_by: [ip]
+    action: challenge_1
+
+actions:
+  observe:
+    type: void
+    dedupe_for: 1m
+
+  challenge_1:
+    type: challenge
+
+  firewall_nft:
+    type: firewall
+    backend: nftables
+
+  firewall_iptables:
+    type: firewall
+    backend: iptables
+
+# challenge и firewall хранят текущие leases в общей таблице действий.
+# История действий хранится отдельно; ключи таблицы и миграция фиксируются
+# отдельным контрактом перед этапом DB-миграции.
