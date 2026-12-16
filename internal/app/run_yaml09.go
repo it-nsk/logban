@@ -83,7 +83,7 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 	definitions := make(map[string]*parser.YAML09SourceParser, len(config09.Sources))
 	for sourceID, source := range config09.Sources {
 		var compiled *parser.YAML09SourceParser
-		if source.Type == "file" {
+		if source.Type == "file" || source.Type == "pipe" {
 			compiled, err = source.CompileParser(sourceID)
 		} else if source.Type == "journald" {
 			compiled, err = source.CompileJournalParser(sourceID)
@@ -298,21 +298,24 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 		if source.Type == "file" {
 			sourcePaths[sourceID] = source.Path
 			follower, err = reader.Open(reader.Options{Source: sourceID, Path: source.Path, StartPosition: startPosition, Once: opts.Once}, logger)
-		} else {
+		} else if source.Type == "journald" {
 			sourcePaths[sourceID] = "journald"
 			cursorPath := config09.System.Database + ".journal-" + sourceID + ".cursor"
 			follower = reader.NewJournalUniversal(sourceID, cursorPath, logger, opts.Once)
+		} else {
+			sourcePaths[sourceID] = "pipe"
+			follower, err = reader.NewPipe(sourceID, source.Command)
 		}
 		if err != nil {
 			for _, opened := range followers {
 				opened.Close()
 			}
-			return fmt.Errorf("open YAML 0.9 source %q path %q: %w", sourceID, source.Path, err)
+			return fmt.Errorf("open YAML 0.9 source %q: %w", sourceID, err)
 		}
 		followers = append(followers, follower)
 	}
 	if len(followers) == 0 {
-		return fmt.Errorf("YAML 0.9 run has no file sources to follow")
+		return fmt.Errorf("YAML 0.9 run has no sources to follow")
 	}
 	readerCtx, cancelReader := context.WithCancel(ctx)
 	defer cancelReader()
@@ -361,6 +364,7 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 	}()
 	logger.Info("YAML 0.9 service started", "database_file", config09.System.Database, "sources", sourcePaths, "rules", len(config09.Rules), "analysis_config_id", analysisConfigID)
 	var processingError error
+	var sourceError error
 	for readerRemaining > 0 || len(lines) > 0 {
 		select {
 		case line := <-lines:
@@ -484,8 +488,8 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 			acknowledgeJournalLine(ctx, line)
 		case err := <-readerDone:
 			readerRemaining--
-			if err != nil && processingError == nil {
-				processingError = err
+			if err != nil && sourceError == nil {
+				sourceError = err
 				cancelReader()
 			}
 		case now := <-expiryTick:
@@ -513,6 +517,9 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 	}
 	if err := metricCollector.Flush(context.Background(), database); err != nil {
 		return fmt.Errorf("persist YAML 0.9 traffic statistics: %w", err)
+	}
+	if sourceError != nil {
+		return sourceError
 	}
 	logger.Info("YAML 0.9 service stopped", "lines_read", statistics.linesRead, "parsed_events", statistics.parsedRequests, "parse_failures", statistics.parseFailures, "matching_events", statistics.matchingRequests, "detections", statistics.emittedDetections, "late_events", statistics.lateEvents)
 	return nil

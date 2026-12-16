@@ -123,6 +123,51 @@ func TestRunYAML09JournaldOnceFailsClearlyWithoutOpeningJournal(t *testing.T) {
 	}
 }
 
+func TestRunYAML09PipeProcessesUniversalEventBeforeReturningEOF(t *testing.T) {
+	if os.Getenv("LOGBAN_PIPE_APP_HELPER") == "1" {
+		fmt.Fprintln(os.Stdout, `203.0.113.7 - - [16/Dec/2026:10:00:00 +0000] "GET / HTTP/1.1" 200 12 "-" "pipe-fixture" "application"`)
+		os.Exit(0)
+	}
+	directory := t.TempDir()
+	databasePath := filepath.Join(directory, "state.sqlite")
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LOGBAN_PIPE_APP_HELPER", "1")
+	sample, err := os.ReadFile("../../config.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	document := strings.ReplaceAll(string(sample), "/var/lib/logban/db.sqlite", databasePath)
+	document = strings.Replace(document, "    type: file\n    path: /var/log/nginx/site_logban.log", fmt.Sprintf("    type: pipe\n    command:\n      - %q\n      - %q\n      - %q", executable, "-test.run=^TestRunYAML09PipeProcessesUniversalEventBeforeReturningEOF$", "arg with spaces"), 1)
+	document = strings.Replace(document, "    threshold: 8\n", "    threshold: 1\n", 1)
+	document = strings.Replace(document, "    action: challenge_1\n", "    action: observe\n", 1)
+	configPath := filepath.Join(directory, "config.yaml")
+	if err := os.WriteFile(configPath, []byte(document), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runErr := Run(context.Background(), RunOptions{Config: configPath, Once: true}, slog.New(slog.NewTextHandler(os.Stderr, nil)))
+	if runErr == nil || !strings.Contains(runErr.Error(), "reached EOF without a checkpoint") {
+		t.Fatalf("pipe run error = %v", runErr)
+	}
+	db, err := sql.Open("sqlite3", databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var detections, requests int
+	if err := db.QueryRow("SELECT COUNT(*) FROM detections WHERE source_id='nginx_access_log1' AND event_id='nginx_access_1' AND is_void=1").Scan(&detections); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT SUM(requests) FROM traffic_samples").Scan(&requests); err != nil {
+		t.Fatal(err)
+	}
+	if detections != 1 || requests != 1 {
+		t.Fatalf("pipe output detections=%d requests=%d; want 1/1", detections, requests)
+	}
+}
+
 func TestRunYAML09CountsNoIPAndKeepsSecurityFieldsTyped(t *testing.T) {
 	directory := t.TempDir()
 	databasePath := filepath.Join(directory, "state.sqlite")

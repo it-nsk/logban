@@ -679,3 +679,32 @@ actions:
 		}
 	}
 }
+
+func TestDecodeYAML09PipeSourceUsesArgv(t *testing.T) {
+	doc := strings.Replace(validYAML09Sample,
+		"    type: file\n    path: /var/log/nginx/site_logban.log",
+		"    type: pipe\n    command: [/usr/bin/log-reader, --format, 'plain text']", 1)
+	cfg, err := DecodeYAML09(strings.NewReader(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := cfg.Sources["nginx_access_log1"]
+	if source.Type != "pipe" || source.Path != "" || len(source.Command) != 3 || source.Command[0] != "/usr/bin/log-reader" || source.Command[2] != "plain text" {
+		t.Fatalf("pipe source = %+v", source)
+	}
+	if _, err := source.CompileParser("nginx_access_log1"); err != nil {
+		t.Fatalf("compile pipe event parser: %v", err)
+	}
+	invalid := []string{
+		strings.Replace(doc, "command: [/usr/bin/log-reader, --format, 'plain text']", "command: []", 1),
+		strings.Replace(doc, "command: [/usr/bin/log-reader, --format, 'plain text']", "command: /usr/bin/log-reader", 1),
+		strings.Replace(doc, "command: [/usr/bin/log-reader, --format, 'plain text']", "command: [/usr/bin/log-reader]\n    path: /tmp/log", 1),
+		strings.Replace(doc, "command: [/usr/bin/log-reader, --format, 'plain text']", "command: [/usr/bin/log-reader]\n    start_position: beginning", 1),
+		strings.Replace(doc, "command: [/usr/bin/log-reader, --format, 'plain text']", "command: ['', arg]", 1),
+	}
+	for i, candidate := range invalid {
+		if _, err := DecodeYAML09(strings.NewReader(candidate)); err == nil {
+			t.Fatalf("invalid pipe config %d was accepted", i)
+		}
+	}
+}

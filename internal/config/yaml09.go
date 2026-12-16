@@ -54,6 +54,7 @@ type YAML09Site struct {
 type YAML09Source struct {
 	Type          string                 `yaml:"type"`
 	Path          string                 `yaml:"path"`
+	Command       []string               `yaml:"command,omitempty"`
 	StartPosition string                 `yaml:"start_position"`
 	Journal       *YAML09Journal         `yaml:"journal,omitempty"`
 	Events        map[string]YAML09Event `yaml:"events"`
@@ -136,6 +137,7 @@ type yaml09RawSite struct {
 type yaml09RawSource struct {
 	Type          string                    `yaml:"type"`
 	Path          string                    `yaml:"path"`
+	Command       []string                  `yaml:"command,omitempty"`
 	StartPosition string                    `yaml:"start_position,omitempty"`
 	Journal       *yaml09RawJournal         `yaml:"journal,omitempty"`
 	Events        map[string]yaml09RawEvent `yaml:"events"`
@@ -318,18 +320,19 @@ func validateYAML09(raw yaml09Raw) (YAML09Config, error) {
 		if err := validateYAML09ID(sourceID); err != nil {
 			return YAML09Config{}, fmt.Errorf("sources key %q: %w", sourceID, err)
 		}
-		if source.Type != "file" && source.Type != "journald" {
-			return YAML09Config{}, fmt.Errorf("sources[%q].type must be file or journald", sourceID)
+		if source.Type != "file" && source.Type != "journald" && source.Type != "pipe" {
+			return YAML09Config{}, fmt.Errorf("sources[%q].type must be file, journald, or pipe", sourceID)
 		}
 		if len(source.Events) == 0 {
 			return YAML09Config{}, fmt.Errorf("sources[%q].events must contain at least one event", sourceID)
 		}
 		path := ""
+		var command []string
 		startPosition := source.StartPosition
 		var journal *YAML09Journal
 		if source.Type == "file" {
-			if source.Journal != nil {
-				return YAML09Config{}, fmt.Errorf("sources[%q].journal is only valid for journald", sourceID)
+			if source.Journal != nil || len(source.Command) > 0 {
+				return YAML09Config{}, fmt.Errorf("sources[%q]: journal and command are only valid for their source types", sourceID)
 			}
 			if source.Path == "" || !filepath.IsAbs(source.Path) {
 				return YAML09Config{}, fmt.Errorf("sources[%q].path must be an absolute path", sourceID)
@@ -345,7 +348,10 @@ func validateYAML09(raw yaml09Raw) (YAML09Config, error) {
 			if startPosition != "beginning" && startPosition != "end" {
 				return YAML09Config{}, fmt.Errorf("sources[%q].start_position must be beginning or end", sourceID)
 			}
-		} else {
+		} else if source.Type == "journald" {
+			if len(source.Command) > 0 {
+				return YAML09Config{}, fmt.Errorf("sources[%q].command is only valid for pipe", sourceID)
+			}
 			if source.Path != "" || startPosition != "" {
 				return YAML09Config{}, fmt.Errorf("sources[%q]: journald does not accept path or start_position", sourceID)
 			}
@@ -356,6 +362,19 @@ func validateYAML09(raw yaml09Raw) (YAML09Config, error) {
 				return YAML09Config{}, err
 			}
 			journal = &YAML09Journal{UID: source.Journal.UID, Units: append([]string(nil), source.Journal.Units...), Commands: append([]string(nil), source.Journal.Commands...)}
+		} else {
+			if source.Path != "" || startPosition != "" || source.Journal != nil {
+				return YAML09Config{}, fmt.Errorf("sources[%q]: pipe accepts command only, with no path, start_position, or journal", sourceID)
+			}
+			if len(source.Command) == 0 || strings.TrimSpace(source.Command[0]) == "" {
+				return YAML09Config{}, fmt.Errorf("sources[%q].command must contain an executable as its first argument", sourceID)
+			}
+			for index, arg := range source.Command {
+				if strings.ContainsRune(arg, '\x00') {
+					return YAML09Config{}, fmt.Errorf("sources[%q].command[%d] contains NUL", sourceID, index)
+				}
+			}
+			command = append([]string(nil), source.Command...)
 		}
 		events := make(map[string]YAML09Event, len(source.Events))
 		eventIDs := make([]string, 0, len(source.Events))
@@ -378,7 +397,7 @@ func validateYAML09(raw yaml09Raw) (YAML09Config, error) {
 			}
 			events[eventID] = parsed
 		}
-		result.Sources[sourceID] = YAML09Source{Type: source.Type, Path: path, StartPosition: startPosition, Journal: journal, Events: events}
+		result.Sources[sourceID] = YAML09Source{Type: source.Type, Path: path, Command: command, StartPosition: startPosition, Journal: journal, Events: events}
 	}
 
 	for actionID, action := range raw.Actions {
