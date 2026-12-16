@@ -37,6 +37,7 @@ type UniversalImportOptions struct {
 type universalSortRecord struct {
 	TimestampUnixNano int64
 	EventJSON         []byte
+	SourceID          string
 	FileOrdinal       int
 	LineNumber        int64
 	ParserID          string
@@ -138,7 +139,7 @@ func ImportUniversal(ctx context.Context, options UniversalImportOptions) (Impor
 	}
 	defer os.RemoveAll(sortDirectory)
 	result := ImportResult{OutputPath: base.OutputPath, Files: int64(len(files))}
-	chunks, manifestFiles, err := buildUniversalSortChunks(ctx, files, compiledParser, preview, base, sortDirectory, &result)
+	chunks, manifestFiles, err := buildUniversalSortChunks(ctx, files, compiledParser, nil, false, preview, base, sortDirectory, &result)
 	if err != nil {
 		return ImportResult{}, err
 	}
@@ -271,7 +272,7 @@ func universalRuleJSON(rule config.YAML09Rule) string {
 	return string(data)
 }
 
-func buildUniversalSortChunks(ctx context.Context, files []candidate, logParser *parser.YAML09SourceParser, preview PreviewOptions, options ImportOptions, directory string, result *ImportResult) ([]string, []manifestFile, error) {
+func buildUniversalSortChunks(ctx context.Context, files []candidate, logParser *parser.YAML09SourceParser, sourceParsers map[string]*parser.YAML09SourceParser, strictParsing bool, preview PreviewOptions, options ImportOptions, directory string, result *ImportResult) ([]string, []manifestFile, error) {
 	var records []universalSortRecord
 	var memoryBytes, diskBytes int64
 	var chunks []string
@@ -296,6 +297,13 @@ func buildUniversalSortChunks(ctx context.Context, files []candidate, logParser 
 		return nil
 	}
 	for fileOrdinal, file := range files {
+		fileParser := logParser
+		if sourceParsers != nil {
+			fileParser = sourceParsers[file.sourceID]
+		}
+		if fileParser == nil {
+			return nil, nil, fmt.Errorf("no parser compiled for source %q", file.sourceID)
+		}
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
 		}
@@ -332,10 +340,14 @@ func buildUniversalSortChunks(ctx context.Context, files []candidate, logParser 
 				return nil, nil, err
 			}
 			line := scanner.Text()
-			parsed := logParser.ParseRecords(line, parser.YAML09ParseContext{Location: options.Location, Year: options.SyslogYear})
+			parsed := fileParser.ParseRecords(line, parser.YAML09ParseContext{Location: options.Location, Year: options.SyslogYear})
 			if !parsed.Matched {
 				result.Ignored++
 				continue
+			}
+			if strictParsing && len(parsed.Errors) != 0 {
+				opened.Close()
+				return nil, nil, fmt.Errorf("parse failure at %s:%d: %w", file.path, lineNumber, parsed.Errors[0])
 			}
 			if len(parsed.Events) == 0 {
 				result.Malformed++
@@ -370,6 +382,7 @@ func buildUniversalSortChunks(ctx context.Context, files []candidate, logParser 
 				}
 				record := universalSortRecord{
 					TimestampUnixNano: event.Timestamp.UnixNano(), EventJSON: encoded,
+					SourceID:    event.SourceID,
 					FileOrdinal: fileOrdinal, LineNumber: lineNumber, ParserID: event.ParserID,
 					LineEventIndex: index, LineEventCount: len(parsed.Events), LineMetricsJSON: lineMetricsJSON,
 				}
@@ -434,6 +447,9 @@ func universalRecordLess(a, b universalSortRecord) bool {
 	}
 	if a.LineNumber != b.LineNumber {
 		return a.LineNumber < b.LineNumber
+	}
+	if a.SourceID != b.SourceID {
+		return a.SourceID < b.SourceID
 	}
 	return a.ParserID < b.ParserID
 }

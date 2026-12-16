@@ -79,6 +79,7 @@ type Report struct {
 type candidate struct {
 	path         string
 	name         string
+	sourceID     string
 	size         int64
 	info         os.FileInfo
 	compressed   bool
