@@ -82,17 +82,14 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 	}
 	definitions := make(map[string]*parser.YAML09SourceParser, len(config09.Sources))
 	for sourceID, source := range config09.Sources {
-		if source.Type != "file" {
-			return fmt.Errorf("YAML 0.9 source %q type %q is unsupported by run; only file sources are available", sourceID, source.Type)
+		var compiled *parser.YAML09SourceParser
+		if source.Type == "file" {
+			compiled, err = source.CompileParser(sourceID)
+		} else if source.Type == "journald" {
+			compiled, err = source.CompileJournalParser(sourceID)
+		} else {
+			err = fmt.Errorf("unsupported source type %q", source.Type)
 		}
-		declarations := make(map[string]parser.YAML09EventDefinition, len(source.Events))
-		for eventID, event := range source.Events {
-			declarations[eventID] = parser.YAML09EventDefinition{
-				Match: event.Match, TimestampFormat: event.Parse.Timestamp.Format,
-				IP: event.Parse.IP, Fields: event.Parse.Fields,
-			}
-		}
-		compiled, err := parser.CompileYAML09Source(sourceID, declarations)
 		if err != nil {
 			return fmt.Errorf("initialize YAML 0.9 parser for source %q: %w", sourceID, err)
 		}
@@ -294,8 +291,18 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 		if opts.FromStart {
 			startPosition = reader.StartAtBeginning
 		}
-		sourcePaths[sourceID] = source.Path
-		follower, err := reader.Open(reader.Options{Source: sourceID, Path: source.Path, StartPosition: startPosition, Once: opts.Once}, logger)
+		var follower interface {
+			Run(context.Context, chan<- reader.Line) error
+			Close()
+		}
+		if source.Type == "file" {
+			sourcePaths[sourceID] = source.Path
+			follower, err = reader.Open(reader.Options{Source: sourceID, Path: source.Path, StartPosition: startPosition, Once: opts.Once}, logger)
+		} else {
+			sourcePaths[sourceID] = "journald"
+			cursorPath := config09.System.Database + ".journal-" + sourceID + ".cursor"
+			follower = reader.NewJournalUniversal(sourceID, cursorPath, logger, opts.Once)
+		}
 		if err != nil {
 			for _, opened := range followers {
 				opened.Close()
@@ -362,8 +369,18 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 				fmt.Fprintln(os.Stdout, line.Text)
 			}
 			compiled := definitions[line.Source]
-			parsed := compiled.ParseRecords(line.Text, parser.YAML09ParseContext{Location: time.Local, Year: time.Now().Year()})
+			parseContext := parser.YAML09ParseContext{Location: time.Local, Year: time.Now().Year()}
+			var parsed parser.YAML09RecordParse
+			if line.Journal != nil {
+				parsed = compiled.ParseJournalRecords(parser.JournalRecord{
+					Timestamp: line.Journal.Timestamp, Cursor: line.Journal.Cursor, UID: line.Journal.UID,
+					Unit: line.Journal.Unit, Command: line.Journal.Command, Message: line.Journal.Message,
+				}, parseContext)
+			} else {
+				parsed = compiled.ParseRecords(line.Text, parseContext)
+			}
 			if !parsed.Matched {
+				acknowledgeJournalLine(ctx, line)
 				continue
 			}
 			if len(parsed.Errors) > 0 {
@@ -375,6 +392,7 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 				}
 			}
 			if len(parsed.Events) == 0 {
+				acknowledgeJournalLine(ctx, line)
 				continue
 			}
 			sort.Slice(parsed.Events, func(i, j int) bool {
@@ -463,6 +481,7 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 			if processingError != nil {
 				break
 			}
+			acknowledgeJournalLine(ctx, line)
 		case err := <-readerDone:
 			readerRemaining--
 			if err != nil && processingError == nil {
@@ -497,6 +516,16 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 	}
 	logger.Info("YAML 0.9 service stopped", "lines_read", statistics.linesRead, "parsed_events", statistics.parsedRequests, "parse_failures", statistics.parseFailures, "matching_events", statistics.matchingRequests, "detections", statistics.emittedDetections, "late_events", statistics.lateEvents)
 	return nil
+}
+
+func acknowledgeJournalLine(ctx context.Context, line reader.Line) {
+	if line.JournalAck == nil {
+		return
+	}
+	select {
+	case line.JournalAck <- struct{}{}:
+	case <-ctx.Done():
+	}
 }
 
 func factoryValid(factory universalBackendFactory) bool {

@@ -40,6 +40,12 @@ type Options struct {
 type Line struct {
 	Source string
 	Text   string
+	// Journal contains trusted metadata from a decoded systemd journal record.
+	// Text remains MESSAGE so callers never need to log or retain the envelope.
+	Journal *JournalRecord
+	// JournalAck is sent only after the application has completed processing the
+	// physical journal record. The reader persists its cursor after receiving it.
+	JournalAck chan<- struct{}
 }
 
 type logStream struct {

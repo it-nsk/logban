@@ -106,6 +106,23 @@ func TestRunYAML09FanoutCountsSourceLineOnce(t *testing.T) {
 	}
 }
 
+func TestRunYAML09JournaldOnceFailsClearlyWithoutOpeningJournal(t *testing.T) {
+	databasePath := filepath.Join(t.TempDir(), "state.sqlite")
+	lines := []string{
+		"system:", "  database: " + databasePath, "  whitelist: []", "  rewrite_history: false", "  release_missing: false",
+		"sources:", "  auth:", "    type: journald", "    journal:", "      units: [sshd.service]", "      uid: \"0\"", "      commands: [sshd]", "    events:", "      failed:", `        match: '^Failed (?P<ip>\S+) (?P<reason>\S+)$'`, "        parse:", "          ip: ip", "          fields: {reason: string}",
+		"rules:", "  observe:", "    event: auth.failed", "    conditions: [{field: reason, operator: exists}]", "    window: 10s", "    threshold: 1", "    group_by: [ip]", "    action: record", "actions:", "  record:", "    type: void", "    dedupe_for: 1m",
+	}
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(configPath, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := Run(context.Background(), RunOptions{Config: configPath, Once: true}, slog.New(slog.NewTextHandler(os.Stderr, nil)))
+	if err == nil || !strings.Contains(err.Error(), "journald is a live source") {
+		t.Fatalf("journald once error = %v", err)
+	}
+}
+
 func TestRunYAML09CountsNoIPAndKeepsSecurityFieldsTyped(t *testing.T) {
 	directory := t.TempDir()
 	databasePath := filepath.Join(directory, "state.sqlite")

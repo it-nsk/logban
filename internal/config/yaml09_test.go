@@ -619,3 +619,63 @@ func TestDecodeYAML09ValidatesTypedEqualsInAndExistsConditions(t *testing.T) {
 		t.Fatalf("exists condition = %+v", conditions[2])
 	}
 }
+
+func TestDecodeYAML09JournaldSource(t *testing.T) {
+	doc := `system:
+  database: /tmp/logban-journal.sqlite
+  whitelist: []
+  rewrite_history: false
+  release_missing: false
+sources:
+  auth:
+    type: journald
+    journal:
+      uid: "0"
+      units: [sshd.service]
+      commands: [sshd, sshd-session]
+    events:
+      ssh_failed:
+        match: '^Failed for (?P<ip>[^ ]+): (?P<reason>.+)$'
+        parse:
+          ip: ip
+          fields:
+            reason: string
+rules:
+  observe_failed:
+    event: auth.ssh_failed
+    conditions:
+      - field: reason
+        operator: exists
+    window: 10s
+    threshold: 1
+    group_by: [ip]
+    action: observe
+actions:
+  observe:
+    type: void
+    dedupe_for: 1m
+`
+	cfg, err := DecodeYAML09(strings.NewReader(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := cfg.Sources["auth"]
+	if source.Type != "journald" || source.Path != "" || source.Journal == nil || source.Journal.UID != "0" || len(source.Journal.Units) != 1 {
+		t.Fatalf("journald source = %+v", source)
+	}
+	compiled, err := source.CompileJournalParser("auth")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := compiled.ParseJournalRecords(parser.JournalRecord{Timestamp: "1700000000000000", Cursor: "c", UID: "0", Unit: "sshd.service", Command: "sshd", Message: "Failed for 192.0.2.1: denied"}, parser.YAML09ParseContext{}); len(got.Events) != 1 {
+		t.Fatalf("parsed events = %+v", got)
+	}
+	for _, replacement := range []struct{ old, new string }{
+		{"units: [sshd.service]", "units: []"},
+		{"        parse:\n          ip: ip", "        parse:\n          timestamp:\n            type: datetime\n          ip: ip"},
+	} {
+		if _, err := DecodeYAML09(strings.NewReader(strings.Replace(doc, replacement.old, replacement.new, 1))); err == nil {
+			t.Fatalf("invalid journal config accepted after %q", replacement.old)
+		}
+	}
+}

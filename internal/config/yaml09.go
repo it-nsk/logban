@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"regexp/syntax"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -54,7 +55,14 @@ type YAML09Source struct {
 	Type          string                 `yaml:"type"`
 	Path          string                 `yaml:"path"`
 	StartPosition string                 `yaml:"start_position"`
+	Journal       *YAML09Journal         `yaml:"journal,omitempty"`
 	Events        map[string]YAML09Event `yaml:"events"`
+}
+
+type YAML09Journal struct {
+	UID      string   `yaml:"uid,omitempty"`
+	Units    []string `yaml:"units"`
+	Commands []string `yaml:"commands,omitempty"`
 }
 
 type YAML09Event struct {
@@ -129,7 +137,14 @@ type yaml09RawSource struct {
 	Type          string                    `yaml:"type"`
 	Path          string                    `yaml:"path"`
 	StartPosition string                    `yaml:"start_position,omitempty"`
+	Journal       *yaml09RawJournal         `yaml:"journal,omitempty"`
 	Events        map[string]yaml09RawEvent `yaml:"events"`
+}
+
+type yaml09RawJournal struct {
+	UID      string   `yaml:"uid,omitempty"`
+	Units    []string `yaml:"units"`
+	Commands []string `yaml:"commands,omitempty"`
 }
 
 type yaml09RawEvent struct {
@@ -303,26 +318,44 @@ func validateYAML09(raw yaml09Raw) (YAML09Config, error) {
 		if err := validateYAML09ID(sourceID); err != nil {
 			return YAML09Config{}, fmt.Errorf("sources key %q: %w", sourceID, err)
 		}
-		if source.Type != "file" {
-			return YAML09Config{}, fmt.Errorf("sources[%q].type must be %q", sourceID, "file")
+		if source.Type != "file" && source.Type != "journald" {
+			return YAML09Config{}, fmt.Errorf("sources[%q].type must be file or journald", sourceID)
 		}
 		if len(source.Events) == 0 {
 			return YAML09Config{}, fmt.Errorf("sources[%q].events must contain at least one event", sourceID)
 		}
-		if source.Path == "" || !filepath.IsAbs(source.Path) {
-			return YAML09Config{}, fmt.Errorf("sources[%q].path must be an absolute path", sourceID)
-		}
-		path := filepath.Clean(source.Path)
-		if owner, exists := allPaths[path]; exists {
-			return YAML09Config{}, fmt.Errorf("sources[%q] and sources[%q] use the same path %q", owner, sourceID, path)
-		}
-		allPaths[path] = sourceID
+		path := ""
 		startPosition := source.StartPosition
-		if startPosition == "" {
-			startPosition = "end"
-		}
-		if startPosition != "beginning" && startPosition != "end" {
-			return YAML09Config{}, fmt.Errorf("sources[%q].start_position must be beginning or end", sourceID)
+		var journal *YAML09Journal
+		if source.Type == "file" {
+			if source.Journal != nil {
+				return YAML09Config{}, fmt.Errorf("sources[%q].journal is only valid for journald", sourceID)
+			}
+			if source.Path == "" || !filepath.IsAbs(source.Path) {
+				return YAML09Config{}, fmt.Errorf("sources[%q].path must be an absolute path", sourceID)
+			}
+			path = filepath.Clean(source.Path)
+			if owner, exists := allPaths[path]; exists {
+				return YAML09Config{}, fmt.Errorf("sources[%q] and sources[%q] use the same path %q", owner, sourceID, path)
+			}
+			allPaths[path] = sourceID
+			if startPosition == "" {
+				startPosition = "end"
+			}
+			if startPosition != "beginning" && startPosition != "end" {
+				return YAML09Config{}, fmt.Errorf("sources[%q].start_position must be beginning or end", sourceID)
+			}
+		} else {
+			if source.Path != "" || startPosition != "" {
+				return YAML09Config{}, fmt.Errorf("sources[%q]: journald does not accept path or start_position", sourceID)
+			}
+			if source.Journal == nil || len(source.Journal.Units) == 0 {
+				return YAML09Config{}, fmt.Errorf("sources[%q].journal.units must contain at least one trusted unit", sourceID)
+			}
+			if err := validateYAML09Journal(sourceID, *source.Journal); err != nil {
+				return YAML09Config{}, err
+			}
+			journal = &YAML09Journal{UID: source.Journal.UID, Units: append([]string(nil), source.Journal.Units...), Commands: append([]string(nil), source.Journal.Commands...)}
 		}
 		events := make(map[string]YAML09Event, len(source.Events))
 		eventIDs := make([]string, 0, len(source.Events))
@@ -339,13 +372,13 @@ func validateYAML09(raw yaml09Raw) (YAML09Config, error) {
 				return YAML09Config{}, fmt.Errorf("event ID %q is already defined by sources[%q]; event IDs must be globally unique", eventID, owner)
 			}
 			allEventIDs[eventID] = sourceID
-			parsed, err := validateYAML09Event(sourceID, eventID, event)
+			parsed, err := validateYAML09Event(sourceID, eventID, event, source.Type == "journald")
 			if err != nil {
 				return YAML09Config{}, err
 			}
 			events[eventID] = parsed
 		}
-		result.Sources[sourceID] = YAML09Source{Type: source.Type, Path: path, StartPosition: startPosition, Events: events}
+		result.Sources[sourceID] = YAML09Source{Type: source.Type, Path: path, StartPosition: startPosition, Journal: journal, Events: events}
 	}
 
 	for actionID, action := range raw.Actions {
@@ -388,20 +421,23 @@ func validateYAML09(raw yaml09Raw) (YAML09Config, error) {
 	return result, nil
 }
 
-func validateYAML09Event(sourceID, eventID string, event yaml09RawEvent) (YAML09Event, error) {
+func validateYAML09Event(sourceID, eventID string, event yaml09RawEvent, journal bool) (YAML09Event, error) {
 	if event.Match == "" {
 		return YAML09Event{}, fmt.Errorf("sources[%q].events[%q].match is required", sourceID, eventID)
 	}
 	if err := validateRegexSyntax(event.Match); err != nil {
 		return YAML09Event{}, fmt.Errorf("sources[%q].events[%q].match: %w", sourceID, eventID, err)
 	}
-	if event.Parse == nil || event.Parse.Timestamp == nil {
-		return YAML09Event{}, fmt.Errorf("sources[%q].events[%q].parse.timestamp is required", sourceID, eventID)
+	if event.Parse == nil || (!journal && event.Parse.Timestamp == nil) {
+		return YAML09Event{}, fmt.Errorf("sources[%q].events[%q].parse is required", sourceID, eventID)
 	}
-	if event.Parse.Timestamp.Type != "datetime" {
+	if !journal && event.Parse.Timestamp.Type != "datetime" {
 		return YAML09Event{}, fmt.Errorf("sources[%q].events[%q].parse.timestamp.type must be datetime", sourceID, eventID)
 	}
-	if event.Parse.Timestamp.Format != "" && strings.TrimSpace(event.Parse.Timestamp.Format) == "" {
+	if journal && event.Parse.Timestamp != nil {
+		return YAML09Event{}, fmt.Errorf("sources[%q].events[%q].parse.timestamp is supplied by journald and must be omitted", sourceID, eventID)
+	}
+	if !journal && event.Parse.Timestamp.Format != "" && strings.TrimSpace(event.Parse.Timestamp.Format) == "" {
 		return YAML09Event{}, fmt.Errorf("sources[%q].events[%q].parse.timestamp.format must not be blank", sourceID, eventID)
 	}
 	if event.Parse.IP != "" && event.Parse.IP != "ip" {
@@ -424,10 +460,34 @@ func validateYAML09Event(sourceID, eventID string, event yaml09RawEvent) (YAML09
 	return YAML09Event{
 		Match: event.Match,
 		Parse: YAML09Parse{
-			Timestamp: YAML09Timestamp{Type: event.Parse.Timestamp.Type, Format: event.Parse.Timestamp.Format},
-			IP:        event.Parse.IP, Fields: fields,
+			Timestamp: func() YAML09Timestamp {
+				if event.Parse.Timestamp == nil {
+					return YAML09Timestamp{}
+				}
+				return YAML09Timestamp{Type: event.Parse.Timestamp.Type, Format: event.Parse.Timestamp.Format}
+			}(),
+			IP: event.Parse.IP, Fields: fields,
 		},
 	}, nil
+}
+
+func validateYAML09Journal(sourceID string, journal yaml09RawJournal) error {
+	for i, unit := range journal.Units {
+		if strings.TrimSpace(unit) == "" {
+			return fmt.Errorf("sources[%q].journal.units[%d] must not be blank", sourceID, i)
+		}
+	}
+	for i, command := range journal.Commands {
+		if strings.TrimSpace(command) == "" {
+			return fmt.Errorf("sources[%q].journal.commands[%d] must not be blank", sourceID, i)
+		}
+	}
+	if journal.UID != "" {
+		if _, err := strconv.ParseUint(journal.UID, 10, 32); err != nil {
+			return fmt.Errorf("sources[%q].journal.uid must be a numeric UID", sourceID)
+		}
+	}
+	return nil
 }
 
 func validateYAML09Rule(ruleID string, raw yaml09RawRule, config YAML09Config) (YAML09Rule, string, error) {

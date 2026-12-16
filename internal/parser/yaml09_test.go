@@ -341,3 +341,38 @@ func TestCompileYAML09SourceRejectsReservedFields(t *testing.T) {
 		})
 	}
 }
+
+func TestYAML09JournalTrustAndFanout(t *testing.T) {
+	compiled, err := CompileYAML09JournalSource("auth", map[string]YAML09EventDefinition{
+		"bad_ip":  {Match: `^Denied (?P<ip>[^ ]+)$`, IP: "ip"},
+		"message": {Match: `^Denied (?P<detail>[^ ]+)$`, Fields: map[string]request.FieldType{"detail": request.FieldString}},
+	}, YAML09JournalTrust{UID: "0", Units: []string{"sshd.service"}, Commands: []string{"sshd"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	message := "Denied not-an-ip"
+	parsed := compiled.ParseJournalRecords(JournalRecord{
+		Timestamp: "1700000000123456", Cursor: "cursor-value", UID: "0", Unit: "sshd.service", Command: "sshd", Message: message,
+	}, YAML09ParseContext{})
+	if !parsed.Matched || len(parsed.Errors) != 1 || len(parsed.Events) != 1 {
+		t.Fatalf("fanout result = %+v", parsed)
+	}
+	event := parsed.Events[0]
+	if event.ParserID != "message" || event.Timestamp.UnixMicro() != 1700000000123456 || event.Raw != message || event.IP != nil {
+		t.Fatalf("event = %+v", event)
+	}
+	if event.Fields["detail"].Value != "not-an-ip" {
+		t.Fatalf("fields = %+v", event.Fields)
+	}
+	for _, record := range []JournalRecord{
+		{Timestamp: "1700000000123456", UID: "1000", Unit: "sshd.service", Command: "sshd", Message: message},
+		{Timestamp: "1700000000123456", UID: "0", Unit: "other.service", Command: "sshd", Message: message},
+		{Timestamp: "1700000000123456", UID: "0", Unit: "sshd.service", Command: "logger", Message: message},
+		{Timestamp: "1700000000123456", UID: "0", Unit: "sshd.service", Command: "sshd", Message: message, Cursor: ""},
+	} {
+		result := compiled.ParseJournalRecords(record, YAML09ParseContext{})
+		if result.Matched || len(result.Events) != 0 {
+			t.Fatalf("untrusted record accepted: %+v", result)
+		}
+	}
+}
