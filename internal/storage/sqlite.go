@@ -23,7 +23,7 @@ type Store struct {
 	db *sql.DB
 }
 
-const currentSchemaVersion = 1
+const currentSchemaVersion = 2
 
 func Open(path string) (*Store, error) { return open(path, 5*time.Second) }
 
@@ -71,7 +71,7 @@ func open(path string, busyTimeout time.Duration) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	if schemaVersion == 0 {
+	if schemaVersion < currentSchemaVersion {
 		if _, err := db.ExecContext(context.Background(), fmt.Sprintf("PRAGMA user_version = %d", currentSchemaVersion)); err != nil {
 			db.Close()
 			return nil, fmt.Errorf("set SQLite schema version: %w", err)
@@ -138,6 +138,24 @@ func (store *Store) createSchema(ctx context.Context) error {
 			known_response_byte_rows INTEGER NOT NULL CHECK (known_response_byte_rows >= 0 AND known_response_byte_rows <= requests)
 		)`,
 		`CREATE TABLE IF NOT EXISTS traffic_samples_by_source (
+			source_id TEXT NOT NULL,
+			bucket_start_unix INTEGER NOT NULL,
+			interval_seconds INTEGER NOT NULL CHECK (interval_seconds > 0),
+			requests INTEGER NOT NULL CHECK (requests >= 0),
+			matched_requests INTEGER NOT NULL CHECK (matched_requests >= 0 AND matched_requests <= requests),
+			response_bytes INTEGER NOT NULL CHECK (response_bytes >= 0),
+			known_response_byte_rows INTEGER NOT NULL CHECK (known_response_byte_rows >= 0 AND known_response_byte_rows <= requests),
+			PRIMARY KEY (source_id, bucket_start_unix)
+		)`,
+		`CREATE TABLE IF NOT EXISTS sample_traffic (
+			bucket_start_unix INTEGER PRIMARY KEY,
+			interval_seconds INTEGER NOT NULL CHECK (interval_seconds > 0),
+			requests INTEGER NOT NULL CHECK (requests >= 0),
+			matched_requests INTEGER NOT NULL CHECK (matched_requests >= 0 AND matched_requests <= requests),
+			response_bytes INTEGER NOT NULL CHECK (response_bytes >= 0),
+			known_response_byte_rows INTEGER NOT NULL CHECK (known_response_byte_rows >= 0 AND known_response_byte_rows <= requests)
+		)`,
+		`CREATE TABLE IF NOT EXISTS sample_traffic_by_source (
 			source_id TEXT NOT NULL,
 			bucket_start_unix INTEGER NOT NULL,
 			interval_seconds INTEGER NOT NULL CHECK (interval_seconds > 0),
@@ -621,6 +639,31 @@ func (store *Store) WriteTrafficSamples(ctx context.Context, samples []metrics.S
 		return fmt.Errorf("prepare per-source traffic sample write: %w", err)
 	}
 	defer sourceStatement.Close()
+	newAggregateStatement, err := tx.PrepareContext(ctx, `INSERT INTO sample_traffic (
+		bucket_start_unix, interval_seconds, requests, matched_requests,
+		response_bytes, known_response_byte_rows
+	) VALUES (?, ?, ?, ?, ?, ?)
+	ON CONFLICT(bucket_start_unix) DO UPDATE SET
+		requests = sample_traffic.requests + excluded.requests,
+		matched_requests = sample_traffic.matched_requests + excluded.matched_requests,
+		response_bytes = sample_traffic.response_bytes + excluded.response_bytes,
+		known_response_byte_rows = sample_traffic.known_response_byte_rows + excluded.known_response_byte_rows`)
+	if err != nil {
+		return fmt.Errorf("prepare new traffic sample write: %w", err)
+	}
+	defer newAggregateStatement.Close()
+	newSourceStatement, err := tx.PrepareContext(ctx, `INSERT INTO sample_traffic_by_source (
+		source_id,bucket_start_unix,interval_seconds,requests,matched_requests,response_bytes,known_response_byte_rows
+	) VALUES (?,?,?,?,?,?,?)
+	ON CONFLICT(source_id,bucket_start_unix) DO UPDATE SET
+		requests = sample_traffic_by_source.requests + excluded.requests,
+		matched_requests = sample_traffic_by_source.matched_requests + excluded.matched_requests,
+		response_bytes = sample_traffic_by_source.response_bytes + excluded.response_bytes,
+		known_response_byte_rows = sample_traffic_by_source.known_response_byte_rows + excluded.known_response_byte_rows`)
+	if err != nil {
+		return fmt.Errorf("prepare new per-source traffic sample write: %w", err)
+	}
+	defer newSourceStatement.Close()
 
 	for _, sample := range samples {
 		if _, err := statement.ExecContext(ctx,
@@ -635,6 +678,12 @@ func (store *Store) WriteTrafficSamples(ctx context.Context, samples []metrics.S
 		}
 		if _, err := sourceStatement.ExecContext(ctx, sample.SourceID, sample.BucketStartUnix, sample.IntervalSeconds, sample.Requests, sample.MatchedRequests, sample.ResponseBytes, sample.KnownResponseByteRows); err != nil {
 			return fmt.Errorf("write traffic sample for source %q at %d: %w", sample.SourceID, sample.BucketStartUnix, err)
+		}
+		if _, err := newAggregateStatement.ExecContext(ctx, sample.BucketStartUnix, sample.IntervalSeconds, sample.Requests, sample.MatchedRequests, sample.ResponseBytes, sample.KnownResponseByteRows); err != nil {
+			return fmt.Errorf("write new traffic sample at %d: %w", sample.BucketStartUnix, err)
+		}
+		if _, err := newSourceStatement.ExecContext(ctx, sample.SourceID, sample.BucketStartUnix, sample.IntervalSeconds, sample.Requests, sample.MatchedRequests, sample.ResponseBytes, sample.KnownResponseByteRows); err != nil {
+			return fmt.Errorf("write new traffic sample for source %q at %d: %w", sample.SourceID, sample.BucketStartUnix, err)
 		}
 		if sample.ResponseTimeRows > 0 {
 			_, err := tx.ExecContext(ctx, `INSERT INTO response_time_samples(source_id,bucket_start_unix,min_ms,max_ms,total_ms,rows) VALUES(?,?,?,?,?,?) ON CONFLICT(source_id,bucket_start_unix) DO UPDATE SET min_ms=MIN(response_time_samples.min_ms,excluded.min_ms),max_ms=MAX(response_time_samples.max_ms,excluded.max_ms),total_ms=response_time_samples.total_ms+excluded.total_ms,rows=response_time_samples.rows+excluded.rows`, sample.SourceID, sample.BucketStartUnix, sample.ResponseTimeMinMillis, sample.ResponseTimeMaxMillis, sample.ResponseTimeTotalMillis, sample.ResponseTimeRows)

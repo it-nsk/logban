@@ -82,6 +82,59 @@ func TestOpenUpgradesLegacyZeroVersionDatabase(t *testing.T) {
 	}
 }
 
+func TestOpenUpgradesVersionOneWithoutCopyingExistingTrafficRows(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy-v1.sqlite")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite3", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`DROP TABLE sample_traffic;
+		DROP TABLE sample_traffic_by_source;
+		PRAGMA user_version=1;
+		INSERT INTO traffic_samples(bucket_start_unix,interval_seconds,requests,matched_requests,response_bytes,known_response_byte_rows) VALUES(100,15,4,2,80,3);
+		INSERT INTO traffic_samples_by_source(source_id,bucket_start_unix,interval_seconds,requests,matched_requests,response_bytes,known_response_byte_rows) VALUES('web',100,15,4,2,80,3)`); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	var newTables int
+	if err := db.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('sample_traffic','sample_traffic_by_source')").Scan(&newTables); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	if newTables != 0 {
+		db.Close()
+		t.Fatalf("version-1 fixture contains %d new projection tables", newTables)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	upgraded, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer upgraded.Close()
+	var version, oldRequests, newRequests int
+	if err := upgraded.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if err := upgraded.db.QueryRow("SELECT requests FROM traffic_samples WHERE bucket_start_unix=100").Scan(&oldRequests); err != nil {
+		t.Fatal(err)
+	}
+	if err := upgraded.db.QueryRow("SELECT COUNT(*) FROM sample_traffic").Scan(&newRequests); err != nil {
+		t.Fatal(err)
+	}
+	if version != currentSchemaVersion || oldRequests != 4 || newRequests != 0 {
+		t.Fatalf("upgrade version=%d old requests=%d new rows=%d", version, oldRequests, newRequests)
+	}
+}
+
 func TestOpenRejectsUnknownFutureSchemaVersionWithoutChangingIt(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "future.sqlite")
 	db, err := sql.Open("sqlite3", path)

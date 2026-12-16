@@ -254,10 +254,20 @@ func (store *Store) PublishHistoricalResult(ctx context.Context, resultPath, imp
 	if err != nil {
 		return HistoryPublishResult{}, fmt.Errorf("copy source traffic: %w", err)
 	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO sample_traffic_by_source(source_id,bucket_start_unix,interval_seconds,requests,matched_requests,response_bytes,known_response_byte_rows)
+		SELECT source_id,bucket_start_unix,interval_seconds,requests,matched_requests,response_bytes,known_response_byte_rows FROM historical_result.history_traffic_samples WHERE import_id=?
+		ON CONFLICT(source_id,bucket_start_unix) DO UPDATE SET requests=requests+excluded.requests,matched_requests=matched_requests+excluded.matched_requests,response_bytes=response_bytes+excluded.response_bytes,known_response_byte_rows=known_response_byte_rows+excluded.known_response_byte_rows`, importID); err != nil {
+		return HistoryPublishResult{}, fmt.Errorf("copy new source traffic: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO traffic_samples(bucket_start_unix,interval_seconds,requests,matched_requests,response_bytes,known_response_byte_rows)
 		SELECT bucket_start_unix,interval_seconds,requests,matched_requests,response_bytes,known_response_byte_rows FROM historical_result.history_traffic_samples WHERE import_id=?
 		ON CONFLICT(bucket_start_unix) DO UPDATE SET requests=requests+excluded.requests,matched_requests=matched_requests+excluded.matched_requests,response_bytes=response_bytes+excluded.response_bytes,known_response_byte_rows=known_response_byte_rows+excluded.known_response_byte_rows`, importID); err != nil {
 		return HistoryPublishResult{}, fmt.Errorf("copy total traffic: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO sample_traffic(bucket_start_unix,interval_seconds,requests,matched_requests,response_bytes,known_response_byte_rows)
+		SELECT bucket_start_unix,interval_seconds,requests,matched_requests,response_bytes,known_response_byte_rows FROM historical_result.history_traffic_samples WHERE import_id=?
+		ON CONFLICT(bucket_start_unix) DO UPDATE SET requests=requests+excluded.requests,matched_requests=matched_requests+excluded.matched_requests,response_bytes=response_bytes+excluded.response_bytes,known_response_byte_rows=known_response_byte_rows+excluded.known_response_byte_rows`, importID); err != nil {
+		return HistoryPublishResult{}, fmt.Errorf("copy new total traffic: %w", err)
 	}
 	detections, err := tx.ExecContext(ctx, `INSERT INTO detections(log_source,source_id,event_id,fields_json,is_void,event_time_unix_ns,event_time_text,recorded_at_unix_ms,rule_id,grouping_id,group_values_json,trigger_ip,trigger_user_agent,method,path,raw_query,protocol,raw_event,reason,status,request_count,window_millis,threshold,dry_run)
 		SELECT d.log_source,d.source_id,d.event_id,d.fields_json,d.is_void,d.event_time_unix_ns,d.event_time_text,d.recorded_at_unix_ms,d.rule_id,d.grouping_id,d.group_values_json,d.trigger_ip,d.trigger_user_agent,d.method,d.path,d.raw_query,d.protocol,d.raw_event,d.reason,d.status,d.request_count,d.window_millis,d.threshold,d.dry_run
@@ -337,10 +347,32 @@ func replaceOverlappingHistory(ctx context.Context, tx *sql.Tx, sourceID string,
 		WHERE EXISTS (SELECT 1 FROM history_replace_traffic h WHERE h.bucket_start_unix=traffic_samples.bucket_start_unix)`); err != nil {
 		return fmt.Errorf("remove prior total traffic contribution: %w", err)
 	}
+	if _, err := tx.ExecContext(ctx, `UPDATE sample_traffic_by_source SET
+		requests=requests-(SELECT requests FROM history_replace_traffic h WHERE h.source_id=sample_traffic_by_source.source_id AND h.bucket_start_unix=sample_traffic_by_source.bucket_start_unix),
+		matched_requests=matched_requests-(SELECT matched_requests FROM history_replace_traffic h WHERE h.source_id=sample_traffic_by_source.source_id AND h.bucket_start_unix=sample_traffic_by_source.bucket_start_unix),
+		response_bytes=response_bytes-(SELECT response_bytes FROM history_replace_traffic h WHERE h.source_id=sample_traffic_by_source.source_id AND h.bucket_start_unix=sample_traffic_by_source.bucket_start_unix),
+		known_response_byte_rows=known_response_byte_rows-(SELECT known_response_byte_rows FROM history_replace_traffic h WHERE h.source_id=sample_traffic_by_source.source_id AND h.bucket_start_unix=sample_traffic_by_source.bucket_start_unix)
+		WHERE EXISTS (SELECT 1 FROM history_replace_traffic h WHERE h.source_id=sample_traffic_by_source.source_id AND h.bucket_start_unix=sample_traffic_by_source.bucket_start_unix)`); err != nil {
+		return fmt.Errorf("remove prior new source traffic contribution: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE sample_traffic SET
+		requests=requests-(SELECT requests FROM history_replace_traffic h WHERE h.bucket_start_unix=sample_traffic.bucket_start_unix),
+		matched_requests=matched_requests-(SELECT matched_requests FROM history_replace_traffic h WHERE h.bucket_start_unix=sample_traffic.bucket_start_unix),
+		response_bytes=response_bytes-(SELECT response_bytes FROM history_replace_traffic h WHERE h.bucket_start_unix=sample_traffic.bucket_start_unix),
+		known_response_byte_rows=known_response_byte_rows-(SELECT known_response_byte_rows FROM history_replace_traffic h WHERE h.bucket_start_unix=sample_traffic.bucket_start_unix)
+		WHERE EXISTS (SELECT 1 FROM history_replace_traffic h WHERE h.bucket_start_unix=sample_traffic.bucket_start_unix)`); err != nil {
+		return fmt.Errorf("remove prior new total traffic contribution: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM traffic_samples_by_source WHERE requests=0 AND matched_requests=0 AND response_bytes=0 AND known_response_byte_rows=0`); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM traffic_samples WHERE requests=0 AND matched_requests=0 AND response_bytes=0 AND known_response_byte_rows=0`); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sample_traffic_by_source WHERE requests=0 AND matched_requests=0 AND response_bytes=0 AND known_response_byte_rows=0`); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sample_traffic WHERE requests=0 AND matched_requests=0 AND response_bytes=0 AND known_response_byte_rows=0`); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE history_replace_detections AS SELECT detection_id FROM history_detection_provenance WHERE import_id IN (SELECT import_id FROM history_replace_imports)`); err != nil {
@@ -431,6 +463,8 @@ type HistoryBatch struct {
 	detectionOrigin    *sql.Stmt
 	traffic            *sql.Stmt
 	source             *sql.Stmt
+	newTraffic         *sql.Stmt
+	newSource          *sql.Stmt
 	trafficOrigin      *sql.Stmt
 	responseTime       *sql.Stmt
 	closed             bool
@@ -505,11 +539,50 @@ func (store *Store) BeginHistoryBatch(ctx context.Context, importID string) (*Hi
 		rollback()
 		return nil, fmt.Errorf("prepare historical source traffic: %w", err)
 	}
+	newTraffic, err := tx.PrepareContext(ctx, `INSERT INTO sample_traffic (
+		bucket_start_unix, interval_seconds, requests, matched_requests,
+		response_bytes, known_response_byte_rows
+	) VALUES (?, ?, ?, ?, ?, ?)
+	ON CONFLICT(bucket_start_unix) DO UPDATE SET
+		requests = sample_traffic.requests + excluded.requests,
+		matched_requests = sample_traffic.matched_requests + excluded.matched_requests,
+		response_bytes = sample_traffic.response_bytes + excluded.response_bytes,
+		known_response_byte_rows = sample_traffic.known_response_byte_rows + excluded.known_response_byte_rows`)
+	if err != nil {
+		source.Close()
+		traffic.Close()
+		detectionOrigin.Close()
+		universalDetection.Close()
+		detection.Close()
+		rollback()
+		return nil, fmt.Errorf("prepare new historical traffic: %w", err)
+	}
+	newSource, err := tx.PrepareContext(ctx, `INSERT INTO sample_traffic_by_source (
+		source_id, bucket_start_unix, interval_seconds, requests, matched_requests,
+		response_bytes, known_response_byte_rows
+	) VALUES (?, ?, ?, ?, ?, ?, ?)
+	ON CONFLICT(source_id,bucket_start_unix) DO UPDATE SET
+		requests = sample_traffic_by_source.requests + excluded.requests,
+		matched_requests = sample_traffic_by_source.matched_requests + excluded.matched_requests,
+		response_bytes = sample_traffic_by_source.response_bytes + excluded.response_bytes,
+		known_response_byte_rows = sample_traffic_by_source.known_response_byte_rows + excluded.known_response_byte_rows`)
+	if err != nil {
+		newTraffic.Close()
+		source.Close()
+		traffic.Close()
+		detectionOrigin.Close()
+		universalDetection.Close()
+		detection.Close()
+		rollback()
+		return nil, fmt.Errorf("prepare new historical source traffic: %w", err)
+	}
 	trafficOrigin, err := tx.PrepareContext(ctx, `INSERT INTO history_traffic_samples (
 		import_id, source_id, bucket_start_unix, interval_seconds, requests, matched_requests,
 		response_bytes, known_response_byte_rows
 	) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
+		newSource.Close()
+		newTraffic.Close()
 		source.Close()
 		traffic.Close()
 		detectionOrigin.Close()
@@ -521,6 +594,8 @@ func (store *Store) BeginHistoryBatch(ctx context.Context, importID string) (*Hi
 	responseTime, err := tx.PrepareContext(ctx, `INSERT INTO history_response_time_samples(import_id,source_id,bucket_start_unix,min_ms,max_ms,total_ms,rows) VALUES(?,?,?,?,?,?,?)`)
 	if err != nil {
 		trafficOrigin.Close()
+		newSource.Close()
+		newTraffic.Close()
 		source.Close()
 		traffic.Close()
 		detectionOrigin.Close()
@@ -529,7 +604,7 @@ func (store *Store) BeginHistoryBatch(ctx context.Context, importID string) (*Hi
 		rollback()
 		return nil, err
 	}
-	return &HistoryBatch{tx: tx, importID: importID, detection: detection, universalDetection: universalDetection, detectionOrigin: detectionOrigin, traffic: traffic, source: source, trafficOrigin: trafficOrigin, responseTime: responseTime}, nil
+	return &HistoryBatch{tx: tx, importID: importID, detection: detection, universalDetection: universalDetection, detectionOrigin: detectionOrigin, traffic: traffic, source: source, newTraffic: newTraffic, newSource: newSource, trafficOrigin: trafficOrigin, responseTime: responseTime}, nil
 }
 
 func (batch *HistoryBatch) RecordDetection(ctx context.Context, detection engine.Detection, event request.Event) error {
@@ -613,6 +688,12 @@ func (batch *HistoryBatch) WriteTrafficSamples(ctx context.Context, samples []me
 		if _, err := batch.source.ExecContext(ctx, sample.SourceID, sample.BucketStartUnix, sample.IntervalSeconds, sample.Requests, sample.MatchedRequests, sample.ResponseBytes, sample.KnownResponseByteRows); err != nil {
 			return fmt.Errorf("write historical source traffic at %d: %w", sample.BucketStartUnix, err)
 		}
+		if _, err := batch.newTraffic.ExecContext(ctx, sample.BucketStartUnix, sample.IntervalSeconds, sample.Requests, sample.MatchedRequests, sample.ResponseBytes, sample.KnownResponseByteRows); err != nil {
+			return fmt.Errorf("write new historical total traffic at %d: %w", sample.BucketStartUnix, err)
+		}
+		if _, err := batch.newSource.ExecContext(ctx, sample.SourceID, sample.BucketStartUnix, sample.IntervalSeconds, sample.Requests, sample.MatchedRequests, sample.ResponseBytes, sample.KnownResponseByteRows); err != nil {
+			return fmt.Errorf("write new historical source traffic at %d: %w", sample.BucketStartUnix, err)
+		}
 		if _, err := batch.trafficOrigin.ExecContext(ctx, batch.importID, sample.SourceID, sample.BucketStartUnix, sample.IntervalSeconds, sample.Requests, sample.MatchedRequests, sample.ResponseBytes, sample.KnownResponseByteRows); err != nil {
 			return fmt.Errorf("write historical traffic provenance at %d: %w", sample.BucketStartUnix, err)
 		}
@@ -689,6 +770,8 @@ func (batch *HistoryBatch) closeStatements() {
 	_ = batch.detectionOrigin.Close()
 	_ = batch.traffic.Close()
 	_ = batch.source.Close()
+	_ = batch.newTraffic.Close()
+	_ = batch.newSource.Close()
 	_ = batch.trafficOrigin.Close()
 	_ = batch.responseTime.Close()
 }
