@@ -123,6 +123,13 @@ func launch(ctx context.Context, args []string, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	if data, readErr := os.ReadFile(options.Config); readErr == nil && isYAML09Document(data) {
+		cfg, decodeErr := config.DecodeYAML09(strings.NewReader(string(data)))
+		if decodeErr != nil {
+			return fmt.Errorf("load YAML 0.9 config: %w", decodeErr)
+		}
+		return launchYAML09(ctx, args, options, cfg, logger, defaultYAMLLaunchHooks())
+	}
 	cfg, err := config.LoadWithLogFile(options.Config, options.LogFile)
 	if err != nil {
 		return err
