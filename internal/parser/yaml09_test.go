@@ -3,6 +3,7 @@ package parser
 import (
 	"errors"
 	"net/netip"
+	"strings"
 	"testing"
 	"time"
 
@@ -118,6 +119,61 @@ func TestYAML09SourceParserNoMatchAmbiguousAndInvalidValues(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestYAML09SourceParserFansOutDeterministicallyAndSkipsInvalidSibling(t *testing.T) {
+	compiled, err := CompileYAML09Source("src", map[string]YAML09EventDefinition{
+		"zeta": {
+			Match:           `^(?P<timestamp>[^ ]+) (?P<ip>[^ ]+) (?P<value>.+)$`,
+			TimestampFormat: time.RFC3339Nano, IP: "ip",
+			Fields: map[string]request.FieldType{"value": request.FieldString},
+		},
+		"alpha": {
+			Match:           `^(?P<timestamp>[^ ]+) (?P<addr>[^ ]+) (?P<value>.+)$`,
+			TimestampFormat: time.RFC3339Nano, IP: "addr",
+			Fields: map[string]request.FieldType{"value": request.FieldString},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := "2025-01-01T00:00:00Z invalid /path"
+	parsed := compiled.ParseRecords(line, YAML09ParseContext{})
+	if !parsed.Matched || len(parsed.Events) != 0 || len(parsed.Errors) != 2 {
+		t.Fatalf("all-invalid fan-out result = %+v", parsed)
+	}
+	if got := parsed.Errors[0].Error(); !strings.Contains(got, `event "alpha"`) {
+		t.Fatalf("first parse error = %v, want sorted alpha event", parsed.Errors[0])
+	}
+	validSiblingParser, err := CompileYAML09Source("src", map[string]YAML09EventDefinition{
+		"invalid_ip": {Match: `^(?P<timestamp>[^ ]+) (?P<ip>[^ ]+) (?P<value>.+)$`, TimestampFormat: time.RFC3339Nano, IP: "ip"},
+		"sibling":    {Match: `^(?P<timestamp>[^ ]+) (?P<address>[^ ]+) (?P<value>.+)$`, TimestampFormat: time.RFC3339Nano},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	validSibling := validSiblingParser.ParseRecords("2025-01-01T00:00:00Z invalid /ok", YAML09ParseContext{})
+	if !validSibling.Matched || len(validSibling.Events) != 1 || validSibling.Events[0].ParserID != "sibling" || len(validSibling.Errors) != 1 {
+		t.Fatalf("invalid event discarded valid sibling: %+v", validSibling)
+	}
+
+	compiled, err = CompileYAML09Source("src", map[string]YAML09EventDefinition{
+		"beta":  {Match: `^(?P<timestamp>[^ ]+) (?P<ip>[^ ]+) (?P<value>.+)$`, TimestampFormat: time.RFC3339Nano, IP: "ip"},
+		"alpha": {Match: `^(?P<timestamp>[^ ]+) (?P<address>[^ ]+) (?P<value>.+)$`, TimestampFormat: time.RFC3339Nano, IP: "address"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed = compiled.ParseRecords("2025-01-01T00:00:00Z 192.0.2.10 /ok", YAML09ParseContext{})
+	if !parsed.Matched || len(parsed.Events) != 2 || len(parsed.Errors) != 0 {
+		t.Fatalf("valid fan-out result = %+v", parsed)
+	}
+	if parsed.Events[0].ParserID != "alpha" || parsed.Events[1].ParserID != "beta" {
+		t.Fatalf("event order = %q,%q, want alpha,beta", parsed.Events[0].ParserID, parsed.Events[1].ParserID)
+	}
+	if parsed.Events[0].Raw != parsed.Events[1].Raw || parsed.Events[0].IP == nil || parsed.Events[1].IP == nil {
+		t.Fatalf("fan-out events lost raw/IP: %+v", parsed.Events)
+	}
 }
 
 func TestYAML09SourceParserExactUnixMillisAndHistoricalContext(t *testing.T) {

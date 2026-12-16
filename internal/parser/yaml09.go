@@ -93,26 +93,62 @@ func CompileYAML09Source(sourceID string, definitions map[string]YAML09EventDefi
 	return parser, nil
 }
 
-// ParseRecord returns request.ErrIgnored for a record matching no event and an
-// error when multiple event definitions match the same input.
-func (parser *YAML09SourceParser) ParseRecord(line string, context YAML09ParseContext) (request.UniversalEvent, error) {
+// YAML09RecordParse contains the successful event fan-out and template-local
+// failures for one source line. A bad template does not discard valid siblings.
+type YAML09RecordParse struct {
+	Events  []request.UniversalEvent
+	Matched bool
+	Errors  []error
+}
+
+// ParseRecords evaluates all event templates in sorted event-ID order. Lines
+// matching no template are marked unmatched; each matching template is parsed
+// independently so one invalid capture cannot discard valid sibling events.
+func (parser *YAML09SourceParser) ParseRecords(line string, context YAML09ParseContext) YAML09RecordParse {
 	if parser == nil {
-		return request.UniversalEvent{}, fmt.Errorf("YAML 0.9 source parser is nil")
+		return YAML09RecordParse{Errors: []error{fmt.Errorf("YAML 0.9 source parser is nil")}}
 	}
-	var match *compiledYAML09Event
-	var captureIndexes []int
+	result := YAML09RecordParse{Events: make([]request.UniversalEvent, 0, len(parser.events))}
 	for index := range parser.events {
 		event := &parser.events[index]
-		if indexes := event.pattern.FindStringSubmatchIndex(line); indexes != nil {
-			if match != nil {
-				return request.UniversalEvent{}, fmt.Errorf("ambiguous YAML 0.9 record matches events %q and %q", match.id, event.id)
-			}
-			match, captureIndexes = event, indexes
+		indexes := event.pattern.FindStringSubmatchIndex(line)
+		if indexes == nil {
+			continue
 		}
+		result.Matched = true
+		parsed, err := parseYAML09MatchedEvent(parser.sourceID, event, line, indexes, context)
+		if err != nil {
+			result.Errors = append(result.Errors, err)
+			continue
+		}
+		result.Events = append(result.Events, parsed)
 	}
-	if match == nil {
+	return result
+}
+
+// ParseRecord is a compatibility helper for callers expecting one event. New
+// fan-out consumers should use ParseRecords.
+func (parser *YAML09SourceParser) ParseRecord(line string, context YAML09ParseContext) (request.UniversalEvent, error) {
+	result := parser.ParseRecords(line, context)
+	if !result.Matched {
+		if len(result.Errors) > 0 {
+			return request.UniversalEvent{}, result.Errors[0]
+		}
 		return request.UniversalEvent{}, fmt.Errorf("%w: no YAML 0.9 event matched", ErrIgnored)
 	}
+	if len(result.Events) > 1 {
+		return request.UniversalEvent{}, fmt.Errorf("ambiguous YAML 0.9 record matches events %q and %q", result.Events[0].ParserID, result.Events[1].ParserID)
+	}
+	if len(result.Events) == 1 {
+		return result.Events[0], nil
+	}
+	if len(result.Errors) > 0 {
+		return request.UniversalEvent{}, result.Errors[0]
+	}
+	return request.UniversalEvent{}, fmt.Errorf("YAML 0.9 record matched no valid event")
+}
+
+func parseYAML09MatchedEvent(sourceID string, match *compiledYAML09Event, line string, captureIndexes []int, context YAML09ParseContext) (request.UniversalEvent, error) {
 	named := make(map[string]string)
 	for index, name := range match.pattern.SubexpNames() {
 		if index > 0 && name != "" && captureIndexes[index*2] >= 0 {
@@ -122,13 +158,13 @@ func (parser *YAML09SourceParser) ParseRecord(line string, context YAML09ParseCo
 	timestampText, ok := named["timestamp"]
 	if !ok {
 		// A named capture can be present with an empty value; timestamp cannot.
-		return request.UniversalEvent{}, fmt.Errorf("event %q captured an empty timestamp", match.id)
+		return request.UniversalEvent{}, fmt.Errorf("event %q captured no timestamp", match.id)
 	}
 	timestamp, err := parseYAML09Timestamp(timestampText, match.definition.TimestampFormat, context)
 	if err != nil {
 		return request.UniversalEvent{}, fmt.Errorf("event %q timestamp: %w", match.id, err)
 	}
-	event := request.UniversalEvent{Timestamp: timestamp, SourceID: parser.sourceID, ParserID: match.id, Raw: line}
+	event := request.UniversalEvent{Timestamp: timestamp, SourceID: sourceID, ParserID: match.id, Raw: line}
 	if match.definition.IP != "" {
 		if rawIP, exists := named[match.definition.IP]; exists {
 			address, parseErr := netip.ParseAddr(rawIP)

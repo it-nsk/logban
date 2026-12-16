@@ -270,20 +270,17 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 		<-cleanupDone
 	}()
 
-	fromStart := opts.FromStart
-	startPosition := reader.StartAtEnd
-	if fromStart {
-		startPosition = reader.StartAtBeginning
-	}
 	followers := make([]interface {
 		Run(context.Context, chan<- reader.Line) error
 		Close()
 	}, 0, len(config09.Sources))
-	sourcePaths := map[string][]string{}
+	sourcePaths := map[string]string{}
 	sourceSite := map[string]string{}
-	for siteID, site := range config09.SoftBlock.Sites {
-		for _, sourceID := range site.LogSources {
-			sourceSite[sourceID] = siteID
+	if config09.SoftBlock != nil {
+		for siteID, site := range config09.SoftBlock.Sites {
+			for _, sourceID := range site.LogSources {
+				sourceSite[sourceID] = siteID
+			}
 		}
 	}
 	sourceIDs := make([]string, 0, len(config09.Sources))
@@ -293,21 +290,19 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 	sort.Strings(sourceIDs)
 	for _, sourceID := range sourceIDs {
 		source := config09.Sources[sourceID]
-		paths := append([]string(nil), source.Paths...)
-		if len(paths) == 0 && source.Path != "" {
-			paths = []string{source.Path}
+		startPosition := reader.StartPosition(source.StartPosition)
+		if opts.FromStart {
+			startPosition = reader.StartAtBeginning
 		}
-		sourcePaths[sourceID] = paths
-		for _, physicalPath := range paths {
-			follower, err := reader.Open(reader.Options{Source: sourceID, Path: physicalPath, StartPosition: startPosition, Once: opts.Once}, logger)
-			if err != nil {
-				for _, opened := range followers {
-					opened.Close()
-				}
-				return fmt.Errorf("open YAML 0.9 source %q path %q: %w", sourceID, physicalPath, err)
+		sourcePaths[sourceID] = source.Path
+		follower, err := reader.Open(reader.Options{Source: sourceID, Path: source.Path, StartPosition: startPosition, Once: opts.Once}, logger)
+		if err != nil {
+			for _, opened := range followers {
+				opened.Close()
 			}
-			followers = append(followers, follower)
+			return fmt.Errorf("open YAML 0.9 source %q path %q: %w", sourceID, source.Path, err)
 		}
+		followers = append(followers, follower)
 	}
 	if len(followers) == 0 {
 		return fmt.Errorf("YAML 0.9 run has no file sources to follow")
@@ -367,90 +362,106 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 				fmt.Fprintln(os.Stdout, line.Text)
 			}
 			compiled := definitions[line.Source]
-			universalEvent, err := compiled.ParseRecord(line.Text, parser.YAML09ParseContext{Location: time.Local, Year: time.Now().Year()})
-			if err != nil {
-				if parser.IsIgnored(err) {
-					continue
-				}
-				statistics.parseFailures++
+			parsed := compiled.ParseRecords(line.Text, parser.YAML09ParseContext{Location: time.Local, Year: time.Now().Year()})
+			if !parsed.Matched {
+				continue
+			}
+			if len(parsed.Errors) > 0 {
+				statistics.parseFailures += uint64(len(parsed.Errors))
 				if opts.PrintEvents {
-					logger.Warn("YAML 0.9 event parse failed", "source", line.Source, "error", err)
+					for _, parseErr := range parsed.Errors {
+						logger.Warn("YAML 0.9 event parse failed", "source", line.Source, "error", parseErr)
+					}
 				}
+			}
+			if len(parsed.Events) == 0 {
 				continue
 			}
-			statistics.parsedRequests++
-			if opts.PrintEvents {
-				logUniversalEvent(logger, universalEvent)
-			}
-			evaluations, matched, err := universalEngine.Process(universalEvent)
-			if metricsErr := metricCollector.AddUniversal(universalEvent, matched); metricsErr != nil {
-				processingError = fmt.Errorf("record YAML 0.9 metrics: %w", metricsErr)
-				break
-			}
-			if matched {
-				statistics.matchingRequests++
-			}
-			if err != nil {
-				statistics.lateEvents++
-				logger.Warn("YAML 0.9 late event excluded from rule windows", "source", line.Source, "timestamp", universalEvent.Timestamp, "error", err)
-				continue
-			}
-			statistics.engineProcessedRequests++
-			if matched {
-				statistics.evaluatedMatchingRequests++
-			}
-			eventViolated := false
-			for _, evaluation := range evaluations {
-				if evaluation.Violated {
-					statistics.violatingEvaluations++
-					eventViolated = true
+			sort.Slice(parsed.Events, func(i, j int) bool {
+				if parsed.Events[i].Timestamp.Equal(parsed.Events[j].Timestamp) {
+					return parsed.Events[i].ParserID < parsed.Events[j].ParserID
 				}
-				detection := evaluation.Detection
-				if detection == nil {
+				return parsed.Events[i].Timestamp.Before(parsed.Events[j].Timestamp)
+			})
+			statistics.parsedRequests += uint64(len(parsed.Events))
+			lineMatched := false
+			for _, universalEvent := range parsed.Events {
+				if opts.PrintEvents {
+					logUniversalEvent(logger, universalEvent)
+				}
+				evaluations, matched, processErr := universalEngine.Process(universalEvent)
+				lineMatched = lineMatched || matched
+				if matched {
+					statistics.matchingRequests++
+				}
+				if processErr != nil {
+					statistics.lateEvents++
+					logger.Warn("YAML 0.9 late event excluded from rule windows", "source", line.Source, "timestamp", universalEvent.Timestamp, "error", processErr)
 					continue
 				}
-				detectionID, err := database.RecordUniversalDetectionID(ctx, *detection, universalEvent)
-				if err != nil {
-					processingError = fmt.Errorf("persist YAML 0.9 detection: %w", err)
+				statistics.engineProcessedRequests++
+				if matched {
+					statistics.evaluatedMatchingRequests++
+				}
+				eventViolated := false
+				for _, evaluation := range evaluations {
+					if evaluation.Violated {
+						statistics.violatingEvaluations++
+						eventViolated = true
+					}
+					detection := evaluation.Detection
+					if detection == nil {
+						continue
+					}
+					detectionID, err := database.RecordUniversalDetectionID(ctx, *detection, universalEvent)
+					if err != nil {
+						processingError = fmt.Errorf("persist YAML 0.9 detection: %w", err)
+						break
+					}
+					statistics.emittedDetections++
+					statistics.thresholdDetections++
+					logUniversalDetection(logger, analysisConfigID, *detection)
+					switch detection.ActionType {
+					case "void":
+						inserted, err := database.RecordVoidDedupe(ctx, detection.GroupIP, detection.RuleID, time.Now(), detection.DedupeFor, detectionID)
+						if err != nil {
+							logger.Error("persist YAML 0.9 void dedupe", "rule", detection.RuleID, "error", err)
+						} else if inserted {
+							logger.Info("YAML 0.9 void action recorded", "rule", detection.RuleID, "ip", detection.GroupIP, "dedupe_for", detection.DedupeFor)
+						} else {
+							logger.Info("YAML 0.9 void action suppressed", "rule", detection.RuleID, "ip", detection.GroupIP, "dedupe_for", detection.DedupeFor)
+						}
+					case "challenge":
+						legacyDetection := universalLegacyDetection(*detection, sourceSite)
+						outcome, err := softManager.Process(ctx, legacyDetection, time.Now())
+						logger.Info("YAML 0.9 challenge decision", "outcome", outcome, "site", legacyDetection.SiteID, "rule", detection.RuleID, "ip", detection.GroupIP)
+						if err != nil {
+							logger.Error("persist YAML 0.9 challenge decision", "rule", detection.RuleID, "error", err)
+						}
+					case "firewall":
+						legacyDetection := universalLegacyDetection(*detection, sourceSite)
+						result, err := blockManager.ProcessDetection(ctx, legacyDetection, time.Now(), detectionID)
+						logBlockResult(logger, result, false)
+						if err != nil {
+							logger.Error("persist YAML 0.9 firewall action", "ip", result.IP, "error", err)
+						}
+					default:
+						processingError = fmt.Errorf("unsupported YAML 0.9 action type %q", detection.ActionType)
+						break
+					}
+				}
+				if eventViolated {
+					statistics.violatingRequests++
+				}
+				if processingError != nil {
 					break
 				}
-				statistics.emittedDetections++
-				statistics.thresholdDetections++
-				logUniversalDetection(logger, analysisConfigID, *detection)
-				switch detection.ActionType {
-				case "void":
-					inserted, err := database.RecordVoidDedupe(ctx, detection.GroupIP, detection.RuleID, time.Now(), detection.DedupeFor, detectionID)
-					if err != nil {
-						logger.Error("persist YAML 0.9 void dedupe", "rule", detection.RuleID, "error", err)
-					} else if inserted {
-						logger.Info("YAML 0.9 void action recorded", "rule", detection.RuleID, "ip", detection.GroupIP, "dedupe_for", detection.DedupeFor)
-					} else {
-						logger.Info("YAML 0.9 void action suppressed", "rule", detection.RuleID, "ip", detection.GroupIP, "dedupe_for", detection.DedupeFor)
-					}
-				case "challenge":
-					legacyDetection := universalLegacyDetection(*detection, sourceSite)
-					outcome, err := softManager.Process(ctx, legacyDetection, time.Now())
-					logger.Info("YAML 0.9 challenge decision", "outcome", outcome, "site", legacyDetection.SiteID, "rule", detection.RuleID, "ip", detection.GroupIP)
-					if err != nil {
-						logger.Error("persist YAML 0.9 challenge decision", "rule", detection.RuleID, "error", err)
-					}
-				case "firewall":
-					legacyDetection := universalLegacyDetection(*detection, sourceSite)
-					result, err := blockManager.ProcessDetection(ctx, legacyDetection, time.Now(), detectionID)
-					logBlockResult(logger, result, false)
-					if err != nil {
-						logger.Error("persist YAML 0.9 firewall action", "ip", result.IP, "error", err)
-					}
-				default:
-					processingError = fmt.Errorf("unsupported YAML 0.9 action type %q", detection.ActionType)
-					break
-				}
+			}
+			if metricsErr := metricCollector.AddUniversalLine(parsed.Events, lineMatched); metricsErr != nil {
+				processingError = fmt.Errorf("record YAML 0.9 line metrics: %w", metricsErr)
 			}
 			if processingError != nil {
 				break
-			}
-			if eventViolated {
-				statistics.violatingRequests++
 			}
 		case err := <-readerDone:
 			readerRemaining--
@@ -552,20 +563,26 @@ func buildUniversalFirewallAction(cfg config.YAML09Config, factory universalBack
 }
 
 func yaml09SoftBlockAdapter(cfg config.YAML09Config) config.Config {
+	softBlockConfig := config.SoftBlockConfig{}
+	if cfg.SoftBlock != nil {
+		softBlockConfig.CookieTTL = cfg.SoftBlock.CookieTTL
+	}
 	legacy := config.Config{
 		DatabasePath: cfg.System.Database, BlockMode: config.BlockModeHybrid,
 		BlockDuration: cfg.System.BlockDuration, BlockTCPPorts: append([]uint16(nil), cfg.System.BlockTCPPorts...),
-		SoftBlock: config.SoftBlockConfig{CookieTTL: cfg.SoftBlock.CookieTTL},
+		SoftBlock: softBlockConfig,
 		Engine:    config.EngineConfig{Rules: make([]config.RuleConfig, 0, len(cfg.Rules))},
 	}
-	siteIDs := make([]string, 0, len(cfg.SoftBlock.Sites))
-	for siteID := range cfg.SoftBlock.Sites {
-		siteIDs = append(siteIDs, siteID)
-	}
-	sort.Strings(siteIDs)
-	for _, siteID := range siteIDs {
-		site := cfg.SoftBlock.Sites[siteID]
-		legacy.SoftBlock.Sites = append(legacy.SoftBlock.Sites, config.SiteConfig{ID: siteID, Hosts: append([]string(nil), site.Hosts...), LogSources: append([]string(nil), site.LogSources...)})
+	if cfg.SoftBlock != nil {
+		siteIDs := make([]string, 0, len(cfg.SoftBlock.Sites))
+		for siteID := range cfg.SoftBlock.Sites {
+			siteIDs = append(siteIDs, siteID)
+		}
+		sort.Strings(siteIDs)
+		for _, siteID := range siteIDs {
+			site := cfg.SoftBlock.Sites[siteID]
+			legacy.SoftBlock.Sites = append(legacy.SoftBlock.Sites, config.SiteConfig{ID: siteID, Hosts: append([]string(nil), site.Hosts...), LogSources: append([]string(nil), site.LogSources...)})
+		}
 	}
 	ruleIDs := make([]string, 0, len(cfg.Rules))
 	for ruleID := range cfg.Rules {

@@ -39,6 +39,22 @@ type universalSortRecord struct {
 	EventJSON         []byte
 	FileOrdinal       int
 	LineNumber        int64
+	ParserID          string
+	LineEventIndex    int
+	LineEventCount    int
+	LineMetricsJSON   []byte
+}
+
+type universalLineKey struct {
+	FileOrdinal int
+	LineNumber  int64
+}
+
+type universalLineState struct {
+	Remaining int
+	Metrics   metrics.UniversalLineMetrics
+	Matched   bool
+	Eligible  bool
 }
 
 type universalChunkStream struct {
@@ -142,11 +158,23 @@ func ImportUniversal(ctx context.Context, options UniversalImportOptions) (Impor
 		result.WarmupComplete = !result.FirstEvent.After(result.WarmupFrom)
 	}
 	selected := struct {
-		Source    config.YAML09Source            `json:"source"`
+		Source struct {
+			Type   string                        `json:"type"`
+			Path   string                        `json:"path"`
+			Events map[string]config.YAML09Event `json:"events"`
+		} `json:"source"`
 		Rules     map[string]config.YAML09Rule   `json:"rules"`
 		Actions   map[string]config.YAML09Action `json:"actions"`
 		Whitelist []string                       `json:"whitelist"`
-	}{source, options.YAMLConfig.Rules, options.YAMLConfig.Actions, canonicalStrings(options.YAMLConfig.System.Whitelist)}
+	}{
+		Source: struct {
+			Type   string                        `json:"type"`
+			Path   string                        `json:"path"`
+			Events map[string]config.YAML09Event `json:"events"`
+		}{source.Type, source.Path, source.Events},
+		Rules: options.YAMLConfig.Rules, Actions: options.YAMLConfig.Actions,
+		Whitelist: canonicalStrings(options.YAMLConfig.System.Whitelist),
+	}
 	configSnapshot, err := json.Marshal(selected)
 	if err != nil {
 		return ImportResult{}, fmt.Errorf("encode YAML 0.9 manifest config: %w", err)
@@ -304,33 +332,55 @@ func buildUniversalSortChunks(ctx context.Context, files []candidate, logParser 
 				return nil, nil, err
 			}
 			line := scanner.Text()
-			event, parseErr := logParser.ParseRecord(line, parser.YAML09ParseContext{Location: options.Location, Year: options.SyslogYear})
-			if parseErr != nil {
-				if parser.IsIgnored(parseErr) {
-					result.Ignored++
-				} else {
-					result.Malformed++
-					if !options.CountMalformedOnly && result.Malformed > options.AllowMalformed {
-						opened.Close()
-						return nil, nil, fmt.Errorf("malformed line allowance exceeded at %s:%d (%d > %d)", file.path, lineNumber, result.Malformed, options.AllowMalformed)
-					}
+			parsed := logParser.ParseRecords(line, parser.YAML09ParseContext{Location: options.Location, Year: options.SyslogYear})
+			if !parsed.Matched {
+				result.Ignored++
+				continue
+			}
+			if len(parsed.Events) == 0 {
+				result.Malformed++
+				if !options.CountMalformedOnly && result.Malformed > options.AllowMalformed {
+					opened.Close()
+					return nil, nil, fmt.Errorf("malformed line allowance exceeded at %s:%d (%d > %d)", file.path, lineNumber, result.Malformed, options.AllowMalformed)
 				}
 				continue
 			}
-			encoded, encodeErr := json.Marshal(event)
+			lineMetrics, metricsErr := metrics.ResolveUniversalLineMetrics(parsed.Events)
+			if metricsErr != nil {
+				opened.Close()
+				return nil, nil, fmt.Errorf("resolve line metrics at %s:%d: %w", file.path, lineNumber, metricsErr)
+			}
+			lineMetricsJSON, encodeErr := json.Marshal(lineMetrics)
 			if encodeErr != nil {
 				opened.Close()
-				return nil, nil, fmt.Errorf("encode universal sort event at %s:%d: %w", file.path, lineNumber, encodeErr)
+				return nil, nil, fmt.Errorf("encode universal line metrics at %s:%d: %w", file.path, lineNumber, encodeErr)
 			}
-			record := universalSortRecord{TimestampUnixNano: event.Timestamp.UnixNano(), EventJSON: encoded, FileOrdinal: fileOrdinal, LineNumber: lineNumber}
-			records = append(records, record)
-			memoryBytes += int64(len(encoded) + 64)
-			result.Parsed++
-			if result.FirstEvent.IsZero() || event.Timestamp.Before(result.FirstEvent) {
-				result.FirstEvent = event.Timestamp
-			}
-			if result.LastEvent.IsZero() || event.Timestamp.After(result.LastEvent) {
-				result.LastEvent = event.Timestamp
+			sort.Slice(parsed.Events, func(i, j int) bool {
+				if parsed.Events[i].Timestamp.Equal(parsed.Events[j].Timestamp) {
+					return parsed.Events[i].ParserID < parsed.Events[j].ParserID
+				}
+				return parsed.Events[i].Timestamp.Before(parsed.Events[j].Timestamp)
+			})
+			result.Parsed += int64(len(parsed.Events))
+			for index, event := range parsed.Events {
+				encoded, encodeErr := json.Marshal(event)
+				if encodeErr != nil {
+					opened.Close()
+					return nil, nil, fmt.Errorf("encode universal sort event at %s:%d: %w", file.path, lineNumber, encodeErr)
+				}
+				record := universalSortRecord{
+					TimestampUnixNano: event.Timestamp.UnixNano(), EventJSON: encoded,
+					FileOrdinal: fileOrdinal, LineNumber: lineNumber, ParserID: event.ParserID,
+					LineEventIndex: index, LineEventCount: len(parsed.Events), LineMetricsJSON: lineMetricsJSON,
+				}
+				records = append(records, record)
+				memoryBytes += int64(len(encoded) + len(lineMetricsJSON) + 96)
+				if result.FirstEvent.IsZero() || event.Timestamp.Before(result.FirstEvent) {
+					result.FirstEvent = event.Timestamp
+				}
+				if result.LastEvent.IsZero() || event.Timestamp.After(result.LastEvent) {
+					result.LastEvent = event.Timestamp
+				}
 			}
 			if memoryBytes >= options.SortMemoryBytes {
 				if err := flush(); err != nil {
@@ -382,7 +432,10 @@ func universalRecordLess(a, b universalSortRecord) bool {
 	if a.FileOrdinal != b.FileOrdinal {
 		return a.FileOrdinal < b.FileOrdinal
 	}
-	return a.LineNumber < b.LineNumber
+	if a.LineNumber != b.LineNumber {
+		return a.LineNumber < b.LineNumber
+	}
+	return a.ParserID < b.ParserID
 }
 
 func writeUniversalChunk(directory string, records []universalSortRecord) (string, int64, error) {
@@ -482,16 +535,50 @@ func finishUniversalImport(ctx context.Context, options ImportOptions, ruleEngin
 	}
 	collector := metrics.NewCollector()
 	var processed int64
+	lineStates := make(map[universalLineKey]*universalLineState)
+	maxPendingLines := int(options.SortMemoryBytes / 256)
+	if maxPendingLines < 1024 {
+		maxPendingLines = 1024
+	}
 	processErr := mergeUniversalChunks(ctx, chunks, func(record universalSortRecord) error {
 		var event request.UniversalEvent
 		if err := json.Unmarshal(record.EventJSON, &event); err != nil {
 			return fmt.Errorf("decode universal sorted event: %w", err)
 		}
-		if !options.From.IsZero() && event.Timestamp.Before(result.WarmupFrom) {
+		key := universalLineKey{FileOrdinal: record.FileOrdinal, LineNumber: record.LineNumber}
+		state, exists := lineStates[key]
+		if !exists {
+			if record.LineEventIndex != 0 {
+				return fmt.Errorf("universal source-line events arrived out of order at file %d line %d", record.FileOrdinal, record.LineNumber)
+			}
+			if len(lineStates) >= maxPendingLines {
+				return fmt.Errorf("universal source-line metric window exceeded bounded pending limit (%d); reduce timestamp spread among fan-out events or increase sort memory", maxPendingLines)
+			}
+			var lineMetrics metrics.UniversalLineMetrics
+			if err := json.Unmarshal(record.LineMetricsJSON, &lineMetrics); err != nil {
+				return fmt.Errorf("decode universal source-line metrics: %w", err)
+			}
+			state = &universalLineState{Remaining: record.LineEventCount, Metrics: lineMetrics}
+			lineStates[key] = state
+		}
+		finishLine := func() error {
+			state.Remaining--
+			if state.Remaining < 0 {
+				return fmt.Errorf("universal source-line event count underflow at file %d line %d", record.FileOrdinal, record.LineNumber)
+			}
+			if state.Remaining == 0 {
+				if state.Eligible {
+					collector.AddUniversalLineMetrics(state.Metrics, state.Matched)
+				}
+				delete(lineStates, key)
+			}
 			return nil
 		}
+		if !options.From.IsZero() && event.Timestamp.Before(result.WarmupFrom) {
+			return finishLine()
+		}
 		if !options.To.IsZero() && !event.Timestamp.Before(options.To) {
-			return nil
+			return finishLine()
 		}
 		evaluations, matched, err := ruleEngine.Process(event)
 		if err != nil {
@@ -500,12 +587,16 @@ func finishUniversalImport(ctx context.Context, options ImportOptions, ruleEngin
 		processed++
 		if !options.From.IsZero() && event.Timestamp.Before(options.From) {
 			result.Warmup++
-			return nil
+			return finishLine()
 		}
 		result.Published++
-		if err := collector.AddUniversal(event, matched); err != nil {
-			return err
+		if !event.Timestamp.Before(result.From) && event.Timestamp.Before(result.To) {
+			if !state.Eligible || event.Timestamp.Before(state.Metrics.Timestamp) {
+				state.Metrics.Timestamp = event.Timestamp
+			}
+			state.Eligible = true
 		}
+		state.Matched = state.Matched || matched
 		for _, evaluation := range evaluations {
 			if evaluation.Detection == nil {
 				continue
@@ -518,8 +609,11 @@ func finishUniversalImport(ctx context.Context, options ImportOptions, ruleEngin
 		if options.Progress != nil && processed%1_000_000 == 0 {
 			options.Progress(ImportProgress{Stage: "analyze", Files: result.Files, Lines: result.Lines, Parsed: result.Parsed, Processed: processed, Detections: result.Detections})
 		}
-		return nil
+		return finishLine()
 	})
+	if processErr == nil && len(lineStates) != 0 {
+		processErr = fmt.Errorf("universal source-line sort ended with %d incomplete fan-out lines", len(lineStates))
+	}
 	if processErr == nil {
 		processErr = collector.Flush(ctx, batch)
 	}

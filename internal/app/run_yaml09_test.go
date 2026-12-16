@@ -66,6 +66,46 @@ func TestRunYAML09VoidPersistsTypedDetectionAndDedupe(t *testing.T) {
 	}
 }
 
+func TestRunYAML09FanoutCountsSourceLineOnce(t *testing.T) {
+	directory := t.TempDir()
+	databasePath := filepath.Join(directory, "state.sqlite")
+	logPath := filepath.Join(directory, "events.log")
+	if err := os.WriteFile(logPath, []byte("2026-12-16T10:00:00Z 203.0.113.8 /login\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lines := []string{
+		"system:", "  database: " + databasePath, "  whitelist: []", "  rewrite_history: false", "  release_missing: false",
+		"sources:", "  access:", "    type: file", "    path: " + logPath, "    start_position: beginning", "    events:",
+		"      alpha:", `        match: '^(?P<timestamp>\S+) (?P<ip>\S+) (?P<path>\S+)$'`, "        parse:", "          timestamp: {type: datetime, format: '2006-01-02T15:04:05Z07:00'}", "          ip: ip", "          fields: {path: string}",
+		"      beta:", `        match: '^(?P<timestamp>\S+) (?P<ip>\S+) (?P<path>\S+)$'`, "        parse:", "          timestamp: {type: datetime, format: '2006-01-02T15:04:05Z07:00'}", "          ip: ip", "          fields: {path: string}",
+		"rules:", "  alpha-rule:", "    event: access.alpha", "    conditions: [{field: path, operator: equals, value: /login}]", "    window: 10s", "    threshold: 1", "    group_by: [ip]", "    action: observe",
+		"  beta-rule:", "    event: access.beta", "    conditions: [{field: path, operator: equals, value: /login}]", "    window: 10s", "    threshold: 1", "    group_by: [ip]", "    action: observe",
+		"actions:", "  observe:", "    type: void", "    dedupe_for: 1m",
+	}
+	configPath := filepath.Join(directory, "config.yaml")
+	if err := os.WriteFile(configPath, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Run(context.Background(), RunOptions{Config: configPath, Once: true}, slog.New(slog.NewTextHandler(os.Stderr, nil))); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite3", databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var requests, matched, detections int
+	if err := db.QueryRow("SELECT SUM(requests), SUM(matched_requests) FROM traffic_samples").Scan(&requests, &matched); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT COUNT(*) FROM detections WHERE event_id IN ('alpha','beta')").Scan(&detections); err != nil {
+		t.Fatal(err)
+	}
+	if requests != 1 || matched != 1 || detections != 2 {
+		t.Fatalf("fan-out line requests=%d matched=%d detections=%d; want 1/1/2", requests, matched, detections)
+	}
+}
+
 func TestRunYAML09CountsNoIPAndKeepsSecurityFieldsTyped(t *testing.T) {
 	directory := t.TempDir()
 	databasePath := filepath.Join(directory, "state.sqlite")

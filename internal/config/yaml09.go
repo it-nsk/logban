@@ -51,10 +51,10 @@ type YAML09Site struct {
 }
 
 type YAML09Source struct {
-	Type   string                 `yaml:"type"`
-	Path   string                 `yaml:"path"`
-	Paths  []string               `yaml:"paths,omitempty"`
-	Events map[string]YAML09Event `yaml:"events"`
+	Type          string                 `yaml:"type"`
+	Path          string                 `yaml:"path"`
+	StartPosition string                 `yaml:"start_position"`
+	Events        map[string]YAML09Event `yaml:"events"`
 }
 
 type YAML09Event struct {
@@ -126,10 +126,10 @@ type yaml09RawSite struct {
 }
 
 type yaml09RawSource struct {
-	Type   string                    `yaml:"type"`
-	Path   string                    `yaml:"path"`
-	Paths  []string                  `yaml:"paths,omitempty"`
-	Events map[string]yaml09RawEvent `yaml:"events"`
+	Type          string                    `yaml:"type"`
+	Path          string                    `yaml:"path"`
+	StartPosition string                    `yaml:"start_position,omitempty"`
+	Events        map[string]yaml09RawEvent `yaml:"events"`
 }
 
 type yaml09RawEvent struct {
@@ -292,7 +292,14 @@ func validateYAML09(raw yaml09Raw) (YAML09Config, error) {
 		Actions: make(map[string]YAML09Action, len(raw.Actions)),
 	}
 	allPaths := make(map[string]string)
-	for sourceID, source := range raw.Sources {
+	allEventIDs := make(map[string]string)
+	sourceIDs := make([]string, 0, len(raw.Sources))
+	for sourceID := range raw.Sources {
+		sourceIDs = append(sourceIDs, sourceID)
+	}
+	sort.Strings(sourceIDs)
+	for _, sourceID := range sourceIDs {
+		source := raw.Sources[sourceID]
 		if err := validateYAML09ID(sourceID); err != nil {
 			return YAML09Config{}, fmt.Errorf("sources key %q: %w", sourceID, err)
 		}
@@ -302,42 +309,43 @@ func validateYAML09(raw yaml09Raw) (YAML09Config, error) {
 		if len(source.Events) == 0 {
 			return YAML09Config{}, fmt.Errorf("sources[%q].events must contain at least one event", sourceID)
 		}
-		paths := make([]string, 0, len(source.Paths)+1)
-		if source.Path != "" {
-			paths = append(paths, source.Path)
+		if source.Path == "" || !filepath.IsAbs(source.Path) {
+			return YAML09Config{}, fmt.Errorf("sources[%q].path must be an absolute path", sourceID)
 		}
-		paths = append(paths, source.Paths...)
-		if len(paths) == 0 {
-			return YAML09Config{}, fmt.Errorf("sources[%q] requires path or non-empty paths", sourceID)
+		path := filepath.Clean(source.Path)
+		if owner, exists := allPaths[path]; exists {
+			return YAML09Config{}, fmt.Errorf("sources[%q] and sources[%q] use the same path %q", owner, sourceID, path)
 		}
-		cleanPaths := make([]string, 0, len(paths))
-		localPaths := make(map[string]bool, len(paths))
-		for _, path := range paths {
-			if path == "" || !filepath.IsAbs(path) {
-				return YAML09Config{}, fmt.Errorf("sources[%q].paths entries must be absolute paths", sourceID)
-			}
-			path = filepath.Clean(path)
-			if localPaths[path] {
-				return YAML09Config{}, fmt.Errorf("sources[%q] repeats path %q", sourceID, path)
-			}
-			if owner, exists := allPaths[path]; exists {
-				return YAML09Config{}, fmt.Errorf("sources[%q] and sources[%q] use the same path %q", owner, sourceID, path)
-			}
-			localPaths[path], allPaths[path] = true, sourceID
-			cleanPaths = append(cleanPaths, path)
+		allPaths[path] = sourceID
+		startPosition := source.StartPosition
+		if startPosition == "" {
+			startPosition = "end"
+		}
+		if startPosition != "beginning" && startPosition != "end" {
+			return YAML09Config{}, fmt.Errorf("sources[%q].start_position must be beginning or end", sourceID)
 		}
 		events := make(map[string]YAML09Event, len(source.Events))
-		for eventID, event := range source.Events {
+		eventIDs := make([]string, 0, len(source.Events))
+		for eventID := range source.Events {
+			eventIDs = append(eventIDs, eventID)
+		}
+		sort.Strings(eventIDs)
+		for _, eventID := range eventIDs {
+			event := source.Events[eventID]
 			if err := validateYAML09ID(eventID); err != nil {
 				return YAML09Config{}, fmt.Errorf("sources[%q].events key %q: %w", sourceID, eventID, err)
 			}
+			if owner, exists := allEventIDs[eventID]; exists {
+				return YAML09Config{}, fmt.Errorf("event ID %q is already defined by sources[%q]; event IDs must be globally unique", eventID, owner)
+			}
+			allEventIDs[eventID] = sourceID
 			parsed, err := validateYAML09Event(sourceID, eventID, event)
 			if err != nil {
 				return YAML09Config{}, err
 			}
 			events[eventID] = parsed
 		}
-		result.Sources[sourceID] = YAML09Source{Type: source.Type, Path: cleanPaths[0], Paths: cleanPaths, Events: events}
+		result.Sources[sourceID] = YAML09Source{Type: source.Type, Path: path, StartPosition: startPosition, Events: events}
 	}
 
 	for actionID, action := range raw.Actions {

@@ -136,6 +136,46 @@ func TestUniversalMetricsParityAndSecurityWithoutHTTPAggregates(t *testing.T) {
 	}
 }
 
+func TestUniversalLineMetricsDeduplicatesFieldsAndSkipsConflicts(t *testing.T) {
+	base := time.Unix(1_700_000_014, 0).UTC()
+	firstBytes, secondBytes := int64(100), int64(200)
+	responseTime := int64(37)
+	events := []request.UniversalEvent{
+		{Timestamp: base.Add(time.Second), SourceID: "web", ParserID: "zeta", Fields: map[string]request.TypedField{
+			"bytes": {Type: request.FieldInt, Value: secondBytes},
+		}},
+		{Timestamp: base, SourceID: "web", ParserID: "alpha", Fields: map[string]request.TypedField{
+			"bytes":            {Type: request.FieldInt, Value: firstBytes},
+			"response_time_ms": {Type: request.FieldInt, Value: responseTime},
+		}},
+		{Timestamp: base, SourceID: "web", ParserID: "beta", Fields: map[string]request.TypedField{
+			"bytes":            {Type: request.FieldInt, Value: secondBytes},
+			"response_time_ms": {Type: request.FieldInt, Value: responseTime},
+		}},
+	}
+	metricWriter := &goldenSampleWriter{}
+	collector := NewCollector()
+	if err := collector.AddUniversalLine(events, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := collector.Flush(context.Background(), metricWriter); err != nil {
+		t.Fatal(err)
+	}
+	if len(metricWriter.calls) != 1 || len(metricWriter.calls[0]) != 1 {
+		t.Fatalf("line metrics batches = %#v", metricWriter.calls)
+	}
+	sample := metricWriter.calls[0][0]
+	if sample.Requests != 1 || sample.MatchedRequests != 1 || sample.BucketStartUnix != 1_700_000_010 {
+		t.Fatalf("line counts/bucket = %+v", sample)
+	}
+	if sample.KnownResponseByteRows != 0 || sample.ResponseBytes != 0 {
+		t.Fatalf("conflicting bytes were aggregated: %+v", sample)
+	}
+	if sample.ResponseTimeRows != 1 || sample.ResponseTimeTotalMillis != responseTime {
+		t.Fatalf("identical response time wasn't deduplicated: %+v", sample)
+	}
+}
+
 func metricEvent(timestamp time.Time, responseBytes, responseTime int64) request.Event {
 	event := request.Event{Timestamp: timestamp}
 	if responseBytes >= 0 {

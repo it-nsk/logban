@@ -93,7 +93,7 @@ func TestDecodeYAML09SampleShape(t *testing.T) {
 		t.Fatalf("soft block = %+v", cfg.SoftBlock)
 	}
 	source, ok := cfg.Sources["nginx_access_log1"]
-	if !ok || source.Type != "file" || source.Path != "/var/log/nginx/site_logban.log" || len(source.Events) != 1 {
+	if !ok || source.Type != "file" || source.Path != "/var/log/nginx/site_logban.log" || source.StartPosition != "end" || len(source.Events) != 1 {
 		t.Fatalf("source = %+v present=%v", source, ok)
 	}
 	event := source.Events["nginx_access_1"]
@@ -492,35 +492,41 @@ func TestDecodeYAML09AcceptsDayDurationSuffix(t *testing.T) {
 	}
 }
 
-func TestDecodeYAML09AcceptsPathOrPaths(t *testing.T) {
-	pathsOnly := strings.Replace(
-		validYAML09Sample,
-		"    path: /var/log/nginx/site_logban.log\n",
-		"    paths:\n      - /var/log/nginx/site_logban.log\n",
-		1,
-	)
-	cfg, err := DecodeYAML09(strings.NewReader(pathsOnly))
+func TestDecodeYAML09RejectsPathsAndValidatesPerSourceStartPosition(t *testing.T) {
+	for _, value := range []string{"[]", "[/var/log/nginx/site_logban-rotated.log]", "null"} {
+		doc := strings.Replace(validYAML09Sample, "    path: /var/log/nginx/site_logban.log\n", "    paths: "+value+"\n", 1)
+		if _, err := DecodeYAML09(strings.NewReader(doc)); err == nil {
+			t.Fatalf("paths: %s was accepted", value)
+		}
+	}
+	cfg, err := DecodeYAML09(strings.NewReader(validYAML09Sample))
 	if err != nil {
 		t.Fatal(err)
 	}
-	source := cfg.Sources["nginx_access_log1"]
-	if source.Path != "/var/log/nginx/site_logban.log" || len(source.Paths) != 1 || source.Paths[0] != source.Path {
-		t.Fatalf("paths-only source = %+v", source)
+	if got := cfg.Sources["nginx_access_log1"].StartPosition; got != "end" {
+		t.Fatalf("default start_position = %q, want end", got)
 	}
+	for _, position := range []string{"beginning", "end"} {
+		doc := strings.Replace(validYAML09Sample, "    type: file\n", "    type: file\n    start_position: "+position+"\n", 1)
+		cfg, err := DecodeYAML09(strings.NewReader(doc))
+		if err != nil {
+			t.Fatalf("start_position %q: %v", position, err)
+		}
+		if got := cfg.Sources["nginx_access_log1"].StartPosition; got != position {
+			t.Fatalf("start_position = %q, want %q", got, position)
+		}
+	}
+	invalid := strings.Replace(validYAML09Sample, "    type: file\n", "    type: file\n    start_position: middle\n", 1)
+	if _, err := DecodeYAML09(strings.NewReader(invalid)); err == nil {
+		t.Fatal("invalid start_position was accepted")
+	}
+}
 
-	pathAndPaths := strings.Replace(
-		validYAML09Sample,
-		"    path: /var/log/nginx/site_logban.log\n",
-		"    path: /var/log/nginx/site_logban.log\n    paths:\n      - /var/log/nginx/site_logban-rotated.log\n",
-		1,
-	)
-	cfg, err = DecodeYAML09(strings.NewReader(pathAndPaths))
-	if err != nil {
-		t.Fatal(err)
-	}
-	source = cfg.Sources["nginx_access_log1"]
-	if source.Path != "/var/log/nginx/site_logban.log" || len(source.Paths) != 2 || source.Paths[1] != "/var/log/nginx/site_logban-rotated.log" {
-		t.Fatalf("path plus paths source = %+v", source)
+func TestDecodeYAML09RequiresGloballyUniqueEventIDs(t *testing.T) {
+	doc := strings.Replace(validYAML09Sample,
+		"rules:\n", "  second_source:\n    type: file\n    path: /var/log/nginx/second.log\n    events:\n      nginx_access_1:\n        match: '^(?P<timestamp>.*)$'\n        parse:\n          timestamp:\n            type: datetime\n            format: RFC3339Nano\n          fields: {}\nrules:\n", 1)
+	if _, err := DecodeYAML09(strings.NewReader(doc)); err == nil || !strings.Contains(err.Error(), "globally unique") {
+		t.Fatalf("duplicate event ID error = %v", err)
 	}
 }
 

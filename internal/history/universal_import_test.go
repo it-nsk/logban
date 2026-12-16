@@ -150,6 +150,45 @@ func TestImportUniversalSecurityFieldsNoHTTPMetricsAndProvenance(t *testing.T) {
 	assertSQLCount(t, db, "SELECT COUNT(*) FROM history_response_time_samples", 0)
 }
 
+func TestImportUniversalFanoutProcessesEventsAndCountsOneSourceLine(t *testing.T) {
+	root := t.TempDir()
+	logs := filepath.Join(root, "logs")
+	if err := os.Mkdir(logs, 0700); err != nil {
+		t.Fatal(err)
+	}
+	lines := "2024-01-01T00:00:01Z 2024-01-01T00:01:01Z 192.0.2.21 /login\n" +
+		"2024-01-01T00:00:02Z 2024-01-01T00:01:02Z 192.0.2.21 /login\n"
+	if err := os.WriteFile(filepath.Join(logs, "access.log"), []byte(lines), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := universalTestConfig(t, map[string]request.FieldType{"path": request.FieldString}, true, "path", "/login", "challenge")
+	cfg.Sources["auth"] = config.YAML09Source{Type: "file", Path: "/tmp/auth.log", Events: map[string]config.YAML09Event{
+		"event_a": {Match: `^(?P<timestamp>\S+) (?P<later>\S+) (?P<ip>\S+) (?P<path>\S+)$`, Parse: config.YAML09Parse{Timestamp: config.YAML09Timestamp{Type: "datetime", Format: "2006-01-02T15:04:05Z07:00"}, IP: "ip", Fields: map[string]request.FieldType{"path": request.FieldString}}},
+		"event_b": {Match: `^(?P<earlier>\S+) (?P<timestamp>\S+) (?P<ip>\S+) (?P<path>\S+)$`, Parse: config.YAML09Parse{Timestamp: config.YAML09Timestamp{Type: "datetime", Format: "2006-01-02T15:04:05Z07:00"}, IP: "ip", Fields: map[string]request.FieldType{"path": request.FieldString}}},
+	}}
+	ruleA := cfg.Rules["detect"]
+	ruleA.Event = "auth.event_a"
+	copyRule := ruleA
+	cfg.Rules = map[string]config.YAML09Rule{"detect_a": ruleA, "detect_b": {Event: "auth.event_b", Conditions: copyRule.Conditions, Window: copyRule.Window, Threshold: copyRule.Threshold, GroupBy: copyRule.GroupBy, Action: copyRule.Action}}
+	options := universalTestOptions(logs, filepath.Join(root, "result.sqlite"), cfg)
+	result, err := ImportUniversal(context.Background(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Parsed != 4 || result.Detections != 2 {
+		t.Fatalf("fan-out result = %+v, want four events and two threshold detections", result)
+	}
+	db, err := sql.Open("sqlite3", options.OutputPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	assertSQLCount(t, db, "SELECT SUM(requests) FROM traffic_samples", 2)
+	assertSQLCount(t, db, "SELECT SUM(matched_requests) FROM traffic_samples", 2)
+	assertSQLCount(t, db, "SELECT COUNT(*) FROM detections WHERE event_id='event_a'", 1)
+	assertSQLCount(t, db, "SELECT COUNT(*) FROM detections WHERE event_id='event_b'", 1)
+}
+
 func TestImportUniversalNoIPMalformedNoMatchAndRepeatIdentity(t *testing.T) {
 	root := t.TempDir()
 	logs := filepath.Join(root, "logs")
