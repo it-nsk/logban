@@ -23,7 +23,7 @@ type Store struct {
 	db *sql.DB
 }
 
-const currentSchemaVersion = 2
+const currentSchemaVersion = 3
 
 func Open(path string) (*Store, error) { return open(path, 5*time.Second) }
 
@@ -166,6 +166,7 @@ func (store *Store) createSchema(ctx context.Context) error {
 			PRIMARY KEY (source_id, bucket_start_unix)
 		)`,
 		`CREATE TABLE IF NOT EXISTS response_time_samples (source_id TEXT NOT NULL, bucket_start_unix INTEGER NOT NULL, min_ms INTEGER NOT NULL, max_ms INTEGER NOT NULL, total_ms INTEGER NOT NULL, rows INTEGER NOT NULL, PRIMARY KEY(source_id,bucket_start_unix))`,
+		`CREATE TABLE IF NOT EXISTS sample_response_time (source_id TEXT NOT NULL, bucket_start_unix INTEGER NOT NULL, min_ms INTEGER NOT NULL, max_ms INTEGER NOT NULL, total_ms INTEGER NOT NULL, rows INTEGER NOT NULL, PRIMARY KEY(source_id,bucket_start_unix))`,
 		`CREATE TABLE IF NOT EXISTS history_response_time_samples (import_id TEXT NOT NULL, source_id TEXT NOT NULL, bucket_start_unix INTEGER NOT NULL, min_ms INTEGER NOT NULL, max_ms INTEGER NOT NULL, total_ms INTEGER NOT NULL, rows INTEGER NOT NULL, PRIMARY KEY(import_id,source_id,bucket_start_unix))`,
 		`CREATE TABLE IF NOT EXISTS detections (
 			id INTEGER PRIMARY KEY,
@@ -690,7 +691,15 @@ func (store *Store) WriteTrafficSamples(ctx context.Context, samples []metrics.S
 			if err != nil {
 				return err
 			}
+			_, err = tx.ExecContext(ctx, `INSERT INTO sample_response_time(source_id,bucket_start_unix,min_ms,max_ms,total_ms,rows) VALUES(?,?,?,?,?,?) ON CONFLICT(source_id,bucket_start_unix) DO UPDATE SET min_ms=MIN(sample_response_time.min_ms,excluded.min_ms),max_ms=MAX(sample_response_time.max_ms,excluded.max_ms),total_ms=sample_response_time.total_ms+excluded.total_ms,rows=sample_response_time.rows+excluded.rows`, sample.SourceID, sample.BucketStartUnix, sample.ResponseTimeMinMillis, sample.ResponseTimeMaxMillis, sample.ResponseTimeTotalMillis, sample.ResponseTimeRows)
+			if err != nil {
+				return err
+			}
 			_, err = tx.ExecContext(ctx, `INSERT INTO response_time_samples(source_id,bucket_start_unix,min_ms,max_ms,total_ms,rows) VALUES('',?,?,?,?,?) ON CONFLICT(source_id,bucket_start_unix) DO UPDATE SET min_ms=MIN(response_time_samples.min_ms,excluded.min_ms),max_ms=MAX(response_time_samples.max_ms,excluded.max_ms),total_ms=response_time_samples.total_ms+excluded.total_ms,rows=response_time_samples.rows+excluded.rows`, sample.BucketStartUnix, sample.ResponseTimeMinMillis, sample.ResponseTimeMaxMillis, sample.ResponseTimeTotalMillis, sample.ResponseTimeRows)
+			if err != nil {
+				return err
+			}
+			_, err = tx.ExecContext(ctx, `INSERT INTO sample_response_time(source_id,bucket_start_unix,min_ms,max_ms,total_ms,rows) VALUES('',?,?,?,?,?) ON CONFLICT(source_id,bucket_start_unix) DO UPDATE SET min_ms=MIN(sample_response_time.min_ms,excluded.min_ms),max_ms=MAX(sample_response_time.max_ms,excluded.max_ms),total_ms=sample_response_time.total_ms+excluded.total_ms,rows=sample_response_time.rows+excluded.rows`, sample.BucketStartUnix, sample.ResponseTimeMinMillis, sample.ResponseTimeMaxMillis, sample.ResponseTimeTotalMillis, sample.ResponseTimeRows)
 			if err != nil {
 				return err
 			}
