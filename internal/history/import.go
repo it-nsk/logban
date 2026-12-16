@@ -90,24 +90,25 @@ type ImportResult struct {
 }
 
 type importManifest struct {
-	Version          string         `json:"version"`
-	ImportID         string         `json:"import_id"`
-	SourceID         string         `json:"source_id"`
-	ComparisonRule   string         `json:"comparison_rule,omitempty"`
-	ParentImportID   string         `json:"parent_import_id,omitempty"`
-	Format           string         `json:"format"`
-	LogFormat        string         `json:"log_format,omitempty"`
-	Timezone         string         `json:"timezone,omitempty"`
-	SyslogYear       int            `json:"syslog_year,omitempty"`
-	NameRegex        string         `json:"name_regex"`
-	AnalysisConfigID string         `json:"analysis_config_id"`
-	GlobalIgnoreIPs  []string       `json:"global_ignore_ips,omitempty"`
-	Rules            []manifestRule `json:"rules"`
-	From             string         `json:"from,omitempty"`
-	To               string         `json:"to,omitempty"`
-	WarmupFrom       string         `json:"warmup_from,omitempty"`
-	WarmupComplete   bool           `json:"warmup_complete"`
-	Files            []manifestFile `json:"files"`
+	Version          string          `json:"version"`
+	ImportID         string          `json:"import_id"`
+	SourceID         string          `json:"source_id"`
+	ComparisonRule   string          `json:"comparison_rule,omitempty"`
+	ParentImportID   string          `json:"parent_import_id,omitempty"`
+	Format           string          `json:"format"`
+	LogFormat        string          `json:"log_format,omitempty"`
+	Timezone         string          `json:"timezone,omitempty"`
+	SyslogYear       int             `json:"syslog_year,omitempty"`
+	NameRegex        string          `json:"name_regex"`
+	AnalysisConfigID string          `json:"analysis_config_id"`
+	GlobalIgnoreIPs  []string        `json:"global_ignore_ips,omitempty"`
+	Rules            []manifestRule  `json:"rules"`
+	From             string          `json:"from,omitempty"`
+	To               string          `json:"to,omitempty"`
+	WarmupFrom       string          `json:"warmup_from,omitempty"`
+	WarmupComplete   bool            `json:"warmup_complete"`
+	Files            []manifestFile  `json:"files"`
+	UniversalConfig  json.RawMessage `json:"universal_config,omitempty"`
 }
 
 type manifestFile struct {
