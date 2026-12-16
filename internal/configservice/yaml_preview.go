@@ -62,6 +62,10 @@ func (s *Service) PreviewYAML09() (YAMLPreview, error) {
 	if err != nil {
 		return YAMLPreview{}, fmt.Errorf("invalid YAML 0.9 configuration: %w", err)
 	}
+	return summarizeYAML09(data, cfg), nil
+}
+
+func summarizeYAML09(data []byte, cfg config.YAML09Config) YAMLPreview {
 	preview := YAMLPreview{Format: "yaml09", Revision: revision(data), Sources: []YAMLPreviewSource{}, Rules: []YAMLPreviewRule{}, Actions: []YAMLPreviewAction{}, WhitelistEntries: len(cfg.System.Whitelist), SoftBlockSites: []string{}}
 	for id, source := range cfg.Sources {
 		eventIDs := make([]string, 0, len(source.Events))
@@ -86,7 +90,7 @@ func (s *Service) PreviewYAML09() (YAMLPreview, error) {
 		}
 		sort.Strings(preview.SoftBlockSites)
 	}
-	return preview, nil
+	return preview
 }
 
 // IsYAML09 reports whether the file has the YAML 0.9 document form. It only

@@ -351,8 +351,8 @@ func TestRunYAML09StartsReadOnlyConfigPreviewSocket(t *testing.T) {
 	client := webcontrol.NewClient(webPath)
 	deadline := time.Now().Add(5 * time.Second)
 	var previewErr error
+	var preview configservice.YAMLPreview
 	for time.Now().Before(deadline) {
-		var preview configservice.YAMLPreview
 		preview, previewErr = client.ConfigPreview(context.Background())
 		if previewErr == nil {
 			if preview.Format != "yaml09" || len(preview.Rules) == 0 {
@@ -366,6 +366,14 @@ func TestRunYAML09StartsReadOnlyConfigPreviewSocket(t *testing.T) {
 		cancel()
 		<-done
 		t.Fatalf("YAML config preview socket unavailable: %v", previewErr)
+	}
+	threshold := 9
+	updated, err := client.SaveYAML09Rule(context.Background(), "site-soft", configservice.YAML09RuleUpdate{
+		Revision: preview.Revision,
+		Patch:    configservice.YAML09RulePatch{Threshold: &threshold},
+	})
+	if err != nil || updated.Revision == preview.Revision {
+		t.Fatalf("YAML rule update through preview socket: revision %q err=%v", updated.Revision, err)
 	}
 	if _, err := client.Config(context.Background()); err == nil {
 		t.Fatal("preview-only socket exposed legacy config API")

@@ -115,6 +115,12 @@ func (b *testBackend) Config(context.Context) (webcontrol.ConfigState, error) {
 func (b *testBackend) ConfigPreview(context.Context) (configservice.YAMLPreview, error) {
 	return configservice.YAMLPreview{Format: "yaml09", Revision: "preview-revision", Sources: []configservice.YAMLPreviewSource{}, Rules: []configservice.YAMLPreviewRule{}, Actions: []configservice.YAMLPreviewAction{}}, nil
 }
+func (b *testBackend) SaveYAML09Rule(_ context.Context, ruleID string, _ configservice.YAML09RuleUpdate) (configservice.YAMLPreview, error) {
+	if ruleID == "home" {
+		return configservice.YAMLPreview{Format: "yaml09", Revision: "updated-revision"}, nil
+	}
+	return configservice.YAMLPreview{}, &webcontrol.RemoteError{Status: http.StatusBadRequest, Message: "unknown YAML rule"}
+}
 func (b *testBackend) SaveRules(_ context.Context, update configservice.Update) (webcontrol.ConfigState, error) {
 	document, err := b.config.Save(update)
 	if err != nil {
@@ -206,6 +212,10 @@ func TestWebAuthenticationRolesAndWhitelist(t *testing.T) {
 			t.Fatal(path, w.Code, w.Body.String())
 		}
 	}
+	patchBody := `{"revision":"revision","patch":{"block_permanent":false}}`
+	if w := request(s, "PUT", "/api/config/rules/home", patchBody, viewer, vs.CSRF, s.origin.String()); w.Code != http.StatusForbidden {
+		t.Fatalf("viewer edited YAML rule: %d %s", w.Code, w.Body.String())
+	}
 	if w := request(s, "GET", "/api/dashboard/detections?from=nope&to=1700003600", "", viewer, "", ""); w.Code != 400 {
 		t.Fatal("invalid detection range should be rejected", w.Code)
 	}
@@ -224,6 +234,9 @@ func TestWebAuthenticationRolesAndWhitelist(t *testing.T) {
 		t.Fatal("viewer changed config")
 	}
 	admin, as := loginAs(t, s, "admin")
+	if w := request(s, "PUT", "/api/config/rules/home", patchBody, admin, as.CSRF, s.origin.String()); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "updated-revision") {
+		t.Fatalf("admin YAML rule edit: %d %s", w.Code, w.Body.String())
+	}
 	for _, headers := range [][2]string{{"", s.origin.String()}, {as.CSRF, "http://evil.test"}, {as.CSRF, ""}} {
 		if w := request(s, "PUT", "/api/config/rules", string(body), admin, headers[0], headers[1]); w.Code != 403 {
 			t.Fatal("CSRF bypass")

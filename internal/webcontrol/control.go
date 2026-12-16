@@ -84,6 +84,23 @@ func (s *Service) handler() http.Handler {
 			}
 			writeJSON(w, http.StatusOK, preview)
 		})
+		mux.HandleFunc("PUT /v1/config/rules/{id}", func(w http.ResponseWriter, r *http.Request) {
+			var update configservice.YAML09RuleUpdate
+			if err := decodeBody(w, r, &update); err != nil {
+				writeError(w, http.StatusBadRequest, err)
+				return
+			}
+			preview, err := s.Config.SaveYAML09Rule(r.PathValue("id"), update)
+			if err != nil {
+				status := http.StatusBadRequest
+				if errors.Is(err, configservice.ErrConflict) {
+					status = http.StatusConflict
+				}
+				writeError(w, status, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, preview)
+		})
 		return mux
 	}
 	mux.HandleFunc("GET /v1/soft-blocks", func(w http.ResponseWriter, r *http.Request) {
@@ -449,6 +466,12 @@ func (c *Client) Config(ctx context.Context) (ConfigState, error) {
 func (c *Client) ConfigPreview(ctx context.Context) (configservice.YAMLPreview, error) {
 	var result configservice.YAMLPreview
 	err := c.request(ctx, http.MethodGet, "/v1/config/preview", nil, &result)
+	return result, err
+}
+
+func (c *Client) SaveYAML09Rule(ctx context.Context, ruleID string, update configservice.YAML09RuleUpdate) (configservice.YAMLPreview, error) {
+	var result configservice.YAMLPreview
+	err := c.request(ctx, http.MethodPut, "/v1/config/rules/"+url.PathEscape(ruleID), update, &result)
 	return result, err
 }
 

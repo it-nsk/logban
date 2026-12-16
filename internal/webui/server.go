@@ -81,6 +81,7 @@ type Backend interface {
 	Config(context.Context) (webcontrol.ConfigState, error)
 	ConfigPreview(context.Context) (configservice.YAMLPreview, error)
 	SaveRules(context.Context, configservice.Update) (webcontrol.ConfigState, error)
+	SaveYAML09Rule(context.Context, string, configservice.YAML09RuleUpdate) (configservice.YAMLPreview, error)
 	ChallengeStatus(context.Context) (challengeadmin.Status, error)
 	ChallengeMetrics(context.Context, time.Time, time.Time, int) ([]challengeadmin.Metric, error)
 	SoftBlocks(context.Context, int) ([]storage.SoftBlockLease, error)
@@ -151,6 +152,7 @@ func New(o Options, auth *webauth.Store, backend Backend, logger *slog.Logger) (
 	mux.HandleFunc("GET /api/config/preview", s.protected(false, s.getConfigPreview))
 	mux.HandleFunc("GET /api/captcha/domains", s.protected(true, s.captchaDomains))
 	mux.HandleFunc("PUT /api/config/rules", s.protected(true, s.saveConfig))
+	mux.HandleFunc("PUT /api/config/rules/{id}", s.protected(true, s.saveYAML09Rule))
 	mux.HandleFunc("GET /api/users", s.protected(true, s.users))
 	mux.HandleFunc("GET /api/history/jobs", s.protected(true, s.historyList))
 	mux.HandleFunc("GET /api/history/rewrite-status", s.protected(true, s.historyRewriteStatus))
@@ -768,6 +770,26 @@ func (s *Server) getConfigPreview(w http.ResponseWriter, r *http.Request, v weba
 		s.internal(w, err)
 		return
 	}
+	writeJSON(w, 200, preview)
+}
+func (s *Server) saveYAML09Rule(w http.ResponseWriter, r *http.Request, v webauth.Session) {
+	var update configservice.YAML09RuleUpdate
+	if err := body(w, r, &update); err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	preview, err := s.backend.SaveYAML09Rule(r.Context(), r.PathValue("id"), update)
+	if err != nil {
+		var remote *webcontrol.RemoteError
+		if errors.As(err, &remote) && (remote.Status == http.StatusConflict || remote.Status == http.StatusBadRequest) {
+			fail(w, remote.Status, remote.Message)
+			return
+		}
+		s.logger.Warn("YAML rule configuration save rejected", "user", v.User.Username, "rule_id", r.PathValue("id"), "error", err)
+		s.internal(w, err)
+		return
+	}
+	s.logger.Info("YAML rule configuration saved", "user", v.User.Username, "rule_id", r.PathValue("id"), "revision", preview.Revision)
 	writeJSON(w, 200, preview)
 }
 func (s *Server) saveConfig(w http.ResponseWriter, r *http.Request, v webauth.Session) {
