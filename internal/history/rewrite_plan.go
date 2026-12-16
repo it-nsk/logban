@@ -1,10 +1,12 @@
 package history
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -17,7 +19,9 @@ import (
 	"github.com/it-nsk/logban/internal/storage"
 )
 
-const universalRewritePlanVersion = "universal-rewrite-plan-v1"
+const universalRewritePlanVersion = "universal-rewrite-plan-v2"
+
+const maxUniversalRewritePlanArtifactBytes = 64 << 20
 
 // UniversalRewritePlanArtifact binds a dry-run plan to the exact YAML config,
 // file contents, and active firewall leases used to produce it.
@@ -119,11 +123,131 @@ func NewUniversalRewritePlanArtifact(cfg config.YAML09Config, snapshot Universal
 	if err != nil {
 		return UniversalRewritePlanArtifact{}, fmt.Errorf("encode rewrite plan identity: %w", err)
 	}
-	return UniversalRewritePlanArtifact{
+	artifact := UniversalRewritePlanArtifact{
 		Version: universalRewritePlanVersion, PlanID: sha256Hex(identityJSON),
 		ConfigFingerprint: configFingerprint, SourceFingerprint: sourceFingerprint, CurrentLeaseFingerprint: leaseFingerprint,
 		Inputs: inputs, Snapshot: summary, Plan: plan,
-	}, nil
+	}
+	if err := artifact.Validate(); err != nil {
+		return UniversalRewritePlanArtifact{}, err
+	}
+	return artifact, nil
+}
+
+// Validate checks the semantic self-hash and the embedded input/source
+// fingerprint relation before a caller uses the artifact as a confirmation.
+func (artifact UniversalRewritePlanArtifact) Validate() error {
+	if artifact.Version != universalRewritePlanVersion {
+		return fmt.Errorf("unsupported rewrite plan artifact version %q", artifact.Version)
+	}
+	if !artifact.Plan.Complete || artifact.PlanID == "" {
+		return fmt.Errorf("invalid rewrite plan artifact header")
+	}
+	if artifact.Plan.AsOf.IsZero() {
+		return fmt.Errorf("rewrite plan artifact has no as-of timestamp")
+	}
+	if artifact.Snapshot.Files < 0 || artifact.Snapshot.Lines < 0 || artifact.Snapshot.Parsed < 0 || artifact.Snapshot.Ignored < 0 || artifact.Snapshot.Malformed < 0 || artifact.Snapshot.Detections < 0 || artifact.Snapshot.Files != int64(len(artifact.Inputs)) {
+		return fmt.Errorf("rewrite plan artifact has inconsistent snapshot counts")
+	}
+	if !isSHA256Hex(artifact.ConfigFingerprint) || !isSHA256Hex(artifact.SourceFingerprint) || !isSHA256Hex(artifact.CurrentLeaseFingerprint) {
+		return fmt.Errorf("rewrite plan artifact fingerprints must be SHA-256 hex strings")
+	}
+	inputs := append([]UniversalSnapshotFile(nil), artifact.Inputs...)
+	seenInputs := make(map[string]bool, len(inputs))
+	for _, input := range inputs {
+		if input.SourceID == "" || !filepath.IsAbs(input.Path) || input.Size < 0 || !isSHA256Hex(input.SHA256) {
+			return fmt.Errorf("rewrite plan artifact contains an invalid input fingerprint")
+		}
+		key := input.SourceID + "\x00" + filepath.Clean(input.Path)
+		if seenInputs[key] {
+			return fmt.Errorf("rewrite plan artifact repeats input %q for source %q", input.Path, input.SourceID)
+		}
+		seenInputs[key] = true
+	}
+	sort.Slice(inputs, func(i, j int) bool {
+		if inputs[i].SourceID != inputs[j].SourceID {
+			return inputs[i].SourceID < inputs[j].SourceID
+		}
+		return inputs[i].Path < inputs[j].Path
+	})
+	sourceJSON, err := json.Marshal(inputs)
+	if err != nil {
+		return fmt.Errorf("encode rewrite source fingerprint: %w", err)
+	}
+	if sha256Hex(sourceJSON) != artifact.SourceFingerprint {
+		return fmt.Errorf("rewrite plan artifact source fingerprint does not match its inputs")
+	}
+	identityPlan := artifact.Plan
+	identityPlan.AsOf = time.Time{}
+	identity := universalRewritePlanIdentity{
+		Version: artifact.Version, ConfigFingerprint: artifact.ConfigFingerprint,
+		SourceFingerprint: artifact.SourceFingerprint, CurrentLeaseFingerprint: artifact.CurrentLeaseFingerprint,
+		Snapshot: artifact.Snapshot, Plan: identityPlan,
+	}
+	identityJSON, err := json.Marshal(identity)
+	if err != nil {
+		return fmt.Errorf("encode rewrite plan identity: %w", err)
+	}
+	if sha256Hex(identityJSON) != artifact.PlanID {
+		return fmt.Errorf("rewrite plan artifact contents do not match plan ID")
+	}
+	return nil
+}
+
+// ReadUniversalRewritePlanArtifact accepts one strict, bounded JSON artifact
+// from a regular non-symlink file.
+func ReadUniversalRewritePlanArtifact(path string) (UniversalRewritePlanArtifact, error) {
+	if !filepath.IsAbs(path) {
+		return UniversalRewritePlanArtifact{}, fmt.Errorf("rewrite plan artifact path must be absolute")
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return UniversalRewritePlanArtifact{}, fmt.Errorf("inspect rewrite plan artifact: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return UniversalRewritePlanArtifact{}, fmt.Errorf("rewrite plan artifact must be a regular non-symlink file")
+	}
+	if info.Size() > maxUniversalRewritePlanArtifactBytes {
+		return UniversalRewritePlanArtifact{}, fmt.Errorf("rewrite plan artifact exceeds %d bytes", maxUniversalRewritePlanArtifactBytes)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return UniversalRewritePlanArtifact{}, fmt.Errorf("open rewrite plan artifact: %w", err)
+	}
+	defer file.Close()
+	openedInfo, err := file.Stat()
+	if err != nil || !openedInfo.Mode().IsRegular() || !os.SameFile(info, openedInfo) {
+		return UniversalRewritePlanArtifact{}, fmt.Errorf("rewrite plan artifact changed while opening")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxUniversalRewritePlanArtifactBytes+1))
+	if err != nil {
+		return UniversalRewritePlanArtifact{}, fmt.Errorf("read rewrite plan artifact: %w", err)
+	}
+	if len(data) > maxUniversalRewritePlanArtifactBytes {
+		return UniversalRewritePlanArtifact{}, fmt.Errorf("rewrite plan artifact exceeds %d bytes", maxUniversalRewritePlanArtifactBytes)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	var artifact UniversalRewritePlanArtifact
+	if err := decoder.Decode(&artifact); err != nil {
+		return UniversalRewritePlanArtifact{}, fmt.Errorf("decode rewrite plan artifact: %w", err)
+	}
+	var trailing json.RawMessage
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		if err == nil {
+			return UniversalRewritePlanArtifact{}, fmt.Errorf("rewrite plan artifact contains trailing JSON data")
+		}
+		return UniversalRewritePlanArtifact{}, fmt.Errorf("decode trailing rewrite plan data: %w", err)
+	}
+	if err := artifact.Validate(); err != nil {
+		return UniversalRewritePlanArtifact{}, err
+	}
+	return artifact, nil
+}
+
+func isSHA256Hex(value string) bool {
+	decoded, err := hex.DecodeString(value)
+	return err == nil && len(decoded) == sha256.Size
 }
 
 // WriteUniversalRewritePlanArtifact atomically writes a private JSON artifact.
@@ -131,8 +255,8 @@ func WriteUniversalRewritePlanArtifact(path string, artifact UniversalRewritePla
 	if !filepath.IsAbs(path) {
 		return fmt.Errorf("rewrite plan output path must be absolute")
 	}
-	if artifact.Version != universalRewritePlanVersion || artifact.PlanID == "" {
-		return fmt.Errorf("invalid rewrite plan artifact")
+	if err := artifact.Validate(); err != nil {
+		return fmt.Errorf("invalid rewrite plan artifact: %w", err)
 	}
 	directory := filepath.Dir(path)
 	file, err := os.CreateTemp(directory, ".logban-rewrite-plan-*.tmp")
@@ -150,6 +274,15 @@ func WriteUniversalRewritePlanArtifact(path string, artifact UniversalRewritePla
 	if err := encoder.Encode(artifact); err != nil {
 		file.Close()
 		return fmt.Errorf("encode rewrite plan artifact: %w", err)
+	}
+	info, err := file.Stat()
+	if err != nil {
+		file.Close()
+		return fmt.Errorf("inspect encoded rewrite plan artifact: %w", err)
+	}
+	if info.Size() > maxUniversalRewritePlanArtifactBytes {
+		file.Close()
+		return fmt.Errorf("rewrite plan artifact exceeds %d bytes", maxUniversalRewritePlanArtifactBytes)
 	}
 	if err := file.Sync(); err != nil {
 		file.Close()

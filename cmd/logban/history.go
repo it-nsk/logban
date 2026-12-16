@@ -789,7 +789,7 @@ func (values *historySourceFileFlags) Set(value string) error {
 }
 
 func historyRewritePlanCommand(ctx context.Context, args []string, out io.Writer) error {
-	var configFile, tempDirectory, outputFormat, artifactPath string
+	var configFile, tempDirectory, outputFormat, artifactPath, verifyPlanPath, confirmPlanID string
 	var sourceFiles historySourceFileFlags
 	flags := flag.NewFlagSet("history rewrite-plan", flag.ContinueOnError)
 	flags.SetOutput(out)
@@ -798,6 +798,8 @@ func historyRewritePlanCommand(ctx context.Context, args []string, out io.Writer
 	flags.StringVar(&tempDirectory, "temp-directory", "", "existing directory for bounded external-sort chunks")
 	flags.StringVar(&outputFormat, "format", "json", "output format: json or text")
 	flags.StringVar(&artifactPath, "out", "", "atomically save a confirmation-bound rewrite plan artifact")
+	flags.StringVar(&verifyPlanPath, "verify-plan", "", "rebuild and verify a saved rewrite plan artifact")
+	flags.StringVar(&confirmPlanID, "confirm-plan", "", "expected plan ID for --verify-plan")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -806,6 +808,15 @@ func historyRewritePlanCommand(ctx context.Context, args []string, out io.Writer
 	}
 	if outputFormat != "json" && outputFormat != "text" {
 		return fmt.Errorf("--format must be json or text")
+	}
+	if (verifyPlanPath == "") != (confirmPlanID == "") {
+		return fmt.Errorf("--verify-plan and --confirm-plan must be provided together")
+	}
+	if verifyPlanPath != "" && artifactPath != "" {
+		return fmt.Errorf("--verify-plan cannot be combined with --out")
+	}
+	if verifyPlanPath != "" && !filepath.IsAbs(verifyPlanPath) {
+		return fmt.Errorf("--verify-plan must be an absolute path")
 	}
 	_, yamlConfig, err := loadHistoryImportConfig(configFile)
 	if err != nil {
@@ -841,6 +852,14 @@ func historyRewritePlanCommand(ctx context.Context, args []string, out io.Writer
 		if err := validateRewritePlanOutput(artifactPath, protectedPaths); err != nil {
 			return err
 		}
+	}
+	var verifiedArtifact *history.UniversalRewritePlanArtifact
+	if verifyPlanPath != "" {
+		stored, err := history.ReadUniversalRewritePlanArtifact(verifyPlanPath)
+		if err != nil {
+			return err
+		}
+		verifiedArtifact = &stored
 	}
 
 	asOf := time.Now().UTC()
@@ -885,9 +904,20 @@ func historyRewritePlanCommand(ctx context.Context, args []string, out io.Writer
 	plan.AsOf = asOf
 	plan.DesiredFirewallLeases = projection.Firewall
 	plan.DesiredChallengeLeases = projection.Challenges
-	if artifactPath != "" {
+	if artifactPath != "" || verifyPlanPath != "" {
 		artifact, err := history.NewUniversalRewritePlanArtifact(*yamlConfig, snapshot, current, plan)
 		if err != nil {
+			return err
+		}
+		if verifyPlanPath != "" {
+			stored := verifiedArtifact
+			if stored.PlanID != confirmPlanID {
+				return fmt.Errorf("confirmation plan ID does not match artifact")
+			}
+			if artifact.PlanID != stored.PlanID {
+				return fmt.Errorf("rewrite plan is stale: current plan ID is %s", artifact.PlanID)
+			}
+			_, err = fmt.Fprintf(out, "Plan is current: %s\n", artifact.PlanID)
 			return err
 		}
 		if err := history.WriteUniversalRewritePlanArtifact(artifactPath, artifact); err != nil {

@@ -1,6 +1,8 @@
 package history
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -213,4 +215,137 @@ func TestUniversalRewritePlanIDTracksSemanticStateNotAsOfTime(t *testing.T) {
 	if changedLeaseState.PlanID == first.PlanID {
 		t.Fatal("changed current lease state did not change plan ID")
 	}
+}
+
+func TestReadUniversalRewritePlanArtifactRejectsTamperingAndInvalidJSON(t *testing.T) {
+	artifact := validRewriteArtifact(t)
+	path := filepath.Join(t.TempDir(), "plan.json")
+	if err := WriteUniversalRewritePlanArtifact(path, artifact); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ReadUniversalRewritePlanArtifact(path); err != nil || got.PlanID != artifact.PlanID {
+		t.Fatalf("read valid artifact: id=%q err=%v", got.PlanID, err)
+	}
+
+	tampered := artifact
+	tampered.Plan.AddFirewallIPs = []string{"192.0.2.99"}
+	data, err := json.Marshal(tampered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadUniversalRewritePlanArtifact(path); err == nil || !strings.Contains(err.Error(), "contents do not match plan ID") {
+		t.Fatalf("tampered artifact error = %v", err)
+	}
+
+	for _, test := range []struct {
+		name string
+		data []byte
+	}{
+		{name: "unknown field", data: append(append([]byte(nil), mustJSON(t, artifact)...), []byte(" ")...)},
+		{name: "trailing value", data: append(mustJSON(t, artifact), []byte(" {}")...)},
+		{name: "malformed", data: []byte("{not-json")},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			contents := test.data
+			if test.name == "unknown field" {
+				contents = bytes.Replace(contents, []byte("{\"version\":"), []byte("{\"unknown\":true,\"version\":"), 1)
+			}
+			if err := os.WriteFile(path, contents, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := ReadUniversalRewritePlanArtifact(path); err == nil {
+				t.Fatal("invalid artifact accepted")
+			}
+		})
+	}
+}
+
+func TestReadUniversalRewritePlanArtifactRejectsOldVersion(t *testing.T) {
+	artifact := validRewriteArtifact(t)
+	artifact.Version = "universal-rewrite-plan-v1"
+	path := filepath.Join(t.TempDir(), "old-plan.json")
+	data, err := json.Marshal(artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadUniversalRewritePlanArtifact(path); err == nil || !strings.Contains(err.Error(), "unsupported rewrite plan artifact version") {
+		t.Fatalf("old artifact version error = %v", err)
+	}
+}
+
+func TestReadUniversalRewritePlanArtifactRejectsOversizeAndSymlink(t *testing.T) {
+	root := t.TempDir()
+	oversized := filepath.Join(root, "oversized.json")
+	file, err := os.Create(oversized)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Truncate(maxUniversalRewritePlanArtifactBytes + 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadUniversalRewritePlanArtifact(oversized); err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("oversized artifact error = %v", err)
+	}
+
+	validPath := filepath.Join(root, "valid.json")
+	if err := WriteUniversalRewritePlanArtifact(validPath, validRewriteArtifact(t)); err != nil {
+		t.Fatal(err)
+	}
+	linkPath := filepath.Join(root, "link.json")
+	if err := os.Symlink(validPath, linkPath); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if _, err := ReadUniversalRewritePlanArtifact(linkPath); err == nil || !strings.Contains(err.Error(), "regular non-symlink") {
+		t.Fatalf("symlink artifact error = %v", err)
+	}
+}
+
+func TestWriteUniversalRewritePlanArtifactRejectsOversizeWithoutPublishing(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "oversized-plan.json")
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	artifact, err := NewUniversalRewritePlanArtifact(
+		config.YAML09Config{}, UniversalSnapshotResult{Complete: true}, nil,
+		UniversalRewritePlan{Complete: true, AsOf: now, DesiredFirewallIPs: []string{strings.Repeat("x", maxUniversalRewritePlanArtifactBytes+1)}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteUniversalRewritePlanArtifact(path, artifact); err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("oversized write error = %v", err)
+	}
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Fatalf("oversized artifact was published: %v", err)
+	}
+}
+
+func validRewriteArtifact(t *testing.T) UniversalRewritePlanArtifact {
+	t.Helper()
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	cfg := config.YAML09Config{System: config.YAML09System{Database: "/var/lib/logban/db.sqlite"}}
+	snapshot := UniversalSnapshotResult{Complete: true, Files: 1, Lines: 1, Parsed: 1, Inputs: []UniversalSnapshotFile{{SourceID: "web", Path: "/var/log/access.log", Size: 1, SHA256: strings.Repeat("a", 64)}}}
+	plan := UniversalRewritePlan{Complete: true, AsOf: now}
+	artifact, err := NewUniversalRewritePlanArtifact(cfg, snapshot, nil, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return artifact
+}
+
+func mustJSON(t *testing.T, value any) []byte {
+	t.Helper()
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }

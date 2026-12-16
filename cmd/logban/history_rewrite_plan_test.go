@@ -283,6 +283,227 @@ func TestHistoryRewritePlanOutRefusesDanglingSymlink(t *testing.T) {
 	}
 }
 
+func TestHistoryRewritePlanVerifyFreshArtifactIsReadOnly(t *testing.T) {
+	fixture := newRewritePlanFixture(t)
+	artifactPath, artifact := fixture.saveArtifact(t)
+	args := fixture.args("--verify-plan", artifactPath, "--confirm-plan", artifact.PlanID)
+	var output bytes.Buffer
+	if err := historyCommand(context.Background(), args, &output); err != nil {
+		t.Fatalf("verify fresh plan: %v\n%s", err, output.String())
+	}
+	if !strings.Contains(output.String(), "Plan is current: "+artifact.PlanID) {
+		t.Fatalf("verify output = %q", output.String())
+	}
+	fixture.assertDatabaseUnchanged(t, 1)
+}
+
+func TestHistoryRewritePlanVerifyPreservesExistingChallengeLeaseAndAudit(t *testing.T) {
+	fixture := newRewritePlanFixture(t)
+	store, err := storage.Open(fixture.databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease := storage.SoftBlockLease{
+		SiteID: "main", RuleID: "existing-challenge", SourceID: "beta",
+		IP: netip.MustParseAddr("203.0.113.77"), CreatedAt: time.Now().UTC().Add(-time.Minute),
+		ExpiresAt: time.Now().UTC().Add(time.Hour),
+	}
+	if err := store.CreateSoftBlockLease(context.Background(), lease); err != nil {
+		store.Close()
+		t.Fatal(err)
+	}
+	beforeDecisions, err := store.SoftBlockDecisions(context.Background())
+	if err != nil {
+		store.Close()
+		t.Fatal(err)
+	}
+	beforeEvents, err := store.SoftBlockEvents(context.Background(), 10)
+	if err != nil {
+		store.Close()
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	artifactPath, artifact := fixture.saveArtifact(t)
+	var output bytes.Buffer
+	if err := historyCommand(context.Background(), fixture.args("--verify-plan", artifactPath, "--confirm-plan", artifact.PlanID), &output); err != nil {
+		t.Fatalf("verify plan with existing challenge: %v\n%s", err, output.String())
+	}
+	reader, err := storage.OpenReader(fixture.databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	afterDecisions, err := reader.ActiveSoftBlocks(context.Background(), time.Now().UTC(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(afterDecisions, beforeDecisions) || len(afterDecisions) != 1 || afterDecisions[0].SiteID != lease.SiteID || afterDecisions[0].RuleID != lease.RuleID || afterDecisions[0].SourceID != lease.SourceID || afterDecisions[0].IP != lease.IP {
+		t.Fatalf("challenge lease changed during verify: before=%+v after=%+v", beforeDecisions, afterDecisions)
+	}
+	store, err = storage.Open(fixture.databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterEvents, err := store.SoftBlockEvents(context.Background(), 10)
+	if err != nil {
+		store.Close()
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(afterEvents, beforeEvents) || len(afterEvents) != 1 {
+		t.Fatalf("challenge audit events changed during verify: before=%+v after=%+v", beforeEvents, afterEvents)
+	}
+}
+
+func TestHistoryRewritePlanVerifyRejectsChangedInputs(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		change func(*testing.T, *rewritePlanFixture)
+	}{
+		{name: "config", change: func(t *testing.T, fixture *rewritePlanFixture) {
+			data, err := os.ReadFile(fixture.configPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			changed := bytes.Replace(data, []byte("release_missing: false"), []byte("release_missing: true"), 1)
+			if bytes.Equal(changed, data) {
+				t.Fatal("config fixture did not contain release_missing=false")
+			}
+			if err := os.WriteFile(fixture.configPath, changed, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "source bytes", change: func(t *testing.T, fixture *rewritePlanFixture) {
+			if err := os.WriteFile(fixture.alphaPath, []byte(fixture.alphaLine+"\n"+fixture.alphaLine+"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "current firewall lease", change: func(t *testing.T, fixture *rewritePlanFixture) {
+			store, err := storage.Open(fixture.databasePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now().UTC()
+			if err := store.RecordBlock(context.Background(), netip.MustParseAddr("198.51.100.77"), "changed", now, now.Add(time.Hour)); err != nil {
+				store.Close()
+				t.Fatal(err)
+			}
+			if err := store.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newRewritePlanFixture(t)
+			artifactPath, artifact := fixture.saveArtifact(t)
+			test.change(t, fixture)
+			var output bytes.Buffer
+			err := historyCommand(context.Background(), fixture.args("--verify-plan", artifactPath, "--confirm-plan", artifact.PlanID), &output)
+			if err == nil || !strings.Contains(err.Error(), "stale") {
+				t.Fatalf("changed %s error=%v output=%q", test.name, err, output.String())
+			}
+			if output.Len() != 0 {
+				t.Fatalf("stale verify unexpectedly wrote output: %q", output.String())
+			}
+			wantRows := 1
+			if test.name == "current firewall lease" {
+				wantRows = 2
+			}
+			fixture.assertDatabaseUnchanged(t, wantRows)
+		})
+	}
+}
+
+func TestHistoryRewritePlanVerifyRejectsInvalidInvocationAndWrongConfirmation(t *testing.T) {
+	fixture := newRewritePlanFixture(t)
+	artifactPath, artifact := fixture.saveArtifact(t)
+	for _, args := range [][]string{
+		fixture.args("--verify-plan", artifactPath),
+		fixture.args("--verify-plan", artifactPath, "--confirm-plan", artifact.PlanID, "--out", filepath.Join(fixture.root, "other.json")),
+		fixture.args("--verify-plan", artifactPath, "--confirm-plan", strings.Repeat("0", 64)),
+	} {
+		var output bytes.Buffer
+		err := historyCommand(context.Background(), args, &output)
+		if err == nil || output.Len() != 0 {
+			t.Fatalf("invalid verify invocation args=%v err=%v output=%q", args, err, output.String())
+		}
+	}
+}
+
+type rewritePlanFixture struct {
+	root, databasePath, configPath, alphaPath, betaPath string
+	alphaLine                                           string
+}
+
+func newRewritePlanFixture(t *testing.T) *rewritePlanFixture {
+	t.Helper()
+	root := t.TempDir()
+	databasePath := filepath.Join(root, "state.sqlite")
+	store, err := storage.Open(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if err := store.RecordBlock(context.Background(), netip.MustParseAddr("198.51.100.9"), "existing", now, now.Add(time.Hour)); err != nil {
+		store.Close()
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	alphaTime := now.Add(-time.Minute).Format("2006-01-02T15:04:05Z07:00")
+	betaTime := now.Add(-2 * time.Minute).Format("2006-01-02T15:04:05Z07:00")
+	alphaPath, betaPath := filepath.Join(root, "alpha.log"), filepath.Join(root, "beta.log")
+	alphaLine := alphaTime + " 192.0.2.1 /hit"
+	if err := os.WriteFile(alphaPath, []byte(alphaLine+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(betaPath, []byte(betaTime+" 192.0.2.2 /hit\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return &rewritePlanFixture{root: root, databasePath: databasePath, configPath: writeRewritePlanConfig(t, root, databasePath), alphaPath: alphaPath, betaPath: betaPath, alphaLine: alphaLine}
+}
+
+func (fixture *rewritePlanFixture) args(extra ...string) []string {
+	args := []string{"rewrite-plan", "--config", fixture.configPath, "--source-file", "alpha=" + fixture.alphaPath, "--source-file", "beta=" + fixture.betaPath}
+	return append(args, extra...)
+}
+
+func (fixture *rewritePlanFixture) saveArtifact(t *testing.T) (string, history.UniversalRewritePlanArtifact) {
+	t.Helper()
+	path := filepath.Join(fixture.root, "rewrite-plan.json")
+	var output bytes.Buffer
+	if err := historyCommand(context.Background(), fixture.args("--out", path), &output); err != nil {
+		t.Fatalf("save artifact: %v\n%s", err, output.String())
+	}
+	artifact, err := history.ReadUniversalRewritePlanArtifact(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path, artifact
+}
+
+func (fixture *rewritePlanFixture) assertDatabaseUnchanged(t *testing.T, wantRows int) {
+	t.Helper()
+	reader, err := storage.OpenReader(fixture.databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	active, err := reader.ActiveBlocks(context.Background(), time.Now(), 10)
+	if err != nil || len(active) != wantRows {
+		t.Fatalf("active after verify=%+v err=%v want=%d", active, err, wantRows)
+	}
+	softBlocks, err := reader.ActiveSoftBlocks(context.Background(), time.Now(), 10)
+	if err != nil || len(softBlocks) != 0 {
+		t.Fatalf("challenge leases after verify=%+v err=%v", softBlocks, err)
+	}
+}
+
 func writeRewritePlanConfig(t *testing.T, root, databasePath string) string {
 	return writeRewritePlanConfigRelease(t, root, databasePath, false)
 }
