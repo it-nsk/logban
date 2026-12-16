@@ -44,6 +44,85 @@ func TestPlanUniversalRewriteUnionsFirewallRulesAndIgnoresOtherActions(t *testin
 	}
 }
 
+func TestPlanUniversalRewriteLeasesExactChangesAndPreservation(t *testing.T) {
+	base := time.Date(2026, 12, 16, 12, 0, 0, 123456789, time.UTC)
+	ip := func(s string) netip.Addr { return netip.MustParseAddr(s) }
+	row := func(addr, rule, origin string, start, end time.Time) storage.BlockRow {
+		return storage.BlockRow{IP: ip(addr), RuleID: rule, Origin: origin, StartedAt: start, ExpiresAt: end}
+	}
+	desired := []HistoricalFirewallLease{
+		{IP: ip("192.0.2.1"), RuleID: "same", ActionID: "fw", Backend: "nftables", StartedAt: base, ExpiresAt: base.Add(time.Hour)},
+		{IP: ip("192.0.2.2"), RuleID: "duration", ActionID: "fw", Backend: "nftables", StartedAt: base, ExpiresAt: base.Add(2 * time.Hour)},
+		{IP: ip("192.0.2.3"), RuleID: "new-rule", ActionID: "fw", Backend: "iptables", StartedAt: base, ExpiresAt: base.Add(time.Hour)},
+		{IP: ip("192.0.2.4"), RuleID: "new-backend", ActionID: "fw", Backend: "iptables", StartedAt: base, ExpiresAt: base.Add(time.Hour)},
+		{IP: ip("192.0.2.5"), RuleID: "added", ActionID: "fw", Backend: "nftables", StartedAt: base, ExpiresAt: base.Add(time.Hour)},
+	}
+	current := []storage.BlockRow{
+		row("192.0.2.1", "same", "detected", base.Add(400*time.Microsecond), base.Add(time.Hour+400*time.Microsecond)),
+		row("192.0.2.2", "duration", "detected", base, base.Add(time.Hour)),
+		row("192.0.2.3", "old-rule", "detected", base, base.Add(time.Hour)),
+		row("192.0.2.4", "old-backend", "detected", base, base.Add(time.Hour)),
+		row("192.0.2.6", "gone", "detected", base, base.Add(time.Hour)),
+		row("192.0.2.7", "manual", "manual", base, base.Add(time.Hour)),
+		row("192.0.2.8", "external", "external", base, base.Add(time.Hour)),
+		row("192.0.2.9", "unknown", "legacy-origin", base, base.Add(time.Hour)),
+	}
+	backends := map[string]string{"same": "nftables", "duration": "nftables", "old-rule": "nftables", "new-rule": "iptables", "old-backend": "nftables", "new-backend": "iptables", "gone": "nftables", "manual": "nftables", "external": "nftables", "unknown": "nftables", "added": "nftables"}
+	plan, err := PlanUniversalRewriteLeases(desired, current, backends, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(plan.KeepFirewallIPs, []string{"192.0.2.1"}) {
+		t.Fatalf("keep=%v", plan.KeepFirewallIPs)
+	}
+	if !reflect.DeepEqual(plan.AddFirewallIPs, []string{"192.0.2.5"}) {
+		t.Fatalf("add=%v", plan.AddFirewallIPs)
+	}
+	if !reflect.DeepEqual(plan.ReleaseFirewallIPs, []string{"192.0.2.6"}) {
+		t.Fatalf("release=%v", plan.ReleaseFirewallIPs)
+	}
+	if !reflect.DeepEqual(plan.PreserveFirewallIPs, []string{"192.0.2.7", "192.0.2.8", "192.0.2.9"}) {
+		t.Fatalf("preserve=%v", plan.PreserveFirewallIPs)
+	}
+	if len(plan.LeaseChanges) != 5 || !reflect.DeepEqual(plan.ReplaceFirewallIPs, []string{"192.0.2.2", "192.0.2.3", "192.0.2.4"}) {
+		t.Fatalf("changes=%+v", plan.LeaseChanges)
+	}
+	if plan.LeaseChanges[0].Kind != "replace" || plan.LeaseChanges[0].Old.IP.String() != "192.0.2.2" || plan.LeaseChanges[1].Old.RuleID != "old-rule" || plan.LeaseChanges[2].Old.Backend != "nftables" || plan.LeaseChanges[3].Kind != "add" {
+		t.Fatalf("changes not deterministic/exact: %+v", plan.LeaseChanges)
+	}
+}
+
+func TestPlanUniversalRewriteLeasesRejectsConflictsAndUnknownBackend(t *testing.T) {
+	base := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	ip := netip.MustParseAddr("192.0.2.1")
+	a := HistoricalFirewallLease{IP: ip, RuleID: "r1", Backend: "nftables", StartedAt: base, ExpiresAt: base.Add(time.Hour)}
+	b := a
+	b.RuleID = "r2"
+	if _, err := PlanUniversalRewriteLeases([]HistoricalFirewallLease{a, b}, nil, nil, true, true); err == nil {
+		t.Fatal("conflicting desired leases accepted")
+	}
+	if _, err := PlanUniversalRewriteLeases([]HistoricalFirewallLease{a}, []storage.BlockRow{{IP: ip, RuleID: "removed-rule", Origin: "detected", StartedAt: base, ExpiresAt: base.Add(time.Hour)}}, nil, true, true); err == nil {
+		t.Fatal("unknown old backend accepted")
+	}
+}
+
+func TestPlanUniversalRewriteLeasesPreservesNonDetectedOwnershipAndRejectsBackendMismatch(t *testing.T) {
+	base := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	ip := netip.MustParseAddr("192.0.2.77")
+	desired := HistoricalFirewallLease{IP: ip, RuleID: "new-rule", ActionID: "fw", Backend: "iptables", StartedAt: base, ExpiresAt: base.Add(time.Hour)}
+	current := []storage.BlockRow{{IP: ip, RuleID: "manual-rule", Origin: "manual", StartedAt: base, ExpiresAt: base.Add(time.Hour)}}
+	plan, err := PlanUniversalRewriteLeases([]HistoricalFirewallLease{desired}, current, map[string]string{"new-rule": "iptables", "manual-rule": "nftables"}, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.LeaseChanges) != 0 || !reflect.DeepEqual(plan.PreserveFirewallIPs, []string{ip.String()}) {
+		t.Fatalf("non-detected ownership changed: %+v", plan)
+	}
+	if _, err := PlanUniversalRewriteLeases([]HistoricalFirewallLease{desired}, nil, map[string]string{"new-rule": "nftables"}, true, true); err == nil {
+		t.Fatal("desired backend mismatch accepted")
+	}
+}
+
 func TestPlanUniversalRewritePreservesNonDetectedRowsAndSortsResults(t *testing.T) {
 	now := time.Now().UTC()
 	current := []storage.BlockRow{

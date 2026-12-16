@@ -19,7 +19,7 @@ import (
 	"github.com/it-nsk/logban/internal/storage"
 )
 
-const universalRewritePlanVersion = "universal-rewrite-plan-v2"
+const universalRewritePlanVersion = "universal-rewrite-plan-v3"
 
 const maxUniversalRewritePlanArtifactBytes = 64 << 20
 
@@ -489,16 +489,108 @@ func ProjectUniversalHistoricalLeases(detections []engine.UniversalDetection, cf
 // Desired challenge targets are reported separately but are not compared or
 // applied here; CAPTCHA leases use their own storage and lifecycle.
 type UniversalRewritePlan struct {
-	AsOf                   time.Time                  `json:"as_of,omitempty"`
-	Complete               bool                       `json:"complete"`
-	ReleaseMissing         bool                       `json:"release_missing"`
-	DesiredFirewallIPs     []string                   `json:"desired_firewall_ips"`
-	AddFirewallIPs         []string                   `json:"add_firewall_ips"`
-	KeepFirewallIPs        []string                   `json:"keep_firewall_ips"`
-	ReleaseFirewallIPs     []string                   `json:"release_firewall_ips"`
-	PreserveFirewallIPs    []string                   `json:"preserve_firewall_ips"`
-	DesiredFirewallLeases  []HistoricalFirewallLease  `json:"desired_firewall_leases"`
-	DesiredChallengeLeases []HistoricalChallengeLease `json:"desired_challenge_leases"`
+	AsOf                   time.Time                       `json:"as_of,omitempty"`
+	Complete               bool                            `json:"complete"`
+	ReleaseMissing         bool                            `json:"release_missing"`
+	DesiredFirewallIPs     []string                        `json:"desired_firewall_ips"`
+	AddFirewallIPs         []string                        `json:"add_firewall_ips"`
+	KeepFirewallIPs        []string                        `json:"keep_firewall_ips"`
+	ReplaceFirewallIPs     []string                        `json:"replace_firewall_ips"`
+	ReleaseFirewallIPs     []string                        `json:"release_firewall_ips"`
+	PreserveFirewallIPs    []string                        `json:"preserve_firewall_ips"`
+	DesiredFirewallLeases  []HistoricalFirewallLease       `json:"desired_firewall_leases"`
+	DesiredChallengeLeases []HistoricalChallengeLease      `json:"desired_challenge_leases"`
+	LeaseChanges           []HistoricalFirewallLeaseChange `json:"lease_changes"`
+}
+
+type HistoricalFirewallLeaseChange struct {
+	Kind string                   `json:"kind"`
+	Old  *HistoricalFirewallLease `json:"old,omitempty"`
+	New  *HistoricalFirewallLease `json:"new,omitempty"`
+}
+
+// PlanUniversalRewriteLeases compares exact, millisecond-normalized firewall
+// lease targets. backends maps persisted rule IDs to their configured backend.
+func PlanUniversalRewriteLeases(desired []HistoricalFirewallLease, current []storage.BlockRow, backends map[string]string, complete, releaseMissing bool) (UniversalRewritePlan, error) {
+	plan := UniversalRewritePlan{Complete: complete, ReleaseMissing: releaseMissing, DesiredFirewallIPs: []string{}, AddFirewallIPs: []string{}, KeepFirewallIPs: []string{}, ReleaseFirewallIPs: []string{}, PreserveFirewallIPs: []string{}, DesiredFirewallLeases: []HistoricalFirewallLease{}, DesiredChallengeLeases: []HistoricalChallengeLease{}, LeaseChanges: []HistoricalFirewallLeaseChange{}}
+	want := map[netip.Addr]HistoricalFirewallLease{}
+	for _, lease := range desired {
+		if !lease.IP.IsValid() || lease.RuleID == "" || lease.Backend == "" || lease.ActionID == "" || lease.StartedAt.IsZero() || lease.ExpiresAt.IsZero() || !lease.ExpiresAt.After(lease.StartedAt) {
+			return plan, fmt.Errorf("invalid desired firewall lease")
+		}
+		if backends[lease.RuleID] != lease.Backend {
+			return plan, fmt.Errorf("desired rule %q does not resolve to backend %q", lease.RuleID, lease.Backend)
+		}
+		lease.IP = lease.IP.Unmap()
+		lease.StartedAt = lease.StartedAt.UTC().Truncate(time.Millisecond)
+		lease.ExpiresAt = lease.ExpiresAt.UTC().Truncate(time.Millisecond)
+		if prior, ok := want[lease.IP]; ok && (prior.RuleID != lease.RuleID || prior.Backend != lease.Backend || !prior.StartedAt.Equal(lease.StartedAt) || !prior.ExpiresAt.Equal(lease.ExpiresAt)) {
+			return plan, fmt.Errorf("conflicting desired firewall leases for %s", lease.IP)
+		}
+		want[lease.IP] = lease
+	}
+	have := map[netip.Addr]HistoricalFirewallLease{}
+	origins := map[netip.Addr]string{}
+	for _, row := range current {
+		if !row.IP.IsValid() {
+			return plan, fmt.Errorf("current firewall lease has no valid IP")
+		}
+		ip := row.IP.Unmap()
+		if _, ok := have[ip]; ok {
+			return plan, fmt.Errorf("multiple current firewall leases for %s", ip)
+		}
+		backend := backends[row.RuleID]
+		if backend == "" && row.Origin == "detected" {
+			return plan, fmt.Errorf("cannot resolve backend for current rule %q", row.RuleID)
+		}
+		have[ip] = HistoricalFirewallLease{IP: ip, RuleID: row.RuleID, Backend: backend, StartedAt: row.StartedAt.UTC().Truncate(time.Millisecond), ExpiresAt: row.ExpiresAt.UTC().Truncate(time.Millisecond)}
+		origins[ip] = row.Origin
+	}
+	ips := map[netip.Addr]bool{}
+	for ip := range want {
+		ips[ip] = true
+	}
+	for ip := range have {
+		ips[ip] = true
+	}
+	ordered := make([]netip.Addr, 0, len(ips))
+	for ip := range ips {
+		ordered = append(ordered, ip)
+	}
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].String() < ordered[j].String() })
+	for _, ip := range ordered {
+		old, hasOld := have[ip]
+		nw, hasNew := want[ip]
+		if hasNew {
+			plan.DesiredFirewallIPs = append(plan.DesiredFirewallIPs, ip.String())
+			plan.DesiredFirewallLeases = append(plan.DesiredFirewallLeases, nw)
+		}
+		if hasOld && origins[ip] != "detected" {
+			plan.PreserveFirewallIPs = append(plan.PreserveFirewallIPs, ip.String())
+			continue
+		}
+		switch {
+		case !hasOld:
+			plan.AddFirewallIPs = append(plan.AddFirewallIPs, ip.String())
+			n := nw
+			plan.LeaseChanges = append(plan.LeaseChanges, HistoricalFirewallLeaseChange{Kind: "add", New: &n})
+		case !hasNew:
+			if complete && releaseMissing && origins[ip] == "detected" {
+				plan.ReleaseFirewallIPs = append(plan.ReleaseFirewallIPs, ip.String())
+				o := old
+				plan.LeaseChanges = append(plan.LeaseChanges, HistoricalFirewallLeaseChange{Kind: "release", Old: &o})
+			} else {
+				plan.PreserveFirewallIPs = append(plan.PreserveFirewallIPs, ip.String())
+			}
+		case old.RuleID == nw.RuleID && old.Backend == nw.Backend && old.StartedAt.Equal(nw.StartedAt) && old.ExpiresAt.Equal(nw.ExpiresAt):
+			plan.KeepFirewallIPs = append(plan.KeepFirewallIPs, ip.String())
+		default:
+			plan.ReplaceFirewallIPs = append(plan.ReplaceFirewallIPs, ip.String())
+			o, n := old, nw
+			plan.LeaseChanges = append(plan.LeaseChanges, HistoricalFirewallLeaseChange{Kind: "replace", Old: &o, New: &n})
+		}
+	}
+	return plan, nil
 }
 
 // PlanUniversalRewrite compares current firewall leases with detections from a
