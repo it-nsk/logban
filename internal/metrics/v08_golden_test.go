@@ -81,6 +81,61 @@ func TestV08GoldenMetricFlushKeepsSamplesAfterStorageFailure(t *testing.T) {
 	}
 }
 
+func TestUniversalMetricsParityAndSecurityWithoutHTTPAggregates(t *testing.T) {
+	base := time.Unix(1_700_000_014, 0).UTC()
+	bytes, responseTime := int64(731), int64(125)
+	legacyCollector := NewCollector()
+	legacyCollector.Add("web", request.Event{Timestamp: base, ResponseBytes: &bytes, ResponseTimeMillis: &responseTime}, true)
+
+	universalCollector := NewCollector()
+	httpEvent := request.UniversalEvent{
+		Timestamp: base, SourceID: "web", ParserID: "nginx_access",
+		Fields: map[string]request.TypedField{
+			"bytes":            {Type: request.FieldInt, Value: bytes},
+			"response_time_ms": {Type: request.FieldInt, Value: responseTime},
+		},
+	}
+	if err := universalCollector.AddUniversal(httpEvent, true); err != nil {
+		t.Fatal(err)
+	}
+	legacyWriter, universalWriter := &goldenSampleWriter{}, &goldenSampleWriter{}
+	if err := legacyCollector.Flush(context.Background(), legacyWriter); err != nil {
+		t.Fatal(err)
+	}
+	if err := universalCollector.Flush(context.Background(), universalWriter); err != nil {
+		t.Fatal(err)
+	}
+	if len(legacyWriter.calls) != 1 || len(universalWriter.calls) != 1 || len(legacyWriter.calls[0]) != 1 || len(universalWriter.calls[0]) != 1 {
+		t.Fatalf("legacy/universal metric batches = %#v / %#v", legacyWriter.calls, universalWriter.calls)
+	}
+	if !reflect.DeepEqual(legacyWriter.calls[0][0], universalWriter.calls[0][0]) {
+		t.Fatalf("legacy/universal samples differ: %+v / %+v", legacyWriter.calls[0][0], universalWriter.calls[0][0])
+	}
+
+	securityCollector := NewCollector()
+	securityEvent := request.UniversalEvent{
+		Timestamp: base.Add(time.Second), SourceID: "auth", ParserID: "ssh_failed",
+		Fields: map[string]request.TypedField{"reason": {Type: request.FieldString, Value: "Failed password"}},
+	}
+	if err := securityCollector.AddUniversal(securityEvent, true); err != nil {
+		t.Fatal(err)
+	}
+	securityWriter := &goldenSampleWriter{}
+	if err := securityCollector.Flush(context.Background(), securityWriter); err != nil {
+		t.Fatal(err)
+	}
+	if len(securityWriter.calls) != 1 || len(securityWriter.calls[0]) != 1 {
+		t.Fatalf("security metric batches = %#v", securityWriter.calls)
+	}
+	sample := securityWriter.calls[0][0]
+	if sample.Requests != 1 || sample.MatchedRequests != 1 {
+		t.Errorf("security parsed-event counts = requests %d matched %d", sample.Requests, sample.MatchedRequests)
+	}
+	if sample.KnownResponseByteRows != 0 || sample.ResponseBytes != 0 || sample.ResponseTimeRows != 0 || sample.ResponseTimeTotalMillis != 0 {
+		t.Errorf("security event created HTTP aggregates: %+v", sample)
+	}
+}
+
 func metricEvent(timestamp time.Time, responseBytes, responseTime int64) request.Event {
 	event := request.Event{Timestamp: timestamp}
 	if responseBytes >= 0 {

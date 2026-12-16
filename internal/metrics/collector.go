@@ -3,6 +3,7 @@ package metrics
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"time"
 
@@ -43,8 +44,39 @@ func NewCollector() *Collector {
 }
 
 func (collector *Collector) Add(sourceID string, event request.Event, matched bool) {
+	collector.add(sourceID, event.Timestamp, event.ResponseBytes, event.ResponseTimeMillis, matched)
+}
+
+// AddUniversal records one parsed UniversalEvent. Every event contributes to
+// parsed-event totals across HTTP and security sources; only present integer `bytes` and `response_time_ms` fields
+// contribute HTTP aggregates. Response time is already integer milliseconds;
+// floating-point seconds are intentionally not inferred or converted here.
+func (collector *Collector) AddUniversal(event request.UniversalEvent, matched bool) error {
+	if err := event.Validate(); err != nil {
+		return err
+	}
+	var responseBytes, responseTimeMillis *int64
+	if field, exists := event.Fields["bytes"]; exists {
+		if field.Type != request.FieldInt {
+			return fmt.Errorf("metrics field bytes must be int")
+		}
+		value := field.Value.(int64)
+		responseBytes = &value
+	}
+	if field, exists := event.Fields["response_time_ms"]; exists {
+		if field.Type != request.FieldInt {
+			return fmt.Errorf("metrics field response_time_ms must be int milliseconds")
+		}
+		value := field.Value.(int64)
+		responseTimeMillis = &value
+	}
+	collector.add(event.SourceID, event.Timestamp, responseBytes, responseTimeMillis, matched)
+	return nil
+}
+
+func (collector *Collector) add(sourceID string, timestamp time.Time, responseBytes, responseTimeMillis *int64, matched bool) {
 	intervalSeconds := int64(SampleInterval / time.Second)
-	bucketStart := event.Timestamp.Unix() / intervalSeconds * intervalSeconds
+	bucketStart := timestamp.Unix() / intervalSeconds * intervalSeconds
 	key := sampleKey{sourceID: sourceID, bucket: bucketStart}
 	sample := collector.samples[key]
 	sample.SourceID = sourceID
@@ -54,19 +86,19 @@ func (collector *Collector) Add(sourceID string, event request.Event, matched bo
 	if matched {
 		sample.MatchedRequests++
 	}
-	if event.ResponseBytes != nil {
-		sample.ResponseBytes += *event.ResponseBytes
+	if responseBytes != nil {
+		sample.ResponseBytes += *responseBytes
 		sample.KnownResponseByteRows++
 	}
-	if event.ResponseTimeMillis != nil {
-		v := *event.ResponseTimeMillis
-		if sample.ResponseTimeRows == 0 || v < sample.ResponseTimeMinMillis {
-			sample.ResponseTimeMinMillis = v
+	if responseTimeMillis != nil {
+		value := *responseTimeMillis
+		if sample.ResponseTimeRows == 0 || value < sample.ResponseTimeMinMillis {
+			sample.ResponseTimeMinMillis = value
 		}
-		if v > sample.ResponseTimeMaxMillis {
-			sample.ResponseTimeMaxMillis = v
+		if value > sample.ResponseTimeMaxMillis {
+			sample.ResponseTimeMaxMillis = value
 		}
-		sample.ResponseTimeTotalMillis += v
+		sample.ResponseTimeTotalMillis += value
 		sample.ResponseTimeRows++
 	}
 	collector.samples[key] = sample
