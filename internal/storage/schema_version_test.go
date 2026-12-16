@@ -98,6 +98,8 @@ func TestOpenUpgradesVersionOneWithoutCopyingExistingTrafficRows(t *testing.T) {
 	if _, err := db.Exec(`DROP TABLE sample_traffic;
 		DROP TABLE sample_traffic_by_source;
 		DROP TABLE sample_response_time;
+		DROP TABLE sample_history_traffic;
+		DROP TABLE sample_history_response_time;
 		PRAGMA user_version=1;
 		INSERT INTO traffic_samples(bucket_start_unix,interval_seconds,requests,matched_requests,response_bytes,known_response_byte_rows) VALUES(100,15,4,2,80,3);
 		INSERT INTO traffic_samples_by_source(source_id,bucket_start_unix,interval_seconds,requests,matched_requests,response_bytes,known_response_byte_rows) VALUES('web',100,15,4,2,80,3)`); err != nil {
@@ -105,7 +107,7 @@ func TestOpenUpgradesVersionOneWithoutCopyingExistingTrafficRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	var newTables int
-	if err := db.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('sample_traffic','sample_traffic_by_source','sample_response_time')").Scan(&newTables); err != nil {
+	if err := db.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('sample_traffic','sample_traffic_by_source','sample_response_time','sample_history_traffic','sample_history_response_time')").Scan(&newTables); err != nil {
 		db.Close()
 		t.Fatal(err)
 	}
@@ -150,6 +152,8 @@ func TestOpenUpgradesVersionTwoWithoutCopyingExistingResponseTimeRows(t *testing
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`DROP TABLE sample_response_time;
+		DROP TABLE sample_history_traffic;
+		DROP TABLE sample_history_response_time;
 		PRAGMA user_version=2;
 		INSERT INTO response_time_samples(source_id,bucket_start_unix,min_ms,max_ms,total_ms,rows) VALUES('web',100,3,7,10,2);
 		INSERT INTO response_time_samples(source_id,bucket_start_unix,min_ms,max_ms,total_ms,rows) VALUES('',100,3,7,10,2)`); err != nil {
@@ -185,6 +189,70 @@ func TestOpenUpgradesVersionTwoWithoutCopyingExistingResponseTimeRows(t *testing
 	}
 	if version != currentSchemaVersion || minMS != 3 || maxMS != 7 || totalMS != 10 || rows != 2 || newRows != 0 {
 		t.Fatalf("upgrade version=%d legacy=%d/%d/%d/%d new rows=%d", version, minMS, maxMS, totalMS, rows, newRows)
+	}
+}
+
+func TestOpenUpgradesVersionThreeWithoutCopyingExistingHistoryRows(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy-v3.sqlite")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite3", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`DROP TABLE sample_history_traffic;
+		DROP TABLE sample_history_response_time;
+		PRAGMA user_version=3;
+		INSERT INTO history_imports(id,source_id,created_at_unix_ms,first_event_unix_ns,last_event_unix_ns,files,lines,parsed,ignored,malformed,manifest_json)
+		VALUES('legacy','web',1,10,20,1,1,1,0,0,'{}');
+		INSERT INTO history_traffic_samples(import_id,source_id,bucket_start_unix,interval_seconds,requests,matched_requests,response_bytes,known_response_byte_rows)
+		VALUES('legacy','web',100,15,4,2,80,3);
+		INSERT INTO history_response_time_samples(import_id,source_id,bucket_start_unix,min_ms,max_ms,total_ms,rows)
+		VALUES('legacy','web',100,3,7,10,2)`); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	var targetTables int
+	if err := db.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('sample_history_traffic','sample_history_response_time')").Scan(&targetTables); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	if targetTables != 0 {
+		db.Close()
+		t.Fatalf("version-3 fixture contains %d target history tables", targetTables)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	upgraded, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer upgraded.Close()
+	var version, oldTraffic, newTraffic, oldResponse, newResponse int
+	if err := upgraded.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if err := upgraded.db.QueryRow("SELECT COUNT(*) FROM history_traffic_samples").Scan(&oldTraffic); err != nil {
+		t.Fatal(err)
+	}
+	if err := upgraded.db.QueryRow("SELECT COUNT(*) FROM sample_history_traffic").Scan(&newTraffic); err != nil {
+		t.Fatal(err)
+	}
+	if err := upgraded.db.QueryRow("SELECT COUNT(*) FROM history_response_time_samples").Scan(&oldResponse); err != nil {
+		t.Fatal(err)
+	}
+	if err := upgraded.db.QueryRow("SELECT COUNT(*) FROM sample_history_response_time").Scan(&newResponse); err != nil {
+		t.Fatal(err)
+	}
+	if version != currentSchemaVersion || oldTraffic != 1 || newTraffic != 0 || oldResponse != 1 || newResponse != 0 {
+		t.Fatalf("upgrade version=%d traffic old/new=%d/%d response old/new=%d/%d", version, oldTraffic, newTraffic, oldResponse, newResponse)
 	}
 }
 

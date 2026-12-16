@@ -58,6 +58,10 @@ func TestHistoryBatchPublishAndReplacementKeepTrafficProjectionsInParity(t *test
 			`SELECT COUNT(*) FROM (SELECT source_id,bucket_start_unix,interval_seconds,requests,matched_requests,response_bytes,known_response_byte_rows FROM sample_traffic_by_source ` + where + ` EXCEPT SELECT source_id,bucket_start_unix,interval_seconds,requests,matched_requests,response_bytes,known_response_byte_rows FROM traffic_samples_by_source ` + where + `)`,
 			`SELECT COUNT(*) FROM (SELECT source_id,bucket_start_unix,min_ms,max_ms,total_ms,rows FROM response_time_samples ` + where + ` EXCEPT SELECT source_id,bucket_start_unix,min_ms,max_ms,total_ms,rows FROM sample_response_time ` + where + `)`,
 			`SELECT COUNT(*) FROM (SELECT source_id,bucket_start_unix,min_ms,max_ms,total_ms,rows FROM sample_response_time ` + where + ` EXCEPT SELECT source_id,bucket_start_unix,min_ms,max_ms,total_ms,rows FROM response_time_samples ` + where + `)`,
+			`SELECT COUNT(*) FROM (SELECT import_id,source_id,bucket_start_unix,interval_seconds,requests,matched_requests,response_bytes,known_response_byte_rows FROM history_traffic_samples ` + where + ` EXCEPT SELECT import_id,source_id,bucket_start_unix,interval_seconds,requests,matched_requests,response_bytes,known_response_byte_rows FROM sample_history_traffic ` + where + `)`,
+			`SELECT COUNT(*) FROM (SELECT import_id,source_id,bucket_start_unix,interval_seconds,requests,matched_requests,response_bytes,known_response_byte_rows FROM sample_history_traffic ` + where + ` EXCEPT SELECT import_id,source_id,bucket_start_unix,interval_seconds,requests,matched_requests,response_bytes,known_response_byte_rows FROM history_traffic_samples ` + where + `)`,
+			`SELECT COUNT(*) FROM (SELECT import_id,source_id,bucket_start_unix,min_ms,max_ms,total_ms,rows FROM history_response_time_samples ` + where + ` EXCEPT SELECT import_id,source_id,bucket_start_unix,min_ms,max_ms,total_ms,rows FROM sample_history_response_time ` + where + `)`,
+			`SELECT COUNT(*) FROM (SELECT import_id,source_id,bucket_start_unix,min_ms,max_ms,total_ms,rows FROM sample_history_response_time ` + where + ` EXCEPT SELECT import_id,source_id,bucket_start_unix,min_ms,max_ms,total_ms,rows FROM history_response_time_samples ` + where + `)`,
 		}
 		for _, query := range queries {
 			var count int
@@ -122,6 +126,15 @@ func TestHistoryBatchPublishAndReplacementKeepTrafficProjectionsInParity(t *test
 		t.Fatal(err)
 	}
 	assertParity(live, "WHERE bucket_start_unix=?", from.Unix(), from.Unix())
+	for table, want := range map[string]int{"history_traffic_samples": 1, "sample_history_traffic": 1, "history_response_time_samples": 2, "sample_history_response_time": 2} {
+		var count int
+		if err := live.db.QueryRow("SELECT COUNT(*) FROM "+table+" WHERE bucket_start_unix=?", from.Unix()).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		if count != want {
+			t.Fatalf("%s rows after replacement=%d, want %d", table, count, want)
+		}
+	}
 	var requests, matched, bytes, known int
 	if err := live.db.QueryRow("SELECT requests,matched_requests,response_bytes,known_response_byte_rows FROM sample_traffic WHERE bucket_start_unix=?", from.Unix()).Scan(&requests, &matched, &bytes, &known); err != nil {
 		t.Fatal(err)
@@ -138,7 +151,7 @@ func TestHistoryBatchPublishAndReplacementKeepTrafficProjectionsInParity(t *test
 	assertNoHistoricalResponseTotal()
 }
 
-func TestPublishHistoricalResultRollsBackWhenResponseProjectionFails(t *testing.T) {
+func TestPublishHistoricalResultRollsBackWhenHistoryProjectionFails(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	resultPath := filepath.Join(root, "result.sqlite")
@@ -176,24 +189,29 @@ func TestPublishHistoricalResultRollsBackWhenResponseProjectionFails(t *testing.
 	if err := result.Close(); err != nil {
 		t.Fatal(err)
 	}
-	live, err := Open(filepath.Join(root, "live.sqlite"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer live.Close()
-	if _, err := live.db.Exec(`CREATE TRIGGER reject_published_response_projection BEFORE INSERT ON sample_response_time BEGIN SELECT RAISE(ABORT,'response projection unavailable'); END`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := live.PublishHistoricalResult(ctx, resultPath, "response-failure", "web", from, to); err == nil {
-		t.Fatal("expected target response projection write failure")
-	}
-	for _, table := range []string{"history_imports", "history_coverage", "history_traffic_samples", "traffic_samples", "traffic_samples_by_source", "sample_traffic", "sample_traffic_by_source", "response_time_samples", "sample_response_time"} {
-		var count int
-		if err := live.db.QueryRow("SELECT COUNT(*) FROM " + table).Scan(&count); err != nil {
-			t.Fatal(err)
-		}
-		if count != 0 {
-			t.Fatalf("%s retained %d rows after failed historical publish", table, count)
-		}
+	for _, target := range []string{"sample_history_traffic", "sample_history_response_time"} {
+		t.Run(target, func(t *testing.T) {
+			live, err := Open(filepath.Join(root, target+".sqlite"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer live.Close()
+			trigger := "reject_history_projection"
+			if _, err := live.db.Exec(`CREATE TRIGGER ` + trigger + ` BEFORE INSERT ON ` + target + ` BEGIN SELECT RAISE(ABORT,'history projection unavailable'); END`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := live.PublishHistoricalResult(ctx, resultPath, "response-failure", "web", from, to); err == nil {
+				t.Fatalf("expected target %s write failure", target)
+			}
+			for _, table := range []string{"history_imports", "history_coverage", "history_traffic_samples", "sample_history_traffic", "history_response_time_samples", "sample_history_response_time", "traffic_samples", "traffic_samples_by_source", "sample_traffic", "sample_traffic_by_source", "response_time_samples", "sample_response_time"} {
+				var count int
+				if err := live.db.QueryRow("SELECT COUNT(*) FROM " + table).Scan(&count); err != nil {
+					t.Fatal(err)
+				}
+				if count != 0 {
+					t.Fatalf("%s retained %d rows after failed historical publish", table, count)
+				}
+			}
+		})
 	}
 }

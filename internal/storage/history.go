@@ -242,8 +242,14 @@ func (store *Store) PublishHistoricalResult(ctx context.Context, resultPath, imp
 	if _, err := tx.ExecContext(ctx, `INSERT INTO history_traffic_samples SELECT * FROM historical_result.history_traffic_samples WHERE import_id=?`, importID); err != nil {
 		return HistoryPublishResult{}, fmt.Errorf("copy historical traffic provenance: %w", err)
 	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO sample_history_traffic SELECT * FROM historical_result.history_traffic_samples WHERE import_id=?`, importID); err != nil {
+		return HistoryPublishResult{}, fmt.Errorf("copy new historical traffic provenance: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO history_response_time_samples SELECT * FROM historical_result.history_response_time_samples WHERE import_id=?`, importID); err != nil {
 		return HistoryPublishResult{}, fmt.Errorf("copy response time provenance: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO sample_history_response_time SELECT * FROM historical_result.history_response_time_samples WHERE import_id=?`, importID); err != nil {
+		return HistoryPublishResult{}, fmt.Errorf("copy new response time provenance: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO response_time_samples(source_id,bucket_start_unix,min_ms,max_ms,total_ms,rows) SELECT source_id,bucket_start_unix,min_ms,max_ms,total_ms,rows FROM historical_result.history_response_time_samples WHERE import_id=? ON CONFLICT(source_id,bucket_start_unix) DO UPDATE SET min_ms=MIN(response_time_samples.min_ms,excluded.min_ms),max_ms=MAX(response_time_samples.max_ms,excluded.max_ms),total_ms=response_time_samples.total_ms+excluded.total_ms,rows=response_time_samples.rows+excluded.rows`, importID); err != nil {
 		return HistoryPublishResult{}, fmt.Errorf("copy response time: %w", err)
@@ -391,6 +397,9 @@ func replaceOverlappingHistory(ctx context.Context, tx *sql.Tx, sourceID string,
 	if _, err := tx.ExecContext(ctx, `DELETE FROM history_traffic_samples WHERE import_id IN (SELECT import_id FROM history_replace_imports)`); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sample_history_traffic WHERE import_id IN (SELECT import_id FROM history_replace_imports)`); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM history_coverage WHERE import_id IN (SELECT import_id FROM history_replace_imports)`); err != nil {
 		return err
 	}
@@ -470,6 +479,8 @@ type HistoryBatch struct {
 	newSource          *sql.Stmt
 	trafficOrigin      *sql.Stmt
 	responseTime       *sql.Stmt
+	newTrafficOrigin   *sql.Stmt
+	newResponseTime    *sql.Stmt
 	closed             bool
 }
 
@@ -607,7 +618,36 @@ func (store *Store) BeginHistoryBatch(ctx context.Context, importID string) (*Hi
 		rollback()
 		return nil, err
 	}
-	return &HistoryBatch{tx: tx, importID: importID, detection: detection, universalDetection: universalDetection, detectionOrigin: detectionOrigin, traffic: traffic, source: source, newTraffic: newTraffic, newSource: newSource, trafficOrigin: trafficOrigin, responseTime: responseTime}, nil
+	newTrafficOrigin, err := tx.PrepareContext(ctx, `INSERT INTO sample_history_traffic(import_id,source_id,bucket_start_unix,interval_seconds,requests,matched_requests,response_bytes,known_response_byte_rows) VALUES(?,?,?,?,?,?,?,?)`)
+	if err != nil {
+		responseTime.Close()
+		trafficOrigin.Close()
+		newSource.Close()
+		newTraffic.Close()
+		source.Close()
+		traffic.Close()
+		detectionOrigin.Close()
+		universalDetection.Close()
+		detection.Close()
+		rollback()
+		return nil, fmt.Errorf("prepare new historical traffic provenance: %w", err)
+	}
+	newResponseTime, err := tx.PrepareContext(ctx, `INSERT INTO sample_history_response_time(import_id,source_id,bucket_start_unix,min_ms,max_ms,total_ms,rows) VALUES(?,?,?,?,?,?,?)`)
+	if err != nil {
+		newTrafficOrigin.Close()
+		responseTime.Close()
+		trafficOrigin.Close()
+		newSource.Close()
+		newTraffic.Close()
+		source.Close()
+		traffic.Close()
+		detectionOrigin.Close()
+		universalDetection.Close()
+		detection.Close()
+		rollback()
+		return nil, fmt.Errorf("prepare new historical response time provenance: %w", err)
+	}
+	return &HistoryBatch{tx: tx, importID: importID, detection: detection, universalDetection: universalDetection, detectionOrigin: detectionOrigin, traffic: traffic, source: source, newTraffic: newTraffic, newSource: newSource, trafficOrigin: trafficOrigin, responseTime: responseTime, newTrafficOrigin: newTrafficOrigin, newResponseTime: newResponseTime}, nil
 }
 
 func (batch *HistoryBatch) RecordDetection(ctx context.Context, detection engine.Detection, event request.Event) error {
@@ -700,8 +740,14 @@ func (batch *HistoryBatch) WriteTrafficSamples(ctx context.Context, samples []me
 		if _, err := batch.trafficOrigin.ExecContext(ctx, batch.importID, sample.SourceID, sample.BucketStartUnix, sample.IntervalSeconds, sample.Requests, sample.MatchedRequests, sample.ResponseBytes, sample.KnownResponseByteRows); err != nil {
 			return fmt.Errorf("write historical traffic provenance at %d: %w", sample.BucketStartUnix, err)
 		}
+		if _, err := batch.newTrafficOrigin.ExecContext(ctx, batch.importID, sample.SourceID, sample.BucketStartUnix, sample.IntervalSeconds, sample.Requests, sample.MatchedRequests, sample.ResponseBytes, sample.KnownResponseByteRows); err != nil {
+			return fmt.Errorf("write new historical traffic provenance at %d: %w", sample.BucketStartUnix, err)
+		}
 		if sample.ResponseTimeRows > 0 {
 			if _, err := batch.responseTime.ExecContext(ctx, batch.importID, sample.SourceID, sample.BucketStartUnix, sample.ResponseTimeMinMillis, sample.ResponseTimeMaxMillis, sample.ResponseTimeTotalMillis, sample.ResponseTimeRows); err != nil {
+				return err
+			}
+			if _, err := batch.newResponseTime.ExecContext(ctx, batch.importID, sample.SourceID, sample.BucketStartUnix, sample.ResponseTimeMinMillis, sample.ResponseTimeMaxMillis, sample.ResponseTimeTotalMillis, sample.ResponseTimeRows); err != nil {
 				return err
 			}
 		}
@@ -777,4 +823,6 @@ func (batch *HistoryBatch) closeStatements() {
 	_ = batch.newSource.Close()
 	_ = batch.trafficOrigin.Close()
 	_ = batch.responseTime.Close()
+	_ = batch.newTrafficOrigin.Close()
+	_ = batch.newResponseTime.Close()
 }

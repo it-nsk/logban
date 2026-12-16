@@ -23,7 +23,7 @@ type Store struct {
 	db *sql.DB
 }
 
-const currentSchemaVersion = 3
+const currentSchemaVersion = 4
 
 func Open(path string) (*Store, error) { return open(path, 5*time.Second) }
 
@@ -168,6 +168,7 @@ func (store *Store) createSchema(ctx context.Context) error {
 		`CREATE TABLE IF NOT EXISTS response_time_samples (source_id TEXT NOT NULL, bucket_start_unix INTEGER NOT NULL, min_ms INTEGER NOT NULL, max_ms INTEGER NOT NULL, total_ms INTEGER NOT NULL, rows INTEGER NOT NULL, PRIMARY KEY(source_id,bucket_start_unix))`,
 		`CREATE TABLE IF NOT EXISTS sample_response_time (source_id TEXT NOT NULL, bucket_start_unix INTEGER NOT NULL, min_ms INTEGER NOT NULL, max_ms INTEGER NOT NULL, total_ms INTEGER NOT NULL, rows INTEGER NOT NULL, PRIMARY KEY(source_id,bucket_start_unix))`,
 		`CREATE TABLE IF NOT EXISTS history_response_time_samples (import_id TEXT NOT NULL, source_id TEXT NOT NULL, bucket_start_unix INTEGER NOT NULL, min_ms INTEGER NOT NULL, max_ms INTEGER NOT NULL, total_ms INTEGER NOT NULL, rows INTEGER NOT NULL, PRIMARY KEY(import_id,source_id,bucket_start_unix))`,
+		`CREATE TABLE IF NOT EXISTS sample_history_response_time (import_id TEXT NOT NULL, source_id TEXT NOT NULL, bucket_start_unix INTEGER NOT NULL, min_ms INTEGER NOT NULL, max_ms INTEGER NOT NULL, total_ms INTEGER NOT NULL, rows INTEGER NOT NULL, PRIMARY KEY(import_id,source_id,bucket_start_unix))`,
 		`CREATE TABLE IF NOT EXISTS detections (
 			id INTEGER PRIMARY KEY,
 			log_source TEXT NOT NULL DEFAULT '',
@@ -281,6 +282,18 @@ func (store *Store) createSchema(ctx context.Context) error {
 			PRIMARY KEY (import_id, source_id, bucket_start_unix),
 			FOREIGN KEY (import_id) REFERENCES history_imports(id) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED
 		)`,
+		`CREATE TABLE IF NOT EXISTS sample_history_traffic (
+			import_id TEXT NOT NULL,
+			source_id TEXT NOT NULL,
+			bucket_start_unix INTEGER NOT NULL,
+			interval_seconds INTEGER NOT NULL CHECK (interval_seconds > 0),
+			requests INTEGER NOT NULL CHECK (requests >= 0),
+			matched_requests INTEGER NOT NULL CHECK (matched_requests >= 0 AND matched_requests <= requests),
+			response_bytes INTEGER NOT NULL CHECK (response_bytes >= 0),
+			known_response_byte_rows INTEGER NOT NULL CHECK (known_response_byte_rows >= 0 AND known_response_byte_rows <= requests),
+			PRIMARY KEY (import_id, source_id, bucket_start_unix),
+			FOREIGN KEY (import_id) REFERENCES history_imports(id) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED
+		)`,
 		// A historical result records facts about its input separately from any
 		// future claim over a shared-history period. This table is deliberately
 		// metadata only: no live traffic or detections are changed by it.
@@ -361,6 +374,7 @@ func (store *Store) createSchema(ctx context.Context) error {
 		`CREATE INDEX IF NOT EXISTS detections_grouping_time_idx ON detections(grouping_id, event_time_unix_ns)`,
 		`CREATE INDEX IF NOT EXISTS history_detection_provenance_import_idx ON history_detection_provenance(import_id)`,
 		`CREATE INDEX IF NOT EXISTS history_traffic_samples_period_idx ON history_traffic_samples(bucket_start_unix, import_id)`,
+		`CREATE INDEX IF NOT EXISTS sample_history_traffic_period_idx ON sample_history_traffic(bucket_start_unix, import_id)`,
 		`CREATE INDEX IF NOT EXISTS history_coverage_source_period_idx ON history_coverage(source_id, requested_from_unix_ns, requested_to_unix_ns)`,
 	} {
 		if _, err := store.db.ExecContext(ctx, statement); err != nil {
