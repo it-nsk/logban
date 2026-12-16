@@ -533,6 +533,10 @@ func TestYAML09ManualBlockRoutesToPreferredFirewallBackend(t *testing.T) {
 	if got := strings.Join(factoryOrder, ","); got != "iptables,nftables" {
 		t.Fatalf("backend factory order = %q, want deterministic iptables,nftables", got)
 	}
+	router, ok := blockAction.(action.Router)
+	if !ok || router.ByBackend["nftables"] != nftables || router.ByBackend["iptables"] != ipTables || router.BackendByRule["z-nftables"] != "nftables" || router.BackendByRule["a-iptables"] != "iptables" || router.BackendByRule["manual"] != "nftables" {
+		t.Fatalf("router backend index was not populated: %#v", blockAction)
+	}
 	store, err := storage.Open(filepath.Join(t.TempDir(), "manual.sqlite"))
 	if err != nil {
 		t.Fatal(err)

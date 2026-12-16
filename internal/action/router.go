@@ -4,14 +4,17 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"sort"
 )
 
 // Router selects the enforcement backend from the already validated rule ID.
 // It keeps blockmanager independent of concrete firewall implementations while
 // still allowing a hybrid policy to use more than one backend.
 type Router struct {
-	ByRule map[string]Action
-	All    []Action
+	ByRule        map[string]Action
+	All           []Action
+	ByBackend     map[string]Action
+	BackendByRule map[string]string
 }
 
 func (router Router) Apply(ctx context.Context, request BlockRequest) Result {
@@ -20,6 +23,63 @@ func (router Router) Apply(ctx context.Context, request BlockRequest) Result {
 		return Result{Status: StatusFailed, IP: request.IP, ExpiresAt: request.ExpiresAt, Err: fmt.Errorf("no block backend configured for rule %q", request.RuleID)}
 	}
 	return backend.Apply(ctx, request)
+}
+
+// ApplyBackend applies one request through an explicitly selected backend.
+// When a rule ID is present, the configured rule-to-backend mapping must agree
+// before any action is called.
+func (router Router) ApplyBackend(ctx context.Context, backendKey string, request BlockRequest) Result {
+	if err := request.Validate(); err != nil {
+		return Result{Status: StatusFailed, IP: request.IP, ExpiresAt: request.ExpiresAt, Err: err}
+	}
+	backend := router.ByBackend[backendKey]
+	if backendKey == "" || backend == nil {
+		return Result{Status: StatusFailed, IP: request.IP, ExpiresAt: request.ExpiresAt, Err: fmt.Errorf("no block backend configured for key %q", backendKey)}
+	}
+	if request.RuleID != "" {
+		configured, ok := router.BackendByRule[request.RuleID]
+		if !ok || configured != backendKey {
+			return Result{Status: StatusFailed, IP: request.IP, ExpiresAt: request.ExpiresAt, Err: fmt.Errorf("rule %q is not configured for backend %q", request.RuleID, backendKey)}
+		}
+	}
+	return backend.Apply(ctx, request)
+}
+
+// RemoveBackend removes one address from exactly the selected backend. It
+// fails closed when the key is unknown and never falls back to all backends.
+func (router Router) RemoveBackend(ctx context.Context, backendKey string, ip netip.Addr) Result {
+	if !ip.IsValid() {
+		return Result{Status: StatusFailed, IP: ip, Err: fmt.Errorf("remove IP is invalid")}
+	}
+	backend := router.ByBackend[backendKey]
+	if backendKey == "" || backend == nil {
+		return Result{Status: StatusFailed, IP: ip, Err: fmt.Errorf("no block backend configured for key %q", backendKey)}
+	}
+	return backend.Remove(ctx, ip)
+}
+
+// ReadManagedBlocksByBackend returns separate snapshots so identical IPs in
+// different firewall backends retain their provenance.
+func (router Router) ReadManagedBlocksByBackend(ctx context.Context) (map[string][]ManagedBlock, error) {
+	keys := make([]string, 0, len(router.ByBackend))
+	for key := range router.ByBackend {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	result := make(map[string][]ManagedBlock, len(keys))
+	for _, key := range keys {
+		backend := router.ByBackend[key]
+		reader, ok := backend.(ManagedBlockReader)
+		if !ok {
+			return nil, fmt.Errorf("backend %q cannot read managed firewall blocks", key)
+		}
+		blocks, err := reader.ReadManagedBlocks(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("read managed blocks from backend %q: %w", key, err)
+		}
+		result[key] = append([]ManagedBlock(nil), blocks...)
+	}
+	return result, nil
 }
 
 // Remove attempts every configured backend because an unblock request has only

@@ -567,6 +567,7 @@ func config09HasChallenge(cfg config.YAML09Config) bool {
 func buildUniversalFirewallAction(cfg config.YAML09Config, factory universalBackendFactory) (action.Action, []action.Action) {
 	byRule := make(map[string]action.Action)
 	byBackend := map[string]action.Action{}
+	backendByRule := make(map[string]string)
 	all := []action.Action{}
 	ruleIDs := make([]string, 0, len(cfg.Rules))
 	for ruleID := range cfg.Rules {
@@ -590,6 +591,7 @@ func buildUniversalFirewallAction(cfg config.YAML09Config, factory universalBack
 			all = append(all, backend)
 		}
 		byRule[ruleID] = backend
+		backendByRule[ruleID] = configured.Backend
 	}
 	if len(all) == 0 {
 		return action.DryRun{}, all
@@ -599,10 +601,12 @@ func buildUniversalFirewallAction(cfg config.YAML09Config, factory universalBack
 	// prefer nftables whenever any nftables action is configured.
 	if backend := byBackend["nftables"]; backend != nil {
 		byRule["manual"] = backend
+		backendByRule["manual"] = "nftables"
 	} else if backend := byBackend["iptables"]; backend != nil {
 		byRule["manual"] = backend
+		backendByRule["manual"] = "iptables"
 	}
-	return action.Router{ByRule: byRule, All: all}, all
+	return action.Router{ByRule: byRule, All: all, ByBackend: byBackend, BackendByRule: backendByRule}, all
 }
 
 func yaml09SoftBlockAdapter(cfg config.YAML09Config) config.Config {
