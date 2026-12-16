@@ -48,6 +48,15 @@ type UniversalSnapshotResult struct {
 	Detections int64
 	FirstEvent time.Time
 	LastEvent  time.Time
+	Inputs     []UniversalSnapshotFile
+}
+
+// UniversalSnapshotFile is a content fingerprint for one explicit input file.
+type UniversalSnapshotFile struct {
+	SourceID string `json:"source_id"`
+	Path     string `json:"path"`
+	Size     int64  `json:"size"`
+	SHA256   string `json:"sha256"`
 }
 
 // ReplayUniversalSnapshot analyzes all configured file sources together in a
@@ -176,11 +185,17 @@ func ReplayUniversalSnapshot(ctx context.Context, options UniversalSnapshotOptio
 	base := ImportOptions{Location: options.Location, SyslogYear: options.SyslogYear, SortMemoryBytes: options.SortMemoryBytes, MaxSortBytes: options.MaxSortBytes}
 	preview := PreviewOptions{MaxLineBytes: options.MaxLineBytes, MaxExpandedBytes: options.MaxExpandedBytes}
 	counts := ImportResult{Files: int64(len(files))}
-	chunks, _, err := buildUniversalSortChunks(ctx, files, nil, parsers, true, preview, base, sortDir, &counts)
+	chunks, manifests, err := buildUniversalSortChunks(ctx, files, nil, parsers, true, preview, base, sortDir, &counts)
 	result.Files, result.Lines, result.Parsed, result.Ignored, result.Malformed = counts.Files, counts.Lines, counts.Parsed, counts.Ignored, counts.Malformed
 	result.FirstEvent, result.LastEvent = counts.FirstEvent, counts.LastEvent
 	if err != nil {
 		return result, err
+	}
+	result.Inputs = make([]UniversalSnapshotFile, 0, len(manifests))
+	for index, manifest := range manifests {
+		result.Inputs = append(result.Inputs, UniversalSnapshotFile{
+			SourceID: files[index].sourceID, Path: manifest.Path, Size: manifest.Size, SHA256: manifest.SHA256,
+		})
 	}
 	processErr := mergeUniversalChunks(ctx, chunks, func(record universalSortRecord) error {
 		var event request.UniversalEvent

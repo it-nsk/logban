@@ -789,7 +789,7 @@ func (values *historySourceFileFlags) Set(value string) error {
 }
 
 func historyRewritePlanCommand(ctx context.Context, args []string, out io.Writer) error {
-	var configFile, tempDirectory, outputFormat string
+	var configFile, tempDirectory, outputFormat, artifactPath string
 	var sourceFiles historySourceFileFlags
 	flags := flag.NewFlagSet("history rewrite-plan", flag.ContinueOnError)
 	flags.SetOutput(out)
@@ -797,6 +797,7 @@ func historyRewritePlanCommand(ctx context.Context, args []string, out io.Writer
 	flags.Var(&sourceFiles, "source-file", "explicit input file as SOURCE=ABS_PATH; repeat for every file source")
 	flags.StringVar(&tempDirectory, "temp-directory", "", "existing directory for bounded external-sort chunks")
 	flags.StringVar(&outputFormat, "format", "json", "output format: json or text")
+	flags.StringVar(&artifactPath, "out", "", "atomically save a confirmation-bound rewrite plan artifact")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -827,6 +828,18 @@ func historyRewritePlanCommand(ctx context.Context, args []string, out io.Writer
 	for sourceID := range yamlConfig.Sources {
 		if len(manifest[sourceID]) == 0 {
 			return fmt.Errorf("--source-file is required for source %q", sourceID)
+		}
+	}
+	if artifactPath != "" {
+		if !filepath.IsAbs(artifactPath) {
+			return fmt.Errorf("--out must be an absolute path")
+		}
+		protectedPaths := []string{configFile, yamlConfig.System.Database}
+		for _, sourcePaths := range manifest {
+			protectedPaths = append(protectedPaths, sourcePaths...)
+		}
+		if err := validateRewritePlanOutput(artifactPath, protectedPaths); err != nil {
+			return err
 		}
 	}
 
@@ -869,6 +882,17 @@ func historyRewritePlanCommand(ctx context.Context, args []string, out io.Writer
 	if err != nil {
 		return fmt.Errorf("plan firewall rewrite: %w", err)
 	}
+	if artifactPath != "" {
+		artifact, err := history.NewUniversalRewritePlanArtifact(*yamlConfig, snapshot, current, plan)
+		if err != nil {
+			return err
+		}
+		if err := history.WriteUniversalRewritePlanArtifact(artifactPath, artifact); err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(out, "Plan saved: %s\n", artifact.PlanID)
+		return err
+	}
 	if outputFormat == "json" {
 		encoder := json.NewEncoder(out)
 		encoder.SetIndent("", "  ")
@@ -877,6 +901,56 @@ func historyRewritePlanCommand(ctx context.Context, args []string, out io.Writer
 	_, err = fmt.Fprintf(out, "Complete: %t\nRelease missing: %t\nAdd: %s\nKeep: %s\nRelease: %s\n",
 		plan.Complete, plan.ReleaseMissing, strings.Join(plan.AddFirewallIPs, ","), strings.Join(plan.KeepFirewallIPs, ","), strings.Join(plan.ReleaseFirewallIPs, ","))
 	return err
+}
+
+func validateRewritePlanOutput(output string, protected []string) error {
+	if _, err := os.Lstat(output); err == nil {
+		return fmt.Errorf("--out destination already exists; refusing to replace it")
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("inspect --out destination: %w", err)
+	}
+	conflict, err := rewritePlanOutputConflicts(output, protected)
+	if err != nil {
+		return fmt.Errorf("validate --out path: %w", err)
+	}
+	if conflict {
+		return fmt.Errorf("--out must not replace the config, configured database, or a snapshot input file")
+	}
+	return nil
+}
+
+func rewritePlanOutputConflicts(output string, protected []string) (bool, error) {
+	outputTarget, err := canonicalParentTarget(output)
+	if err != nil {
+		return false, err
+	}
+	for _, path := range protected {
+		protectedTarget, err := canonicalParentTarget(path)
+		if err != nil {
+			return false, err
+		}
+		if outputTarget == protectedTarget {
+			return true, nil
+		}
+		if resolved, err := filepath.EvalSymlinks(path); err == nil && outputTarget == filepath.Clean(resolved) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// canonicalParentTarget resolves directory aliases but deliberately leaves the
+// final component untouched because atomic rename replaces that path entry.
+func canonicalParentTarget(path string) (string, error) {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	parent, err := filepath.EvalSymlinks(filepath.Dir(absolute))
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(parent, filepath.Base(absolute)), nil
 }
 
 func historyCatalogCommand(ctx context.Context, args []string, out io.Writer) error {

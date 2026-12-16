@@ -2,6 +2,8 @@ package history
 
 import (
 	"net/netip"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -34,6 +36,29 @@ func TestPlanUniversalRewriteUnionsFirewallRulesAndIgnoresOtherActions(t *testin
 		!reflect.DeepEqual(plan.AddFirewallIPs, []string{"192.0.2.2"}) ||
 		!reflect.DeepEqual(plan.ReleaseFirewallIPs, []string{"192.0.2.3"}) {
 		t.Fatalf("unexpected firewall plan: %+v", plan)
+	}
+}
+
+func TestWriteUniversalRewritePlanArtifactNeverReplacesExistingPath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "existing-plan.json")
+	want := []byte("keep this file unchanged\n")
+	if err := os.WriteFile(path, want, 0640); err != nil {
+		t.Fatal(err)
+	}
+	artifact := UniversalRewritePlanArtifact{Version: universalRewritePlanVersion, PlanID: "test-plan-id"}
+	if err := WriteUniversalRewritePlanArtifact(path, artifact); err == nil {
+		t.Fatal("existing destination was replaced")
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(want) || info.Mode().Perm() != 0640 {
+		t.Fatalf("existing destination changed: contents=%q mode=%#o", got, info.Mode().Perm())
 	}
 }
 

@@ -52,6 +52,50 @@ func TestHistoryRewritePlanUnionsSourcesAndDoesNotReleaseWhenDisabled(t *testing
 	if !plan.Complete || plan.ReleaseMissing || strings.Join(plan.DesiredFirewallIPs, ",") != "192.0.2.1,192.0.2.2" || strings.Join(plan.KeepFirewallIPs, ",") != "192.0.2.1" || strings.Join(plan.AddFirewallIPs, ",") != "192.0.2.2" || len(plan.ReleaseFirewallIPs) != 0 {
 		t.Fatalf("plan = %+v", plan)
 	}
+	artifactPath := filepath.Join(root, "rewrite-plan.json")
+	var savedOutput bytes.Buffer
+	args := []string{"rewrite-plan", "--config", configPath, "--source-file", "alpha=" + alphaPath, "--source-file", "beta=" + betaPath, "--out", artifactPath}
+	if err := historyCommand(context.Background(), args, &savedOutput); err != nil {
+		t.Fatalf("save rewrite plan: %v\n%s", err, savedOutput.String())
+	}
+	if !strings.HasPrefix(savedOutput.String(), "Plan saved: ") {
+		t.Fatalf("save output = %q", savedOutput.String())
+	}
+	artifactJSON, err := os.ReadFile(artifactPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var artifact history.UniversalRewritePlanArtifact
+	if err := json.Unmarshal(artifactJSON, &artifact); err != nil {
+		t.Fatalf("decode plan artifact: %v", err)
+	}
+	if artifact.PlanID == "" || len(artifact.ConfigFingerprint) != 64 || len(artifact.SourceFingerprint) != 64 || len(artifact.CurrentLeaseFingerprint) != 64 || len(artifact.Inputs) != 2 || artifact.Plan.DesiredFirewallIPs[0] != "192.0.2.1" {
+		t.Fatalf("artifact = %+v", artifact)
+	}
+	if len(artifact.Inputs[0].SHA256) != 64 || len(artifact.Inputs[1].SHA256) != 64 {
+		t.Fatalf("input content hashes are missing: %+v", artifact.Inputs)
+	}
+	info, err := os.Stat(artifactPath)
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatalf("artifact permissions = %v err=%v", info, err)
+	}
+	var secondSavedOutput bytes.Buffer
+	secondArtifactPath := filepath.Join(root, "rewrite-plan-repeat.json")
+	secondArgs := append(append([]string(nil), args...), "--out", secondArtifactPath)
+	if err := historyCommand(context.Background(), secondArgs, &secondSavedOutput); err != nil {
+		t.Fatalf("repeat rewrite plan save: %v", err)
+	}
+	secondJSON, err := os.ReadFile(secondArtifactPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var secondArtifact history.UniversalRewritePlanArtifact
+	if err := json.Unmarshal(secondJSON, &secondArtifact); err != nil {
+		t.Fatal(err)
+	}
+	if secondArtifact.PlanID != artifact.PlanID {
+		t.Fatalf("identical inputs produced plan IDs %q and %q", artifact.PlanID, secondArtifact.PlanID)
+	}
 	reader, err := storage.OpenReader(databasePath)
 	if err != nil {
 		t.Fatal(err)
@@ -102,6 +146,88 @@ func TestHistoryRewritePlanMissingSourceAbortsWithoutSideEffects(t *testing.T) {
 	active, err := reader.ActiveBlocks(context.Background(), time.Now(), 10)
 	if err != nil || len(active) != 1 || active[0].IP != netip.MustParseAddr("198.51.100.9") {
 		t.Fatalf("active after aborted plan=%+v err=%v", active, err)
+	}
+}
+
+func TestHistoryRewritePlanOutRejectsAliasedProtectedPath(t *testing.T) {
+	root := t.TempDir()
+	alphaPath, betaPath := filepath.Join(root, "alpha.log"), filepath.Join(root, "beta.log")
+	for _, path := range []string{alphaPath, betaPath} {
+		if err := os.WriteFile(path, []byte("2024-01-01T00:00:02Z 192.0.2.1 /hit\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	databasePath := filepath.Join(root, "state.sqlite")
+	store, err := storage.Open(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	configPath := writeRewritePlanConfig(t, root, databasePath)
+	aliasDir := filepath.Join(root, "alias")
+	if err := os.Symlink(root, aliasDir); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	aliasedOutput := filepath.Join(aliasDir, filepath.Base(configPath))
+	var output bytes.Buffer
+	err = historyCommand(context.Background(), []string{"rewrite-plan", "--config", configPath, "--source-file", "alpha=" + alphaPath, "--source-file", "beta=" + betaPath, "--out", aliasedOutput}, &output)
+	if err == nil || (!strings.Contains(err.Error(), "must not replace") && !strings.Contains(err.Error(), "destination already exists")) {
+		t.Fatalf("aliased --out error=%v output=%q", err, output.String())
+	}
+	if _, err := os.Stat(configPath); err != nil {
+		t.Fatalf("protected config was changed: %v", err)
+	}
+}
+
+func TestHistoryRewritePlanOutRefusesExistingDestinationBeforeReplay(t *testing.T) {
+	root := t.TempDir()
+	databasePath := filepath.Join(root, "state.sqlite")
+	configPath := writeRewritePlanConfig(t, root, databasePath)
+	outputPath := filepath.Join(root, "existing-plan.json")
+	want := []byte("preserve me\n")
+	if err := os.WriteFile(outputPath, want, 0640); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	err := historyCommand(context.Background(), []string{"rewrite-plan", "--config", configPath,
+		"--source-file", "alpha=" + filepath.Join(root, "missing-alpha.log"),
+		"--source-file", "beta=" + filepath.Join(root, "missing-beta.log"), "--out", outputPath}, &output)
+	if err == nil || !strings.Contains(err.Error(), "destination already exists") {
+		t.Fatalf("existing destination error=%v output=%q", err, output.String())
+	}
+	got, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(outputPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(want) || info.Mode().Perm() != 0640 {
+		t.Fatalf("existing destination changed: contents=%q mode=%#o", got, info.Mode().Perm())
+	}
+}
+
+func TestHistoryRewritePlanOutRefusesDanglingSymlink(t *testing.T) {
+	root := t.TempDir()
+	databasePath := filepath.Join(root, "state.sqlite")
+	configPath := writeRewritePlanConfig(t, root, databasePath)
+	outputPath := filepath.Join(root, "dangling-plan-link")
+	if err := os.Symlink(filepath.Join(root, "missing-target"), outputPath); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	var output bytes.Buffer
+	err := historyCommand(context.Background(), []string{"rewrite-plan", "--config", configPath,
+		"--source-file", "alpha=" + filepath.Join(root, "missing-alpha.log"),
+		"--source-file", "beta=" + filepath.Join(root, "missing-beta.log"), "--out", outputPath}, &output)
+	if err == nil || !strings.Contains(err.Error(), "destination already exists") {
+		t.Fatalf("dangling symlink error=%v output=%q", err, output.String())
+	}
+	info, err := os.Lstat(outputPath)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("existing symlink changed: info=%v err=%v", info, err)
 	}
 }
 
