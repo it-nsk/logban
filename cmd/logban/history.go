@@ -666,12 +666,24 @@ func historyPublishCommand(ctx context.Context, args []string, out io.Writer) er
 	if flags.NArg() != 0 || resultPath == "" || confirmImport == "" {
 		return fmt.Errorf("usage: logban history publish --config FILE --database FILE --confirm-import ID")
 	}
-	cfg, err := config.Load(configPath)
+	cfg, yamlConfig, err := loadHistoryImportConfig(configPath)
 	if err != nil {
 		return err
 	}
-	result, err := history.PublishToDatabase(ctx, resultPath, cfg.DatabasePath, confirmImport)
+	databasePath := cfg.DatabasePath
+	if yamlConfig != nil {
+		databasePath = yamlConfig.System.Database
+	}
+	result, err := history.PublishToDatabase(ctx, resultPath, databasePath, confirmImport)
 	if err != nil {
+		return err
+	}
+	if yamlConfig != nil {
+		if result.AlreadyPublished {
+			_, err = fmt.Fprintf(out, "Already published: import=%s; YAML action-policy records were not written.\n", result.Entry.ImportID)
+			return err
+		}
+		_, err = fmt.Fprintf(out, "Published historical result: import=%s source=%s period=[%s, %s) traffic samples=%d detections=%d; YAML action-policy records were not written.\n", result.Entry.ImportID, result.Entry.SourceID, formatHistoryTime(result.Entry.From), formatHistoryTime(result.Entry.To), result.TrafficSamples, result.Detections)
 		return err
 	}
 	count, observeErr := recordHistoricalObservations(ctx, cfg, result.Entry.ImportID)
@@ -706,21 +718,40 @@ func historyRewriteRuleCommand(ctx context.Context, args []string, out io.Writer
 	if err != nil {
 		return err
 	}
-	cfg, err := config.Load(configPath)
+	cfg, yamlConfig, err := loadHistoryImportConfig(configPath)
 	if err != nil {
 		return err
 	}
 	sourceID := ""
-	for _, rule := range cfg.Engine.Rules {
-		if rule.ID == ruleID {
-			sourceID = rule.LogSource
-			break
+	if yamlConfig != nil {
+		rule, exists := yamlConfig.Rules[ruleID]
+		if !exists {
+			return fmt.Errorf("configured rule %q not found", ruleID)
+		}
+		parts := strings.SplitN(rule.Event, ".", 2)
+		if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+			return fmt.Errorf("configured rule %q has invalid event reference %q", ruleID, rule.Event)
+		}
+		sourceID = parts[0]
+		if _, exists := yamlConfig.Sources[sourceID]; !exists {
+			return fmt.Errorf("configured rule %q references unknown source %q", ruleID, sourceID)
+		}
+	} else {
+		for _, rule := range cfg.Engine.Rules {
+			if rule.ID == ruleID {
+				sourceID = rule.LogSource
+				break
+			}
 		}
 	}
 	if sourceID == "" {
 		return fmt.Errorf("configured rule %q not found", ruleID)
 	}
-	store, err := storage.OpenHistoricalPublisher(cfg.DatabasePath)
+	databasePath := cfg.DatabasePath
+	if yamlConfig != nil {
+		databasePath = yamlConfig.System.Database
+	}
+	store, err := storage.OpenHistoricalPublisher(databasePath)
 	if err != nil {
 		return err
 	}
@@ -728,6 +759,10 @@ func historyRewriteRuleCommand(ctx context.Context, args []string, out io.Writer
 	count, err := store.RewriteHistoricalRule(ctx, resultPath, importID, sourceID, ruleID, from, to)
 	if err != nil {
 		return fmt.Errorf("rewrite historical rule: %w", err)
+	}
+	if yamlConfig != nil {
+		_, err = fmt.Fprintf(out, "Rewrote historical detections: rule=%s source=%s period=[%s, %s) detections=%d; YAML action-policy records were not written.\n", ruleID, sourceID, formatHistoryTime(from), formatHistoryTime(to), count)
+		return err
 	}
 	if err := store.DeleteHistoricalObservations(ctx, importID, ruleID, from, to); err != nil {
 		return err

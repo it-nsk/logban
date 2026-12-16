@@ -569,6 +569,164 @@ func TestHistoryRunUsesYAML09UniversalImportAndPublishes(t *testing.T) {
 	}
 }
 
+func TestHistoryPublishCommandUsesYAML09WithoutLegacyObservations(t *testing.T) {
+	root := t.TempDir()
+	logs := filepath.Join(root, "logs")
+	if err := os.Mkdir(logs, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(logs, "access.log"), []byte(strings.Join([]string{
+		"2024-01-01T00:00:01Z 192.0.2.9 /login",
+		"2024-01-01T00:00:02Z 192.0.2.9 /login",
+	}, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	liveDB := filepath.Join(root, "live.sqlite")
+	configFile := writeHistoryRunYAMLConfig(t, root, liveDB)
+	resultPath := filepath.Join(root, "isolated.sqlite")
+	var importOutput bytes.Buffer
+	if err := executeCommand(context.Background(), []string{
+		"history", "import", "--config", configFile, "--source", "web", "--directory", logs,
+		"--name-regex", `^access\.log$`, "--output", resultPath, "--temp-directory", root,
+	}, slog.Default(), &importOutput); err != nil {
+		t.Fatalf("YAML history import: %v\n%s", err, importOutput.String())
+	}
+	resultDB, err := sql.Open("sqlite3", resultPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var importID string
+	if err := resultDB.QueryRow(`SELECT id FROM history_imports`).Scan(&importID); err != nil {
+		resultDB.Close()
+		t.Fatal(err)
+	}
+	if err := resultDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	args := []string{"history", "publish", "--config", configFile, "--database", resultPath, "--confirm-import", importID}
+	if err := executeCommand(context.Background(), args, slog.Default(), &output); err != nil {
+		t.Fatalf("YAML history publish: %v\n%s", err, output.String())
+	}
+	if !strings.Contains(output.String(), "YAML action-policy records were not written") {
+		t.Fatalf("publish output does not explain YAML action behavior: %s", output.String())
+	}
+	live, err := sql.Open("sqlite3", liveDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer live.Close()
+	var detections, blocks int
+	if err := live.QueryRow(`SELECT COUNT(*) FROM detections WHERE source_id='web' AND event_id='access'`).Scan(&detections); err != nil {
+		t.Fatal(err)
+	}
+	if err := live.QueryRow(`SELECT COUNT(*) FROM block_history`).Scan(&blocks); err != nil {
+		t.Fatal(err)
+	}
+	if detections != 1 || blocks != 0 {
+		t.Fatalf("published YAML detections=%d block-history rows=%d; want 1/0", detections, blocks)
+	}
+}
+
+func TestHistoryRewriteRuleCommandUsesYAML09RuleEventAndNoLegacyActions(t *testing.T) {
+	root := t.TempDir()
+	logs := filepath.Join(root, "logs")
+	if err := os.Mkdir(logs, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(logs, "access.log"), []byte(strings.Join([]string{
+		"2024-01-01T00:00:01Z 192.0.2.9 /login",
+		"2024-01-01T00:00:02Z 192.0.2.9 /login",
+	}, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	liveDB := filepath.Join(root, "live.sqlite")
+	configFile := writeHistoryRunYAMLConfig(t, root, liveDB)
+	var runOutput bytes.Buffer
+	if err := executeCommand(context.Background(), []string{
+		"history", "run", "--config", configFile, "--source", "web", "--directory", logs,
+		"--name-regex", `^access\.log$`, "--work-directory", root,
+	}, slog.Default(), &runOutput); err != nil {
+		t.Fatalf("initial YAML history run: %v\n%s", err, runOutput.String())
+	}
+	contents, err := os.ReadFile(configFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updatedConfig := filepath.Join(root, "updated.yaml")
+	if err := os.WriteFile(updatedConfig, []byte(strings.Replace(string(contents), "threshold: 2", "threshold: 1", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	resultPath := filepath.Join(root, "replacement.sqlite")
+	var importOutput bytes.Buffer
+	if err := executeCommand(context.Background(), []string{
+		"history", "import", "--config", updatedConfig, "--source", "web", "--directory", logs,
+		"--name-regex", `^access\.log$`, "--output", resultPath, "--temp-directory", root,
+	}, slog.Default(), &importOutput); err != nil {
+		t.Fatalf("replacement YAML history import: %v\n%s", err, importOutput.String())
+	}
+	resultDB, err := sql.Open("sqlite3", resultPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var importID string
+	if err := resultDB.QueryRow(`SELECT id FROM history_imports`).Scan(&importID); err != nil {
+		resultDB.Close()
+		t.Fatal(err)
+	}
+	if err := resultDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var rewriteOutput bytes.Buffer
+	from, to := "2024-01-01T00:00:00Z", "2024-01-01T00:00:10Z"
+	if err := executeCommand(context.Background(), []string{
+		"history", "rewrite-rule", "--config", updatedConfig, "--database", resultPath,
+		"--confirm-import", importID, "--rule", "login", "--from", from, "--to", to,
+	}, slog.Default(), &rewriteOutput); err != nil {
+		t.Fatalf("YAML history rewrite-rule: %v\n%s", err, rewriteOutput.String())
+	}
+	if !strings.Contains(rewriteOutput.String(), "source=web") || !strings.Contains(rewriteOutput.String(), "YAML action-policy records were not written") {
+		t.Fatalf("rewrite output does not describe YAML semantics: %s", rewriteOutput.String())
+	}
+	live, err := sql.Open("sqlite3", liveDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer live.Close()
+	var detections, blocks int
+	if err := live.QueryRow(`SELECT COUNT(*) FROM detections WHERE source_id='web' AND rule_id='login'`).Scan(&detections); err != nil {
+		t.Fatal(err)
+	}
+	if err := live.QueryRow(`SELECT COUNT(*) FROM block_history`).Scan(&blocks); err != nil {
+		t.Fatal(err)
+	}
+	if detections != 2 || blocks != 0 {
+		t.Fatalf("rewritten YAML detections=%d block-history rows=%d; want 2/0", detections, blocks)
+	}
+}
+
+func TestYAMLHistoryPublishAndRewriteRejectEmptyOrMissingRuleConfig(t *testing.T) {
+	root := t.TempDir()
+	emptyConfig := filepath.Join(root, "empty.yaml")
+	if err := os.WriteFile(emptyConfig, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"history", "publish", "--config", emptyConfig, "--database", filepath.Join(root, "result.sqlite"), "--confirm-import", "import"},
+		{"history", "rewrite-rule", "--config", emptyConfig, "--database", filepath.Join(root, "result.sqlite"), "--confirm-import", "import", "--rule", "missing", "--from", "2024-01-01T00:00:00Z", "--to", "2024-01-02T00:00:00Z"},
+	} {
+		if err := executeCommand(context.Background(), args, slog.Default(), &bytes.Buffer{}); err == nil {
+			t.Fatalf("empty YAML configuration was accepted for %v", args[:2])
+		}
+	}
+	validConfig := writeHistoryRunYAMLConfig(t, root, filepath.Join(root, "live.sqlite"))
+	args := []string{"history", "rewrite-rule", "--config", validConfig, "--database", filepath.Join(root, "result.sqlite"), "--confirm-import", "import", "--rule", "missing", "--from", "2024-01-01T00:00:00Z", "--to", "2024-01-02T00:00:00Z"}
+	err := executeCommand(context.Background(), args, slog.Default(), &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), `configured rule "missing" not found`) {
+		t.Fatalf("missing YAML rule error = %v", err)
+	}
+}
+
 func TestHistoryRunRejectsUnsupportedYAML09Modes(t *testing.T) {
 	root := t.TempDir()
 	liveDB := filepath.Join(root, "live.sqlite")
