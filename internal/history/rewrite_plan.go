@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
+	"time"
 
 	"github.com/it-nsk/logban/internal/config"
 	"github.com/it-nsk/logban/internal/engine"
@@ -172,6 +174,142 @@ func WriteUniversalRewritePlanArtifact(path string, artifact UniversalRewritePla
 func sha256Hex(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
+}
+
+// HistoricalFirewallLease is a final, still-unexpired target for the
+// IP-keyed firewall lease table. Rule/backend attribution follows the first
+// action that became active for an IP, matching live first-active behavior.
+type HistoricalFirewallLease struct {
+	IP        netip.Addr `json:"ip"`
+	RuleID    string     `json:"rule_id"`
+	ActionID  string     `json:"action_id"`
+	Backend   string     `json:"backend"`
+	SourceID  string     `json:"source_id"`
+	StartedAt time.Time  `json:"started_at"`
+	ExpiresAt time.Time  `json:"expires_at"`
+}
+
+// HistoricalChallengeLease targets the separate soft-block decision table.
+// Challenge leases never collide with firewall leases for the same IP.
+type HistoricalChallengeLease struct {
+	SiteID    string     `json:"site_id"`
+	RuleID    string     `json:"rule_id"`
+	SourceID  string     `json:"source_id"`
+	IP        netip.Addr `json:"ip"`
+	CreatedAt time.Time  `json:"created_at"`
+	ExpiresAt time.Time  `json:"expires_at"`
+}
+
+type HistoricalLeaseProjection struct {
+	Firewall   []HistoricalFirewallLease  `json:"firewall"`
+	Challenges []HistoricalChallengeLease `json:"challenges"`
+}
+
+type historicalChallengeKey struct {
+	siteID, ruleID string
+	ip             netip.Addr
+}
+
+// ProjectUniversalHistoricalLeases replays sorted threshold detections using
+// historical event-time expiry, while preserving the live managers' first-
+// active rule for overlapping detections. It is pure and does not call storage
+// or action managers. Progressive firewall durations fail closed until their
+// strike history is modeled in event time.
+func ProjectUniversalHistoricalLeases(detections []engine.UniversalDetection, cfg config.YAML09Config, now time.Time) (HistoricalLeaseProjection, error) {
+	firewall := make(map[netip.Addr]HistoricalFirewallLease)
+	challenges := make(map[historicalChallengeKey]HistoricalChallengeLease)
+	sourceSite := make(map[string]string)
+	if cfg.SoftBlock != nil {
+		for siteID, site := range cfg.SoftBlock.Sites {
+			for _, sourceID := range site.LogSources {
+				if previous, exists := sourceSite[sourceID]; exists && previous != siteID {
+					return HistoricalLeaseProjection{}, fmt.Errorf("source %q belongs to multiple challenge sites", sourceID)
+				}
+				sourceSite[sourceID] = siteID
+			}
+		}
+	}
+	var previousEvent time.Time
+	for index, detection := range detections {
+		if detection.EventTimestamp.IsZero() {
+			return HistoricalLeaseProjection{}, fmt.Errorf("detection[%d] has no event timestamp", index)
+		}
+		if !previousEvent.IsZero() && detection.EventTimestamp.Before(previousEvent) {
+			return HistoricalLeaseProjection{}, fmt.Errorf("detections are not sorted by event timestamp at index %d", index)
+		}
+		previousEvent = detection.EventTimestamp
+		if detection.ActionType == "void" {
+			continue
+		}
+		if detection.ActionType != "firewall" && detection.ActionType != "challenge" {
+			return HistoricalLeaseProjection{}, fmt.Errorf("detection[%d] has unsupported action type %q", index, detection.ActionType)
+		}
+		if !detection.GroupIP.IsValid() || detection.GroupIP.Zone() != "" {
+			continue
+		}
+		ip := detection.GroupIP.Unmap()
+		var challengeKey historicalChallengeKey
+		if detection.ActionType == "firewall" {
+			if current, exists := firewall[ip]; exists && current.ExpiresAt.After(detection.EventTimestamp) {
+				continue
+			}
+		} else {
+			siteID := sourceSite[detection.SourceID]
+			if siteID == "" {
+				continue
+			}
+			challengeKey = historicalChallengeKey{siteID: siteID, ruleID: detection.RuleID, ip: ip}
+			if current, exists := challenges[challengeKey]; exists && current.ExpiresAt.After(detection.EventTimestamp) {
+				if current.SourceID != detection.SourceID {
+					return HistoricalLeaseProjection{}, fmt.Errorf("active challenge key site=%q rule=%q ip=%s has conflicting source IDs %q and %q", siteID, detection.RuleID, ip, current.SourceID, detection.SourceID)
+				}
+				continue
+			}
+		}
+		if detection.RepeatBlockMultiplier > 1 {
+			return HistoricalLeaseProjection{}, fmt.Errorf("rule %q uses progressive block duration, which is not modeled in event-time history", detection.RuleID)
+		}
+		expires := time.Time{}
+		if detection.BlockPermanent {
+			expires = time.Date(9999, time.December, 31, 23, 59, 59, 0, time.UTC)
+		} else {
+			if detection.BlockDuration <= 0 {
+				return HistoricalLeaseProjection{}, fmt.Errorf("rule %q has no positive lease duration", detection.RuleID)
+			}
+			expires = detection.EventTimestamp.Add(detection.BlockDuration)
+		}
+		if detection.ActionType == "firewall" {
+			firewall[ip] = HistoricalFirewallLease{
+				IP: ip, RuleID: detection.RuleID, ActionID: detection.Action, Backend: detection.ActionBackend,
+				SourceID: detection.SourceID, StartedAt: detection.EventTimestamp, ExpiresAt: expires,
+			}
+			continue
+		}
+		challenges[challengeKey] = HistoricalChallengeLease{SiteID: challengeKey.siteID, RuleID: detection.RuleID, SourceID: detection.SourceID, IP: ip, CreatedAt: detection.EventTimestamp, ExpiresAt: expires}
+	}
+	projection := HistoricalLeaseProjection{Firewall: []HistoricalFirewallLease{}, Challenges: []HistoricalChallengeLease{}}
+	for _, lease := range firewall {
+		if lease.ExpiresAt.After(now) {
+			projection.Firewall = append(projection.Firewall, lease)
+		}
+	}
+	for _, lease := range challenges {
+		if lease.ExpiresAt.After(now) {
+			projection.Challenges = append(projection.Challenges, lease)
+		}
+	}
+	sort.Slice(projection.Firewall, func(i, j int) bool { return projection.Firewall[i].IP.Compare(projection.Firewall[j].IP) < 0 })
+	sort.Slice(projection.Challenges, func(i, j int) bool {
+		a, b := projection.Challenges[i], projection.Challenges[j]
+		if a.SiteID != b.SiteID {
+			return a.SiteID < b.SiteID
+		}
+		if a.RuleID != b.RuleID {
+			return a.RuleID < b.RuleID
+		}
+		return strings.Compare(a.IP.String(), b.IP.String()) < 0
+	})
+	return projection, nil
 }
 
 // UniversalRewritePlan is a dry-run comparison of firewall IP membership.

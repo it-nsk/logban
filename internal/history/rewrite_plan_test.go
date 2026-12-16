@@ -5,9 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/it-nsk/logban/internal/config"
 	"github.com/it-nsk/logban/internal/engine"
 	"github.com/it-nsk/logban/internal/storage"
 )
@@ -36,6 +38,83 @@ func TestPlanUniversalRewriteUnionsFirewallRulesAndIgnoresOtherActions(t *testin
 		!reflect.DeepEqual(plan.AddFirewallIPs, []string{"192.0.2.2"}) ||
 		!reflect.DeepEqual(plan.ReleaseFirewallIPs, []string{"192.0.2.3"}) {
 		t.Fatalf("unexpected firewall plan: %+v", plan)
+	}
+}
+
+func TestProjectUniversalHistoricalLeasesUsesEventTimeAndSeparateScopes(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	old := now.Add(-2 * time.Hour)
+	ip := netip.MustParseAddr("192.0.2.10")
+	config09 := config.YAML09Config{SoftBlock: &config.YAML09SoftBlock{Sites: map[string]config.YAML09Site{
+		"main": {LogSources: []string{"web"}},
+	}}}
+	detections := []engine.UniversalDetection{
+		{RuleID: "old", Action: "fw-old", ActionType: "firewall", ActionBackend: "nftables", SourceID: "web", GroupIP: ip, EventTimestamp: old, BlockDuration: time.Hour},
+		{RuleID: "expired-only", Action: "fw-old", ActionType: "firewall", ActionBackend: "nftables", SourceID: "web", GroupIP: netip.MustParseAddr("192.0.2.11"), EventTimestamp: old, BlockDuration: time.Hour},
+		{RuleID: "first", Action: "fw-first", ActionType: "firewall", ActionBackend: "nftables", SourceID: "web", GroupIP: ip, EventTimestamp: now.Add(-30 * time.Minute), BlockDuration: 2 * time.Hour},
+		{RuleID: "second", Action: "fw-second", ActionType: "firewall", ActionBackend: "iptables", SourceID: "other", GroupIP: ip, EventTimestamp: now.Add(-20 * time.Minute), BlockDuration: 4 * time.Hour},
+		{RuleID: "challenge-rule", Action: "challenge", ActionType: "challenge", SourceID: "web", GroupIP: ip, EventTimestamp: now.Add(-10 * time.Minute), BlockDuration: 30 * time.Minute},
+		{RuleID: "challenge-rule", Action: "challenge", ActionType: "challenge", SourceID: "web", GroupIP: ip, EventTimestamp: now.Add(-5 * time.Minute), BlockDuration: 2 * time.Hour},
+		{RuleID: "void-rule", Action: "observe", ActionType: "void", SourceID: "web", GroupIP: ip, EventTimestamp: now.Add(-4 * time.Minute)},
+		{RuleID: "bad", ActionType: "firewall", GroupIP: netip.Addr{}, EventTimestamp: now.Add(-time.Minute), BlockDuration: time.Hour},
+		{RuleID: "zoned", ActionType: "firewall", GroupIP: netip.MustParseAddr("fe80::1%eth0"), EventTimestamp: now, BlockDuration: time.Hour},
+	}
+	projection, err := ProjectUniversalHistoricalLeases(detections, config09, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(projection.Firewall) != 1 {
+		t.Fatalf("firewall projection = %+v", projection.Firewall)
+	}
+	firewall := projection.Firewall[0]
+	wantStarted := now.Add(-30 * time.Minute)
+	if firewall.IP != ip || firewall.RuleID != "first" || firewall.Backend != "nftables" || !firewall.StartedAt.Equal(wantStarted) || !firewall.ExpiresAt.Equal(wantStarted.Add(2*time.Hour)) {
+		t.Fatalf("firewall lease did not preserve first-active/event-time policy: %+v", firewall)
+	}
+	if len(projection.Challenges) != 1 {
+		t.Fatalf("challenge projection = %+v", projection.Challenges)
+	}
+	challenge := projection.Challenges[0]
+	if challenge.SiteID != "main" || challenge.RuleID != "challenge-rule" || challenge.SourceID != "web" || challenge.IP != ip || !challenge.CreatedAt.Equal(now.Add(-10*time.Minute)) || !challenge.ExpiresAt.Equal(now.Add(20*time.Minute)) {
+		t.Fatalf("challenge scope/expiry = %+v", challenge)
+	}
+}
+
+func TestProjectUniversalHistoricalLeasesPermanentAndProgressivePolicy(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	permanent := engine.UniversalDetection{RuleID: "permanent", ActionType: "firewall", ActionBackend: "nftables", GroupIP: netip.MustParseAddr("192.0.2.1"), EventTimestamp: now.Add(-time.Minute), BlockPermanent: true}
+	projection, err := ProjectUniversalHistoricalLeases([]engine.UniversalDetection{permanent}, config.YAML09Config{}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPermanent := time.Date(9999, time.December, 31, 23, 59, 59, 0, time.UTC)
+	if len(projection.Firewall) != 1 || !projection.Firewall[0].ExpiresAt.Equal(wantPermanent) {
+		t.Fatalf("permanent projection = %+v", projection.Firewall)
+	}
+	permanent.RepeatBlockMultiplier = 2
+	if _, err := ProjectUniversalHistoricalLeases([]engine.UniversalDetection{permanent}, config.YAML09Config{}, now); err == nil || !strings.Contains(err.Error(), "progressive block duration") {
+		t.Fatalf("progressive policy error = %v", err)
+	}
+}
+
+func TestProjectUniversalHistoricalChallengeUsesDatabaseKeyAndSourceAttribution(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	ip := netip.MustParseAddr("192.0.2.55")
+	cfg := config.YAML09Config{SoftBlock: &config.YAML09SoftBlock{Sites: map[string]config.YAML09Site{
+		"main": {LogSources: []string{"web", "journal"}},
+	}}}
+	first := engine.UniversalDetection{RuleID: "challenge-rule", ActionType: "challenge", SourceID: "web", GroupIP: ip, EventTimestamp: now.Add(-10 * time.Minute), BlockDuration: 30 * time.Minute}
+	conflict := engine.UniversalDetection{RuleID: "challenge-rule", ActionType: "challenge", SourceID: "journal", GroupIP: ip, EventTimestamp: now.Add(-5 * time.Minute), BlockDuration: time.Hour}
+	if _, err := ProjectUniversalHistoricalLeases([]engine.UniversalDetection{first, conflict}, cfg, now); err == nil || !strings.Contains(err.Error(), "conflicting source IDs") {
+		t.Fatalf("active key source conflict error = %v", err)
+	}
+	first.BlockDuration = time.Minute
+	projection, err := ProjectUniversalHistoricalLeases([]engine.UniversalDetection{first, conflict}, cfg, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(projection.Challenges) != 1 || projection.Challenges[0].SourceID != "journal" || !projection.Challenges[0].CreatedAt.Equal(conflict.EventTimestamp) {
+		t.Fatalf("expired challenge key was not replaced: %+v", projection.Challenges)
 	}
 }
 
