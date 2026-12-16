@@ -73,6 +73,10 @@ func TestRouterBackendScopedOperationsFailClosedOnUnknownOrMismatchedKey(t *test
 	if result := router.ApplyBackend(context.Background(), "iptables", request); result.Status != StatusFailed || result.Err == nil {
 		t.Fatalf("rule/backend mismatch apply = %+v", result)
 	}
+	router.ByRule["rule-a"] = other // Make the action mapping itself inconsistent too.
+	if result := router.ApplyBackend(context.Background(), "nftables", request); result.Status != StatusFailed || result.Err == nil {
+		t.Fatalf("inconsistent rule action mapping = %+v", result)
+	}
 	if result := router.RemoveBackend(context.Background(), "missing", request.IP); result.Status != StatusFailed || result.Err == nil {
 		t.Fatalf("unknown backend remove = %+v", result)
 	}

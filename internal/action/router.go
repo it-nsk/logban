@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"reflect"
 	"sort"
 )
 
@@ -37,12 +38,31 @@ func (router Router) ApplyBackend(ctx context.Context, backendKey string, reques
 		return Result{Status: StatusFailed, IP: request.IP, ExpiresAt: request.ExpiresAt, Err: fmt.Errorf("no block backend configured for key %q", backendKey)}
 	}
 	if request.RuleID != "" {
-		configured, ok := router.BackendByRule[request.RuleID]
-		if !ok || configured != backendKey {
-			return Result{Status: StatusFailed, IP: request.IP, ExpiresAt: request.ExpiresAt, Err: fmt.Errorf("rule %q is not configured for backend %q", request.RuleID, backendKey)}
+		if err := router.ValidateBackendForRule(request.RuleID, backendKey); err != nil {
+			return Result{Status: StatusFailed, IP: request.IP, ExpiresAt: request.ExpiresAt, Err: err}
 		}
 	}
 	return backend.Apply(ctx, request)
+}
+
+func (router Router) ValidateBackendForRule(ruleID, backendKey string) error {
+	backend := router.ByBackend[backendKey]
+	configured, ok := router.BackendByRule[ruleID]
+	if backendKey == "" || backend == nil || !ok || configured != backendKey || !sameAction(router.ByRule[ruleID], backend) {
+		return fmt.Errorf("rule %q is not configured for backend %q", ruleID, backendKey)
+	}
+	return nil
+}
+
+func sameAction(left, right Action) bool {
+	if left == nil || right == nil {
+		return false
+	}
+	leftValue, rightValue := reflect.ValueOf(left), reflect.ValueOf(right)
+	if leftValue.Type() != rightValue.Type() {
+		return false
+	}
+	return leftValue.Type().Comparable() && leftValue.Interface() == rightValue.Interface()
 }
 
 // RemoveBackend removes one address from exactly the selected backend. It

@@ -367,6 +367,9 @@ func TestRunYAML09StartsReadOnlyConfigPreviewSocket(t *testing.T) {
 		<-done
 		t.Fatalf("YAML config preview socket unavailable: %v", previewErr)
 	}
+	if _, err := storage.AcquireDatabaseRuntimeLock(databasePath); err == nil {
+		t.Fatal("database runtime lock was available while app.Run was active")
+	}
 	threshold := 9
 	updated, err := client.SaveYAML09Rule(context.Background(), "site-soft", configservice.YAML09RuleUpdate{
 		Revision: preview.Revision,
@@ -389,6 +392,13 @@ func TestRunYAML09StartsReadOnlyConfigPreviewSocket(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("YAML run did not stop")
+	}
+	lock, err := storage.AcquireDatabaseRuntimeLock(databasePath)
+	if err != nil {
+		t.Fatalf("database runtime lock was not released after Run: %v", err)
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
 	}
 }
 

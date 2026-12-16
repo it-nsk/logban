@@ -181,6 +181,15 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) (runErr erro
 		blockAction = action.Router{ByRule: byRule, All: all}
 	}
 	analysisConfigID := engine.AnalysisConfigID(revisions)
+	runtimeLock, err := storage.AcquireDatabaseRuntimeLock(cfg.DatabasePath)
+	if err != nil {
+		return fmt.Errorf("lock database runtime: %w", err)
+	}
+	defer func() {
+		if err := runtimeLock.Close(); err != nil {
+			logger.Error("release database runtime lock", "error", err)
+		}
+	}()
 	database, err := storage.Open(cfg.DatabasePath)
 	if err != nil {
 		return fmt.Errorf("initialize SQLite storage: %w", err)

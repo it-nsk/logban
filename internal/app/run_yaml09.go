@@ -109,6 +109,15 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 	if err != nil {
 		return fmt.Errorf("initialize YAML 0.9 block policy: %w", err)
 	}
+	runtimeLock, err := storage.AcquireDatabaseRuntimeLock(config09.System.Database)
+	if err != nil {
+		return fmt.Errorf("lock database runtime: %w", err)
+	}
+	defer func() {
+		if err := runtimeLock.Close(); err != nil {
+			logger.Error("release database runtime lock", "error", err)
+		}
+	}()
 	database, err := storage.Open(config09.System.Database)
 	if err != nil {
 		return fmt.Errorf("initialize SQLite storage: %w", err)

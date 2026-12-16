@@ -65,6 +65,11 @@ func TestRunRoutesMultipleLogSourcesAndAppliesRuleWhitelist(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- Run(ctx, RunOptions{Config: configPath}, logger) }()
 	waitMessage(t, messages, "service started")
+	if _, err := storage.AcquireDatabaseRuntimeLock(databasePath); err == nil {
+		cancel()
+		<-done
+		t.Fatal("database runtime lock was available while legacy app.Run was active")
+	}
 
 	base := time.Now().UTC().Add(2 * time.Second)
 	webLines := []string{
@@ -105,6 +110,13 @@ func TestRunRoutesMultipleLogSourcesAndAppliesRuleWhitelist(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("app.Run did not stop after cancellation")
+	}
+	lock, err := storage.AcquireDatabaseRuntimeLock(databasePath)
+	if err != nil {
+		t.Fatalf("database runtime lock was not released after legacy Run: %v", err)
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
 	}
 
 	database, err := storage.OpenReader(databasePath)
