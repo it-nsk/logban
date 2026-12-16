@@ -11,6 +11,12 @@ import (
 // BuildUniversalEngine converts a validated YAML 0.9 config into the
 // standalone universal rule engine. It does not install or run the engine.
 func (config *YAML09Config) BuildUniversalEngine() (*engine.UniversalEngine, error) {
+	return config.BuildUniversalEngineWithOptions(engine.UniversalOptions{})
+}
+
+// BuildUniversalEngineWithOptions compiles the validated rules with runtime
+// clock options while keeping the YAML whitelist authoritative.
+func (config *YAML09Config) BuildUniversalEngineWithOptions(options engine.UniversalOptions) (*engine.UniversalEngine, error) {
 	if config == nil {
 		return nil, fmt.Errorf("YAML 0.9 config is nil")
 	}
@@ -55,5 +61,6 @@ func (config *YAML09Config) BuildUniversalEngine() (*engine.UniversalEngine, err
 			RepeatBlockMultiplier: configured.RepeatBlockMultiplier, RepeatBlockMaxDuration: configured.RepeatBlockMaxDuration,
 		})
 	}
-	return engine.NewUniversalEngine(rules, engine.UniversalOptions{Whitelist: append([]string(nil), config.System.Whitelist...)})
+	options.Whitelist = append(append([]string(nil), config.System.Whitelist...), options.Whitelist...)
+	return engine.NewUniversalEngine(rules, options)
 }

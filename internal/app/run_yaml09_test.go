@@ -1,0 +1,427 @@
+package app
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"log/slog"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/it-nsk/logban/internal/action"
+	"github.com/it-nsk/logban/internal/blockmanager"
+	"github.com/it-nsk/logban/internal/blockpolicy"
+	"github.com/it-nsk/logban/internal/config"
+	"github.com/it-nsk/logban/internal/softfeed"
+	"github.com/it-nsk/logban/internal/storage"
+	_ "github.com/mattn/go-sqlite3"
+)
+
+func TestRunYAML09VoidPersistsTypedDetectionAndDedupe(t *testing.T) {
+	directory := t.TempDir()
+	databasePath := filepath.Join(directory, "state.sqlite")
+	logPath := filepath.Join(directory, "access.log")
+	line := "203.0.113.1 - - [16/Dec/2026:10:00:00 +0000] \"GET / HTTP/1.1\" 200 12 \"-\" \"fixture\" \"application\"\n"
+	if err := os.WriteFile(logPath, []byte(line+line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sample, err := os.ReadFile("../../config.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	document := strings.ReplaceAll(string(sample), "/var/lib/logban/db.sqlite", databasePath)
+	document = strings.ReplaceAll(document, "/var/log/nginx/site_logban.log", logPath)
+	document = strings.Replace(document, "    threshold: 8\n", "    threshold: 1\n", 1)
+	document = strings.Replace(document, "    action: challenge_1\n", "    action: observe\n", 1)
+	configPath := filepath.Join(directory, "config.yaml")
+	if err := os.WriteFile(configPath, []byte(document), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	if err := Run(context.Background(), RunOptions{Config: configPath, FromStart: true, Once: true}, logger); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite3", databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var detections, voidRows, requests, bytes int
+	if err := db.QueryRow("SELECT COUNT(*) FROM detections WHERE source_id='nginx_access_log1' AND event_id='nginx_access_1' AND is_void=1").Scan(&detections); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT COUNT(*) FROM block_history WHERE action='void' AND history_import_id IS NULL").Scan(&voidRows); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT SUM(requests),SUM(response_bytes) FROM traffic_samples").Scan(&requests, &bytes); err != nil {
+		t.Fatal(err)
+	}
+	if detections != 2 || voidRows != 1 || requests != 2 || bytes != 24 {
+		t.Fatalf("YAML run detections=%d void rows=%d requests=%d bytes=%d", detections, voidRows, requests, bytes)
+	}
+}
+
+func TestRunYAML09CountsNoIPAndKeepsSecurityFieldsTyped(t *testing.T) {
+	directory := t.TempDir()
+	databasePath := filepath.Join(directory, "state.sqlite")
+	httpPath := filepath.Join(directory, "http.log")
+	sshPath := filepath.Join(directory, "ssh.log")
+	noIPPath := filepath.Join(directory, "noip.log")
+	for _, path := range []string{httpPath, sshPath, noIPPath} {
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sample, err := os.ReadFile("../../config.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	document := strings.ReplaceAll(string(sample), "/var/lib/logban/db.sqlite", databasePath)
+	document = strings.ReplaceAll(document, "/var/log/nginx/site_logban.log", httpPath)
+	document = strings.Replace(document, "    threshold: 8\n", "    threshold: 1\n", 1)
+	document = strings.Replace(document, "    action: challenge_1\n", "    action: observe\n", 1)
+	extraSources := fmt.Sprintf("  ssh:\n    type: file\n    path: %q\n    events:\n      failed:\n        match: '^(?P<timestamp>\\S+) (?P<ip>\\S+) (?P<user>\\S+)$'\n        parse:\n          timestamp: {type: datetime, format: '2006-01-02T15:04:05Z07:00'}\n          ip: ip\n          fields: {user: string}\n  noip:\n    type: file\n    path: %q\n    events:\n      signal:\n        match: '^(?P<timestamp>\\S+) (?P<reason>\\S+)$'\n        parse:\n          timestamp: {type: datetime, format: '2006-01-02T15:04:05Z07:00'}\n          fields: {reason: string}\n", sshPath, noIPPath)
+	document = strings.Replace(document, "rules:\n", extraSources+"rules:\n", 1)
+	extraRules := "  ssh-rule:\n    event: ssh.failed\n    conditions: [{field: user, operator: equals, value: root}]\n    window: 10s\n    threshold: 1\n    group_by: [ip]\n    action: observe\n  noip-rule:\n    event: noip.signal\n    conditions: [{field: reason, operator: equals, value: denied}]\n    window: 10s\n    threshold: 1\n    group_by: [ip]\n    action: observe\n"
+	document = strings.Replace(document, "actions:\n", extraRules+"actions:\n", 1)
+	configPath := filepath.Join(directory, "config.yaml")
+	if err := os.WriteFile(configPath, []byte(document), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	base := "2026-12-16T10:00:00Z"
+	if err := os.WriteFile(httpPath, []byte("203.0.113.1 - - [16/Dec/2026:10:00:00 +0000] \"GET / HTTP/1.1\" 200 12 \"-\" \"fixture\" \"application\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sshPath, []byte(base+" 203.0.113.2 root\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(noIPPath, []byte(base+" denied\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Run(context.Background(), RunOptions{Config: configPath, FromStart: true, Once: true}, slog.New(slog.NewTextHandler(os.Stderr, nil))); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite3", databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var detections, requests, matched, bytes int
+	if err := db.QueryRow("SELECT COUNT(*) FROM detections").Scan(&detections); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT SUM(requests),SUM(matched_requests),SUM(response_bytes) FROM traffic_samples").Scan(&requests, &matched, &bytes); err != nil {
+		t.Fatal(err)
+	}
+	if detections != 2 || requests != 3 || matched != 3 || bytes != 12 {
+		t.Fatalf("detections=%d requests=%d matched=%d bytes=%d", detections, requests, matched, bytes)
+	}
+	var fields string
+	if err := db.QueryRow("SELECT fields_json FROM detections WHERE source_id='ssh'").Scan(&fields); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(fields, `"user"`) || strings.Contains(fields, `"method"`) || strings.Contains(fields, `"status"`) {
+		t.Fatalf("security detection fields = %s", fields)
+	}
+}
+
+func TestRunYAML09ChallengePublishesCookieSettingsAndLease(t *testing.T) {
+	directory := t.TempDir()
+	databasePath := filepath.Join(directory, "challenge.sqlite")
+	logPath := filepath.Join(directory, "access.log")
+	if err := os.WriteFile(logPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sample, err := os.ReadFile("../../config.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	document := strings.ReplaceAll(string(sample), "/var/lib/logban/db.sqlite", databasePath)
+	document = strings.ReplaceAll(document, "/var/log/nginx/site_logban.log", logPath)
+	document = strings.Replace(document, "    threshold: 8\n", "    threshold: 1\n", 1)
+	configPath := filepath.Join(directory, "config.yaml")
+	if err := os.WriteFile(configPath, []byte(document), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	feedPath := filepath.Join(directory, "feed.sock")
+	groupID := os.Getgid()
+	line := nginxLine(time.Now().UTC().Add(2*time.Second), "203.0.113.30", "/") + ` "application"` + "\n"
+	if err := os.WriteFile(logPath, []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, RunOptions{Config: configPath, FromStart: true, SoftFeedSocketPath: feedPath, SoftFeedSocketGroupID: &groupID}, slog.New(slog.NewTextHandler(os.Stderr, nil)))
+	}()
+	waitForAppPath(t, feedPath)
+	client := softfeed.Client{SocketPath: feedPath, State: softfeed.NewState()}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := client.PollOnce(context.Background()); err == nil {
+			if snapshot, ok := client.State.Current(); ok && len(snapshot.Decisions) == 1 {
+				if snapshot.CookieTTL != "30m0s" || snapshot.Decisions[0].SiteID != "main" || snapshot.Decisions[0].IP != "203.0.113.30" {
+					cancel()
+					t.Fatalf("challenge feed snapshot = %+v", snapshot)
+				}
+				break
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if snapshot, ok := client.State.Current(); !ok || len(snapshot.Decisions) != 1 {
+		cancel()
+		t.Fatal("challenge decision was not published")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("YAML 0.9 challenge run did not stop")
+	}
+	if _, err := os.Stat(feedPath); !os.IsNotExist(err) {
+		t.Fatalf("soft-feed socket remains after graceful shutdown: %v", err)
+	}
+}
+
+func TestRunYAML09RequiresSupportedSockets(t *testing.T) {
+	directory := t.TempDir()
+	logPath := filepath.Join(directory, "access.log")
+	if err := os.WriteFile(logPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sample, err := os.ReadFile("../../config.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	document := strings.ReplaceAll(string(sample), "/var/lib/logban/db.sqlite", filepath.Join(directory, "state.sqlite"))
+	document = strings.ReplaceAll(document, "/var/log/nginx/site_logban.log", logPath)
+	document = strings.Replace(document, "    action: challenge_1\n", "    action: firewall_nft\n", 1)
+	configPath := filepath.Join(directory, "config.yaml")
+	if err := os.WriteFile(configPath, []byte(document), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	err = Run(context.Background(), RunOptions{Config: configPath, WebSocketPath: filepath.Join(directory, "web.sock")}, logger)
+	if err == nil || !strings.Contains(err.Error(), "--web-socket") {
+		t.Fatalf("unsupported YAML web socket error = %v", err)
+	}
+	err = Run(context.Background(), RunOptions{Config: configPath}, logger)
+	if err == nil || !strings.Contains(err.Error(), "--control-socket") {
+		t.Fatalf("missing YAML firewall control socket error = %v", err)
+	}
+}
+
+func TestRunYAML09FirewallUsesConfiguredBackendPortsAndRepeatTTL(t *testing.T) {
+	directory := t.TempDir()
+	databasePath := filepath.Join(directory, "firewall.sqlite")
+	logPath := filepath.Join(directory, "access.log")
+	base := time.Now().UTC().Truncate(time.Second).Add(2 * time.Second)
+	lines := []string{
+		nginxLine(base, "203.0.113.40", "/") + ` "application"`,
+		nginxLine(base.Add(time.Second), "203.0.113.40", "/") + ` "application"`,
+	}
+	if err := os.WriteFile(logPath, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sample, err := os.ReadFile("../../config.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	document := strings.ReplaceAll(string(sample), "/var/lib/logban/db.sqlite", databasePath)
+	document = strings.ReplaceAll(document, "/var/log/nginx/site_logban.log", logPath)
+	document = strings.Replace(document, "  release_missing: false\n", "  release_missing: false\n  block_tcp_ports: [443, 80]\n", 1)
+	document = strings.Replace(document, "    threshold: 8\n", "    threshold: 1\n", 1)
+	document = strings.Replace(document, "    action: challenge_1\n", "    action: firewall_iptables\n    block_duration: 1s\n    repeat_block_multiplier: 2\n    repeat_block_max_duration: 2s\n", 1)
+	configPath := filepath.Join(directory, "config.yaml")
+	if err := os.WriteFile(configPath, []byte(document), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ipTables := &yaml09TestBackend{sleepFirst: 1100 * time.Millisecond}
+	nfTables := &yaml09TestBackend{}
+	nftFactories, iptablesFactories := 0, 0
+	factory := universalBackendFactory{
+		nftables: func(ports []uint16) action.Action {
+			nftFactories++
+			nfTables.ports = append([]uint16(nil), ports...)
+			return nfTables
+		},
+		iptables: func(ports []uint16) action.Action {
+			iptablesFactories++
+			ipTables.ports = append([]uint16(nil), ports...)
+			return ipTables
+		},
+	}
+	err = runYAML09WithBackendFactory(context.Background(), RunOptions{
+		Config: configPath, ControlSocketPath: filepath.Join(directory, "control.sock"), FromStart: true, Once: true,
+	}, slog.New(slog.NewTextHandler(os.Stderr, nil)), []byte(document), factory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nftFactories != 0 || iptablesFactories != 1 {
+		t.Fatalf("backend factories nftables=%d iptables=%d", nftFactories, iptablesFactories)
+	}
+	if len(ipTables.ports) != 2 || ipTables.ports[0] != 80 || ipTables.ports[1] != 443 {
+		t.Fatalf("iptables ports = %v, want sorted [80 443]", ipTables.ports)
+	}
+	ipTables.mu.Lock()
+	requests := append([]action.BlockRequest(nil), ipTables.requests...)
+	started := append([]time.Time(nil), ipTables.appliedAt...)
+	ipTables.mu.Unlock()
+	if len(requests) != 2 {
+		t.Fatalf("iptables apply requests = %d, want 2", len(requests))
+	}
+	firstTTL := requests[0].ExpiresAt.Sub(started[0])
+	secondTTL := requests[1].ExpiresAt.Sub(started[1])
+	if firstTTL <= 0 || firstTTL > time.Second+20*time.Millisecond {
+		t.Fatalf("first block TTL = %s, want 1s", firstTTL)
+	}
+	if secondTTL < 1900*time.Millisecond || secondTTL > 2*time.Second+20*time.Millisecond {
+		t.Fatalf("escalated block TTL = %s, want 2s", secondTTL)
+	}
+	if requests[0].IP != netip.MustParseAddr("203.0.113.40") || requests[1].IP != requests[0].IP {
+		t.Fatalf("firewall requests = %+v", requests)
+	}
+}
+
+func TestRunYAML09PermanentFirewallUsesNftablesLease(t *testing.T) {
+	directory := t.TempDir()
+	databasePath := filepath.Join(directory, "permanent.sqlite")
+	logPath := filepath.Join(directory, "access.log")
+	line := nginxLine(time.Now().UTC().Truncate(time.Second).Add(2*time.Second), "203.0.113.41", "/") + ` "application"` + "\n"
+	if err := os.WriteFile(logPath, []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sample, err := os.ReadFile("../../config.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	document := strings.ReplaceAll(string(sample), "/var/lib/logban/db.sqlite", databasePath)
+	document = strings.ReplaceAll(document, "/var/log/nginx/site_logban.log", logPath)
+	document = strings.Replace(document, "    threshold: 8\n", "    threshold: 1\n", 1)
+	document = strings.Replace(document, "    action: challenge_1\n", "    action: firewall_nft\n    block_duration: permanent\n", 1)
+	configPath := filepath.Join(directory, "config.yaml")
+	if err := os.WriteFile(configPath, []byte(document), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	nftables := &yaml09TestBackend{}
+	nftFactories, iptablesFactories := 0, 0
+	factory := universalBackendFactory{
+		nftables: func([]uint16) action.Action { nftFactories++; return nftables },
+		iptables: func([]uint16) action.Action { iptablesFactories++; return &yaml09TestBackend{} },
+	}
+	err = runYAML09WithBackendFactory(context.Background(), RunOptions{
+		Config: configPath, ControlSocketPath: filepath.Join(directory, "control.sock"), FromStart: true, Once: true,
+	}, slog.New(slog.NewTextHandler(os.Stderr, nil)), []byte(document), factory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nftFactories != 1 || iptablesFactories != 0 || len(nftables.requests) != 1 {
+		t.Fatalf("permanent backend factory nftables=%d iptables=%d requests=%d", nftFactories, iptablesFactories, len(nftables.requests))
+	}
+	if year := nftables.requests[0].ExpiresAt.Year(); year != 9999 {
+		t.Fatalf("permanent firewall expiry year = %d, want 9999", year)
+	}
+}
+
+func TestYAML09ManualBlockRoutesToPreferredFirewallBackend(t *testing.T) {
+	// Put iptables first by sorted rule ID, while ensuring manual operations
+	// still follow the legacy preference for nftables when it is configured.
+	cfg := config.YAML09Config{
+		Rules: map[string]config.YAML09Rule{
+			"a-iptables": {Action: "iptables-action"},
+			"z-nftables": {Action: "nft-action"},
+		},
+		Actions: map[string]config.YAML09Action{
+			"iptables-action": {Type: "firewall", Backend: "iptables"},
+			"nft-action":      {Type: "firewall", Backend: "nftables"},
+		},
+	}
+	var factoryOrder []string
+	ipTables := &yaml09TestBackend{}
+	nftables := &yaml09TestBackend{}
+	blockAction, _ := buildUniversalFirewallAction(cfg, universalBackendFactory{
+		nftables: func([]uint16) action.Action {
+			factoryOrder = append(factoryOrder, "nftables")
+			return nftables
+		},
+		iptables: func([]uint16) action.Action {
+			factoryOrder = append(factoryOrder, "iptables")
+			return ipTables
+		},
+	})
+	if got := strings.Join(factoryOrder, ","); got != "iptables,nftables" {
+		t.Fatalf("backend factory order = %q, want deterministic iptables,nftables", got)
+	}
+	store, err := storage.Open(filepath.Join(t.TempDir(), "manual.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	policy, err := blockpolicy.New(time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager, err := blockmanager.New(policy, time.Minute, blockAction, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := manager.ManualBlock(context.Background(), netip.MustParseAddr("203.0.113.42"), "manual", time.Now().Add(time.Minute))
+	if result.Status != action.StatusApplied {
+		t.Fatalf("manual block status = %s, error=%v", result.Status, result.Err)
+	}
+	if len(nftables.requests) != 1 || len(ipTables.requests) != 0 {
+		t.Fatalf("manual backend calls: nftables=%d iptables=%d, want nftables=1 iptables=0", len(nftables.requests), len(ipTables.requests))
+	}
+}
+
+type yaml09TestBackend struct {
+	mu         sync.Mutex
+	ports      []uint16
+	requests   []action.BlockRequest
+	appliedAt  []time.Time
+	sleepFirst time.Duration
+}
+
+func (backend *yaml09TestBackend) Apply(_ context.Context, request action.BlockRequest) action.Result {
+	backend.mu.Lock()
+	backend.requests = append(backend.requests, request)
+	backend.appliedAt = append(backend.appliedAt, time.Now())
+	first := len(backend.requests) == 1
+	backend.mu.Unlock()
+	if first && backend.sleepFirst > 0 {
+		time.Sleep(backend.sleepFirst)
+	}
+	return action.Result{Status: action.StatusApplied, IP: request.IP, ExpiresAt: request.ExpiresAt}
+}
+
+func (backend *yaml09TestBackend) Remove(_ context.Context, ip netip.Addr) action.Result {
+	return action.Result{Status: action.StatusAlreadyAbsent, IP: ip}
+}
+
+func (backend *yaml09TestBackend) ReadManagedBlocks(context.Context) ([]action.ManagedBlock, error) {
+	return nil, nil
+}
+
+var _ action.ManagedBlockReader = (*yaml09TestBackend)(nil)
+
+func waitForAppPath(t *testing.T, path string) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("socket %s did not start", path)
+}

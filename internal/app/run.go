@@ -46,6 +46,14 @@ type RunOptions struct {
 }
 
 func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) (runErr error) {
+	configBytes, err := os.ReadFile(opts.Config)
+	if err != nil {
+		return fmt.Errorf("read config %q: %w", opts.Config, err)
+	}
+	trimmed := strings.TrimSpace(string(configBytes))
+	if trimmed != "" && trimmed[0] != '{' {
+		return runYAML09(ctx, opts, logger, configBytes)
+	}
 	ctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	defer func() {

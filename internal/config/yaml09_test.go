@@ -219,6 +219,37 @@ func TestYAML09VoidDedupeForMinimumMatchesStoragePrecision(t *testing.T) {
 	}
 }
 
+func TestYAML09BuildUniversalEngineCanEnableIdleWindowExpiry(t *testing.T) {
+	cfg, err := DecodeYAML09(strings.NewReader(validYAML09Sample))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Rules["site-soft"] = func() YAML09Rule {
+		rule := cfg.Rules["site-soft"]
+		rule.Threshold = 2
+		return rule
+	}()
+	instance, err := cfg.BuildUniversalEngineWithOptions(engine.UniversalOptions{LiveClock: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ip := netip.MustParseAddr("203.0.113.8")
+	base := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	event := request.UniversalEvent{Timestamp: base, SourceID: "nginx_access_log1", ParserID: "nginx_access_1", IP: &ip, Fields: map[string]request.TypedField{"path": {Type: request.FieldString, Value: "/"}}}
+	if _, _, err := instance.Process(event); err != nil {
+		t.Fatal(err)
+	}
+	instance.AdvanceWallClock(base.Add(11 * time.Second))
+	event.Timestamp = base.Add(time.Second)
+	results, _, err := instance.Process(event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || results[0].Count != 1 || results[0].Detection != nil {
+		t.Fatalf("event after idle expiry=%+v, want a fresh one-event window", results)
+	}
+}
+
 func TestDecodeYAML09ValidatesLegacyFirewallPolicyLimits(t *testing.T) {
 	permanentIPTables := strings.Replace(validYAML09Sample, "action: challenge_1", "action: firewall_iptables", 1)
 	permanentIPTables = strings.Replace(permanentIPTables, "    action: firewall_iptables\n", "    action: firewall_iptables\n    block_duration: permanent\n", 1)
