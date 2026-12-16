@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/netip"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -169,5 +170,107 @@ func TestRecordUniversalSecurityDetectionPersistsTypedFieldsWithoutHTTPValues(t 
 	apiRows, err := reader.Detections(context.Background(), 10)
 	if err != nil || len(apiRows) != 1 || apiRows[0].SourceID != "auth" || apiRows[0].EventID != "ssh_failed" || apiRows[0].FieldsJSON != fieldsJSON || apiRows[0].RawEvent != event.Raw {
 		t.Fatalf("detection API rows=%+v err=%v", apiRows, err)
+	}
+}
+
+func TestUniversalHistoryBatchPublishAndRewriteKeepFieldsAndProvenance(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	when := time.Date(2026, 12, 16, 9, 10, 12, 0, time.UTC)
+	address := netip.MustParseAddr("203.0.113.12")
+	event := request.UniversalEvent{
+		Timestamp: when, SourceID: "auth", ParserID: "ssh_failed", IP: &address,
+		Raw: "ssh raw fixture",
+		Fields: map[string]request.TypedField{
+			"reason": {Type: request.FieldString, Value: "Failed password"},
+			"port":   {Type: request.FieldInt, Value: int64(50221)},
+		},
+	}
+	makeResult := func(path, importID, reason string) {
+		t.Helper()
+		resultStore, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		batch, err := resultStore.BeginHistoryBatch(ctx, importID)
+		if err != nil {
+			resultStore.Close()
+			t.Fatal(err)
+		}
+		resultEvent := event
+		resultEvent.Fields = map[string]request.TypedField{
+			"reason": {Type: request.FieldString, Value: reason},
+			"port":   {Type: request.FieldInt, Value: int64(50221)},
+		}
+		detection := engine.UniversalDetection{
+			RuleID: "ssh-fail", RuleRevision: "rev", SourceID: "auth", ParserID: "ssh_failed",
+			Action: "observe", ActionType: "void", GroupIP: address, EventTimestamp: when,
+			Count: 2, Window: time.Minute, Threshold: 2,
+		}
+		if err := batch.RecordUniversalDetection(ctx, detection, resultEvent); err != nil {
+			batch.Rollback()
+			resultStore.Close()
+			t.Fatal(err)
+		}
+		if err := batch.RecordImport(ctx, HistoryImportRecord{ID: importID, SourceID: "auth", CreatedAt: when, FirstEvent: when, LastEvent: when, ManifestJSON: `{}`}); err != nil {
+			batch.Rollback()
+			resultStore.Close()
+			t.Fatal(err)
+		}
+		if err := batch.RecordCoverage(ctx, HistoryCoverageRecord{ImportID: importID, SourceID: "auth", AnalysisConfigID: "analysis", ObservedFrom: when, ObservedTo: when}); err != nil {
+			batch.Rollback()
+			resultStore.Close()
+			t.Fatal(err)
+		}
+		if err := batch.Commit(); err != nil {
+			resultStore.Close()
+			t.Fatal(err)
+		}
+		if err := resultStore.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	oldResult := filepath.Join(root, "old-result.sqlite")
+	makeResult(oldResult, "old-import", "old reason")
+	live, err := Open(filepath.Join(root, "live.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer live.Close()
+	periodFrom, periodTo := when.Add(-time.Minute), when.Add(time.Minute)
+	if _, err := live.PublishHistoricalResult(ctx, oldResult, "old-import", "auth", periodFrom, periodTo); err != nil {
+		t.Fatal(err)
+	}
+	oldRows, err := live.HistoricalDetectionsForImport(ctx, "old-import")
+	if err != nil || len(oldRows) != 1 {
+		t.Fatalf("published history rows=%+v err=%v", oldRows, err)
+	}
+	assertUniversalHistoryRow := func(detectionID int64, expectedReason string) {
+		t.Helper()
+		var sourceID, eventID, fieldsJSON, raw string
+		var isVoid sql.NullInt64
+		if err := live.db.QueryRow(`SELECT source_id,event_id,fields_json,raw_event,is_void FROM detections WHERE id=?`, detectionID).Scan(&sourceID, &eventID, &fieldsJSON, &raw, &isVoid); err != nil {
+			t.Fatal(err)
+		}
+		if sourceID != "auth" || eventID != "ssh_failed" || raw != event.Raw || !isVoid.Valid || isVoid.Int64 != 1 || !strings.Contains(fieldsJSON, expectedReason) {
+			t.Fatalf("universal history detection source=%q event=%q fields=%q raw=%q is_void=%+v", sourceID, eventID, fieldsJSON, raw, isVoid)
+		}
+	}
+	assertUniversalHistoryRow(oldRows[0].ID, "old reason")
+
+	newResult := filepath.Join(root, "rewrite-result.sqlite")
+	makeResult(newResult, "rewrite-import", "rewritten reason")
+	if _, err := live.RewriteHistoricalRule(ctx, newResult, "rewrite-import", "auth", "ssh-fail", periodFrom, periodTo); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := live.HistoricalDetectionsForImport(ctx, "rewrite-import")
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("rewritten history rows=%+v err=%v", rows, err)
+	}
+	assertUniversalHistoryRow(rows[0].ID, "rewritten reason")
+	var remaining int
+	if err := live.db.QueryRow(`SELECT COUNT(*) FROM detections WHERE rule_id='ssh-fail' AND event_time_unix_ns=?`, when.UnixNano()).Scan(&remaining); err != nil || remaining != 1 {
+		t.Fatalf("post-rewrite detection count=%d err=%v", remaining, err)
 	}
 }

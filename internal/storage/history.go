@@ -145,8 +145,8 @@ func (store *Store) RewriteHistoricalRule(ctx context.Context, resultPath, impor
 	if _, err := tx.ExecContext(ctx, `INSERT INTO history_coverage SELECT * FROM historical_result.history_coverage WHERE import_id=?`, importID); err != nil {
 		return 0, err
 	}
-	result, err := tx.ExecContext(ctx, `INSERT INTO detections(log_source,event_time_unix_ns,event_time_text,recorded_at_unix_ms,rule_id,grouping_id,group_values_json,trigger_ip,trigger_user_agent,method,path,raw_query,protocol,raw_event,reason,status,request_count,window_millis,threshold,dry_run)
-		SELECT d.log_source,d.event_time_unix_ns,d.event_time_text,d.recorded_at_unix_ms,d.rule_id,d.grouping_id,d.group_values_json,d.trigger_ip,d.trigger_user_agent,d.method,d.path,d.raw_query,d.protocol,d.raw_event,d.reason,d.status,d.request_count,d.window_millis,d.threshold,d.dry_run
+	result, err := tx.ExecContext(ctx, `INSERT INTO detections(log_source,source_id,event_id,fields_json,is_void,event_time_unix_ns,event_time_text,recorded_at_unix_ms,rule_id,grouping_id,group_values_json,trigger_ip,trigger_user_agent,method,path,raw_query,protocol,raw_event,reason,status,request_count,window_millis,threshold,dry_run)
+		SELECT d.log_source,d.source_id,d.event_id,d.fields_json,d.is_void,d.event_time_unix_ns,d.event_time_text,d.recorded_at_unix_ms,d.rule_id,d.grouping_id,d.group_values_json,d.trigger_ip,d.trigger_user_agent,d.method,d.path,d.raw_query,d.protocol,d.raw_event,d.reason,d.status,d.request_count,d.window_millis,d.threshold,d.dry_run
 		FROM historical_result.detections d JOIN historical_result.history_detection_provenance p ON p.detection_id=d.id WHERE p.import_id=? AND d.rule_id=? AND d.event_time_unix_ns>=? AND d.event_time_unix_ns<? ORDER BY d.id`, importID, ruleID, from.UnixNano(), to.UnixNano())
 	if err != nil {
 		return 0, err
@@ -259,8 +259,8 @@ func (store *Store) PublishHistoricalResult(ctx context.Context, resultPath, imp
 		ON CONFLICT(bucket_start_unix) DO UPDATE SET requests=requests+excluded.requests,matched_requests=matched_requests+excluded.matched_requests,response_bytes=response_bytes+excluded.response_bytes,known_response_byte_rows=known_response_byte_rows+excluded.known_response_byte_rows`, importID); err != nil {
 		return HistoryPublishResult{}, fmt.Errorf("copy total traffic: %w", err)
 	}
-	detections, err := tx.ExecContext(ctx, `INSERT INTO detections(log_source,event_time_unix_ns,event_time_text,recorded_at_unix_ms,rule_id,grouping_id,group_values_json,trigger_ip,trigger_user_agent,method,path,raw_query,protocol,raw_event,reason,status,request_count,window_millis,threshold,dry_run)
-		SELECT d.log_source,d.event_time_unix_ns,d.event_time_text,d.recorded_at_unix_ms,d.rule_id,d.grouping_id,d.group_values_json,d.trigger_ip,d.trigger_user_agent,d.method,d.path,d.raw_query,d.protocol,d.raw_event,d.reason,d.status,d.request_count,d.window_millis,d.threshold,d.dry_run
+	detections, err := tx.ExecContext(ctx, `INSERT INTO detections(log_source,source_id,event_id,fields_json,is_void,event_time_unix_ns,event_time_text,recorded_at_unix_ms,rule_id,grouping_id,group_values_json,trigger_ip,trigger_user_agent,method,path,raw_query,protocol,raw_event,reason,status,request_count,window_millis,threshold,dry_run)
+		SELECT d.log_source,d.source_id,d.event_id,d.fields_json,d.is_void,d.event_time_unix_ns,d.event_time_text,d.recorded_at_unix_ms,d.rule_id,d.grouping_id,d.group_values_json,d.trigger_ip,d.trigger_user_agent,d.method,d.path,d.raw_query,d.protocol,d.raw_event,d.reason,d.status,d.request_count,d.window_millis,d.threshold,d.dry_run
 		FROM historical_result.detections d JOIN historical_result.history_detection_provenance p ON p.detection_id=d.id WHERE p.import_id=? ORDER BY d.id`, importID)
 	if err != nil {
 		return HistoryPublishResult{}, fmt.Errorf("copy historical detections: %w", err)
@@ -424,15 +424,16 @@ func scanHistoryImports(rows *sql.Rows, coverage bool) ([]HistoryImportSummary, 
 // HistoryBatch keeps an isolated import in one transaction. It is not used by
 // live runtime and has no block-related methods.
 type HistoryBatch struct {
-	tx              *sql.Tx
-	importID        string
-	detection       *sql.Stmt
-	detectionOrigin *sql.Stmt
-	traffic         *sql.Stmt
-	source          *sql.Stmt
-	trafficOrigin   *sql.Stmt
-	responseTime    *sql.Stmt
-	closed          bool
+	tx                 *sql.Tx
+	importID           string
+	detection          *sql.Stmt
+	universalDetection *sql.Stmt
+	detectionOrigin    *sql.Stmt
+	traffic            *sql.Stmt
+	source             *sql.Stmt
+	trafficOrigin      *sql.Stmt
+	responseTime       *sql.Stmt
+	closed             bool
 }
 
 func (store *Store) BeginHistoryBatch(ctx context.Context, importID string) (*HistoryBatch, error) {
@@ -445,17 +446,28 @@ func (store *Store) BeginHistoryBatch(ctx context.Context, importID string) (*Hi
 	}
 	rollback := func() { _ = tx.Rollback() }
 	detection, err := tx.PrepareContext(ctx, `INSERT INTO detections (
-		log_source, event_time_unix_ns, event_time_text, recorded_at_unix_ms,
+		log_source, source_id, event_time_unix_ns, event_time_text, recorded_at_unix_ms,
 		rule_id, grouping_id, group_values_json, trigger_ip, trigger_user_agent,
 		method, path, raw_query, protocol, raw_event, reason, status,
 		request_count, window_millis, threshold, dry_run
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		rollback()
 		return nil, fmt.Errorf("prepare historical detection: %w", err)
 	}
+	universalDetection, err := tx.PrepareContext(ctx, `INSERT INTO detections (
+		log_source, source_id, event_id, fields_json, is_void,
+		event_time_unix_ns, event_time_text, recorded_at_unix_ms, rule_id, grouping_id,
+		group_values_json, trigger_ip, trigger_user_agent, raw_event, request_count, window_millis, threshold, dry_run
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		detection.Close()
+		rollback()
+		return nil, fmt.Errorf("prepare historical universal detection: %w", err)
+	}
 	detectionOrigin, err := tx.PrepareContext(ctx, `INSERT INTO history_detection_provenance (import_id, detection_id) VALUES (?, ?)`)
 	if err != nil {
+		universalDetection.Close()
 		detection.Close()
 		rollback()
 		return nil, fmt.Errorf("prepare historical detection provenance: %w", err)
@@ -471,6 +483,7 @@ func (store *Store) BeginHistoryBatch(ctx context.Context, importID string) (*Hi
 		known_response_byte_rows = traffic_samples.known_response_byte_rows + excluded.known_response_byte_rows`)
 	if err != nil {
 		detectionOrigin.Close()
+		universalDetection.Close()
 		detection.Close()
 		rollback()
 		return nil, fmt.Errorf("prepare historical traffic: %w", err)
@@ -487,6 +500,7 @@ func (store *Store) BeginHistoryBatch(ctx context.Context, importID string) (*Hi
 	if err != nil {
 		traffic.Close()
 		detectionOrigin.Close()
+		universalDetection.Close()
 		detection.Close()
 		rollback()
 		return nil, fmt.Errorf("prepare historical source traffic: %w", err)
@@ -499,6 +513,7 @@ func (store *Store) BeginHistoryBatch(ctx context.Context, importID string) (*Hi
 		source.Close()
 		traffic.Close()
 		detectionOrigin.Close()
+		universalDetection.Close()
 		detection.Close()
 		rollback()
 		return nil, fmt.Errorf("prepare historical traffic provenance: %w", err)
@@ -509,11 +524,12 @@ func (store *Store) BeginHistoryBatch(ctx context.Context, importID string) (*Hi
 		source.Close()
 		traffic.Close()
 		detectionOrigin.Close()
+		universalDetection.Close()
 		detection.Close()
 		rollback()
 		return nil, err
 	}
-	return &HistoryBatch{tx: tx, importID: importID, detection: detection, detectionOrigin: detectionOrigin, traffic: traffic, source: source, trafficOrigin: trafficOrigin, responseTime: responseTime}, nil
+	return &HistoryBatch{tx: tx, importID: importID, detection: detection, universalDetection: universalDetection, detectionOrigin: detectionOrigin, traffic: traffic, source: source, trafficOrigin: trafficOrigin, responseTime: responseTime}, nil
 }
 
 func (batch *HistoryBatch) RecordDetection(ctx context.Context, detection engine.Detection, event request.Event) error {
@@ -522,7 +538,7 @@ func (batch *HistoryBatch) RecordDetection(ctx context.Context, detection engine
 		return fmt.Errorf("encode detection group values: %w", err)
 	}
 	result, err := batch.detection.ExecContext(ctx,
-		detection.LogSource, event.Timestamp.UnixNano(), event.Timestamp.Format(time.RFC3339Nano), time.Now().UnixMilli(),
+		detection.LogSource, detection.LogSource, event.Timestamp.UnixNano(), event.Timestamp.Format(time.RFC3339Nano), time.Now().UnixMilli(),
 		detection.RuleID, string(detection.GroupField), string(groupValues), event.IP.Unmap().String(), event.UserAgent,
 		event.Method, event.Path, event.RawQuery, event.Protocol, event.RawLine, detection.Reason, event.Status,
 		detection.Count, detection.Window.Milliseconds(), detection.Threshold, true,
@@ -536,6 +552,55 @@ func (batch *HistoryBatch) RecordDetection(ctx context.Context, detection engine
 	}
 	if _, err := batch.detectionOrigin.ExecContext(ctx, batch.importID, detectionID); err != nil {
 		return fmt.Errorf("record historical detection provenance: %w", err)
+	}
+	return nil
+}
+
+func (batch *HistoryBatch) RecordUniversalDetection(ctx context.Context, detection engine.UniversalDetection, event request.UniversalEvent) error {
+	if err := event.Validate(); err != nil {
+		return fmt.Errorf("validate universal history event: %w", err)
+	}
+	if event.IP == nil || !detection.GroupIP.IsValid() || event.IP.Unmap() != detection.GroupIP.Unmap() {
+		return fmt.Errorf("universal history detection requires matching event/group IP")
+	}
+	if event.SourceID != detection.SourceID || event.ParserID != detection.ParserID {
+		return fmt.Errorf("universal history source/parser identity mismatch")
+	}
+	groupValues, err := json.Marshal([]string{detection.GroupIP.Unmap().String()})
+	if err != nil {
+		return err
+	}
+	fields := event.Fields
+	if fields == nil {
+		fields = map[string]request.TypedField{}
+	}
+	fieldsJSON, err := json.Marshal(fields)
+	if err != nil {
+		return fmt.Errorf("encode universal history fields: %w", err)
+	}
+	var isVoid int
+	switch detection.ActionType {
+	case "void":
+		isVoid = 1
+	case "challenge", "firewall":
+	default:
+		return fmt.Errorf("unsupported universal action type %q", detection.ActionType)
+	}
+	result, err := batch.universalDetection.ExecContext(ctx,
+		detection.SourceID, detection.SourceID, detection.ParserID, string(fieldsJSON), isVoid,
+		event.Timestamp.UnixNano(), event.Timestamp.Format(time.RFC3339Nano), time.Now().UnixMilli(),
+		detection.RuleID, "ip", string(groupValues), detection.GroupIP.Unmap().String(), "",
+		event.Raw, detection.Count, detection.Window.Milliseconds(), detection.Threshold, true,
+	)
+	if err != nil {
+		return fmt.Errorf("record universal history detection: %w", err)
+	}
+	detectionID, err := result.LastInsertId()
+	if err != nil {
+		return fmt.Errorf("read universal history detection ID: %w", err)
+	}
+	if _, err := batch.detectionOrigin.ExecContext(ctx, batch.importID, detectionID); err != nil {
+		return fmt.Errorf("record universal history provenance: %w", err)
 	}
 	return nil
 }
@@ -620,6 +685,7 @@ func (batch *HistoryBatch) Rollback() error {
 
 func (batch *HistoryBatch) closeStatements() {
 	_ = batch.detection.Close()
+	_ = batch.universalDetection.Close()
 	_ = batch.detectionOrigin.Close()
 	_ = batch.traffic.Close()
 	_ = batch.source.Close()
