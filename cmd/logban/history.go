@@ -18,6 +18,7 @@ import (
 
 	"github.com/it-nsk/logban/internal/action"
 	"github.com/it-nsk/logban/internal/config"
+	"github.com/it-nsk/logban/internal/engine"
 	"github.com/it-nsk/logban/internal/history"
 	"github.com/it-nsk/logban/internal/parser"
 	"github.com/it-nsk/logban/internal/storage"
@@ -32,6 +33,7 @@ const historyUsage = `Usage:
   logban history detections --database FILE [--limit N] [--before ID] [--from RFC3339 --to RFC3339]
   logban history publish --config FILE --database FILE --confirm-import ID
   logban history rewrite-rule --config FILE --database FILE --confirm-import ID --rule ID --from RFC3339 --to RFC3339
+  logban history rewrite-plan --config FILE --source-file SOURCE=ABS_PATH [--source-file SOURCE=ABS_PATH...]
   logban history preflight --database FILE --database FILE [--database FILE...]
   logban history catalog list --catalog FILE
   logban history catalog coverage --catalog FILE --source ID --from RFC3339 --to RFC3339
@@ -82,6 +84,9 @@ func historyCommand(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if args[0] == "rewrite-rule" {
 		return historyRewriteRuleCommand(ctx, args[1:], out)
+	}
+	if args[0] == "rewrite-plan" {
+		return historyRewritePlanCommand(ctx, args[1:], out)
 	}
 	if args[0] == "preflight" {
 		return historyPreflightCommand(ctx, args[1:], out)
@@ -772,6 +777,105 @@ func historyRewriteRuleCommand(ctx context.Context, args []string, out io.Writer
 		return err
 	}
 	_, err = fmt.Fprintf(out, "Rewrote historical detections: rule=%s source=%s period=[%s, %s) detections=%d; traffic aggregates were preserved; historical observations added=%d.\n", ruleID, sourceID, formatHistoryTime(from), formatHistoryTime(to), count, observations)
+	return err
+}
+
+type historySourceFileFlags []string
+
+func (values *historySourceFileFlags) String() string { return strings.Join(*values, ",") }
+func (values *historySourceFileFlags) Set(value string) error {
+	*values = append(*values, value)
+	return nil
+}
+
+func historyRewritePlanCommand(ctx context.Context, args []string, out io.Writer) error {
+	var configFile, tempDirectory, outputFormat string
+	var sourceFiles historySourceFileFlags
+	flags := flag.NewFlagSet("history rewrite-plan", flag.ContinueOnError)
+	flags.SetOutput(out)
+	flags.StringVar(&configFile, "config", configPath(), "YAML 0.9 configuration")
+	flags.Var(&sourceFiles, "source-file", "explicit input file as SOURCE=ABS_PATH; repeat for every file source")
+	flags.StringVar(&tempDirectory, "temp-directory", "", "existing directory for bounded external-sort chunks")
+	flags.StringVar(&outputFormat, "format", "json", "output format: json or text")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return fmt.Errorf("unexpected arguments: %v", flags.Args())
+	}
+	if outputFormat != "json" && outputFormat != "text" {
+		return fmt.Errorf("--format must be json or text")
+	}
+	_, yamlConfig, err := loadHistoryImportConfig(configFile)
+	if err != nil {
+		return err
+	}
+	if yamlConfig == nil {
+		return fmt.Errorf("history rewrite-plan requires YAML 0.9 configuration")
+	}
+	manifest := make(map[string][]string, len(sourceFiles))
+	for _, value := range sourceFiles {
+		sourceID, path, ok := strings.Cut(value, "=")
+		if !ok || sourceID == "" || path == "" || !filepath.IsAbs(path) {
+			return fmt.Errorf("--source-file must be SOURCE=ABS_PATH with a non-empty source ID and absolute path")
+		}
+		manifest[sourceID] = append(manifest[sourceID], path)
+	}
+	if len(manifest) != len(yamlConfig.Sources) {
+		return fmt.Errorf("--source-file must explicitly cover every configured file source")
+	}
+	for sourceID := range yamlConfig.Sources {
+		if len(manifest[sourceID]) == 0 {
+			return fmt.Errorf("--source-file is required for source %q", sourceID)
+		}
+	}
+
+	desiredByIP := make(map[netip.Addr]struct{})
+	snapshot, err := history.ReplayUniversalSnapshot(ctx, history.UniversalSnapshotOptions{
+		YAMLConfig: *yamlConfig, SourceFiles: manifest, TempDirectory: tempDirectory,
+		MaxFiles: 1000, MaxInputBytes: 100 << 30, MaxExpandedBytes: 200 << 30,
+		MaxLineBytes: 1 << 20, SortMemoryBytes: 256 << 20, MaxSortBytes: 50 << 30,
+		Consume: func(_ context.Context, detection engine.UniversalDetection) error {
+			if detection.ActionType == "firewall" {
+				desiredByIP[detection.GroupIP.Unmap()] = struct{}{}
+			}
+			return nil
+		},
+	})
+	if err != nil || !snapshot.Complete {
+		if err != nil {
+			return fmt.Errorf("rewrite snapshot incomplete; no plan produced: %w", err)
+		}
+		return fmt.Errorf("rewrite snapshot incomplete; no plan produced")
+	}
+
+	database, err := storage.OpenReader(yamlConfig.System.Database)
+	if err != nil {
+		return fmt.Errorf("read current active firewall leases: %w", err)
+	}
+	defer database.Close()
+	current, err := database.ActiveBlocks(ctx, time.Now(), 1000)
+	if err != nil {
+		return fmt.Errorf("read current active firewall leases: %w", err)
+	}
+	if len(current) == 1000 {
+		return fmt.Errorf("current firewall lease set reached the 1000-row read limit; refusing to produce a potentially incomplete plan")
+	}
+	detections := make([]engine.UniversalDetection, 0, len(desiredByIP))
+	for ip := range desiredByIP {
+		detections = append(detections, engine.UniversalDetection{ActionType: "firewall", GroupIP: ip})
+	}
+	plan, err := history.PlanUniversalRewrite(detections, current, snapshot.Complete, yamlConfig.System.ReleaseMissing)
+	if err != nil {
+		return fmt.Errorf("plan firewall rewrite: %w", err)
+	}
+	if outputFormat == "json" {
+		encoder := json.NewEncoder(out)
+		encoder.SetIndent("", "  ")
+		return encoder.Encode(plan)
+	}
+	_, err = fmt.Fprintf(out, "Complete: %t\nRelease missing: %t\nAdd: %s\nKeep: %s\nRelease: %s\n",
+		plan.Complete, plan.ReleaseMissing, strings.Join(plan.AddFirewallIPs, ","), strings.Join(plan.KeepFirewallIPs, ","), strings.Join(plan.ReleaseFirewallIPs, ","))
 	return err
 }
 
