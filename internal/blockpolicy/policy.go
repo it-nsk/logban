@@ -91,21 +91,17 @@ func (policy *Policy) Evaluate(detection engine.Detection, now time.Time, active
 	if err != nil || !address.IsValid() {
 		return Decision{Outcome: OutcomeSkip, Reason: ReasonInvalidIP, RuleID: detection.RuleID}, nil
 	}
-	return policy.evaluateIP(detection.RuleID, address, now, active, false)
+	return policy.EvaluateIP(detection.RuleID, address, now, active)
 }
 
 // EvaluateIP applies block policy to an already typed address, as produced by
 // UniversalEvent. It shares the same eligibility and expiry behavior as the
 // legacy string-valued Detection API without projecting through HTTP fields.
 func (policy *Policy) EvaluateIP(ruleID string, address netip.Addr, now time.Time, active *ActiveBlock) (Decision, error) {
-	return policy.evaluateIP(ruleID, address, now, active, true)
-}
-
-func (policy *Policy) evaluateIP(ruleID string, address netip.Addr, now time.Time, active *ActiveBlock, rejectZone bool) (Decision, error) {
 	if policy == nil {
 		return Decision{}, fmt.Errorf("block policy is not configured")
 	}
-	if !address.IsValid() || (rejectZone && address.Zone() != "") {
+	if !address.IsValid() || address.Zone() != "" {
 		return Decision{Outcome: OutcomeSkip, Reason: ReasonInvalidIP, RuleID: ruleID}, nil
 	}
 	address = address.Unmap()

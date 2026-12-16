@@ -52,6 +52,26 @@ func TestEvaluateAllowsExactIPOnly(t *testing.T) {
 	}
 }
 
+func TestEvaluateRejectsZonedIPsForLegacyAndTypedAPIs(t *testing.T) {
+	now := time.Date(2026, time.December, 16, 10, 0, 0, 0, time.UTC)
+	policy, err := New(5 * time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := policy.Evaluate(engine.Detection{RuleID: "zone", GroupField: engine.GroupByIP, GroupValue: "fe80::1%eth0"}, now, nil)
+	if err != nil || legacy.Outcome != OutcomeSkip || legacy.Reason != ReasonInvalidIP {
+		t.Fatalf("legacy zoned IP decision=%+v err=%v", legacy, err)
+	}
+	typed, err := policy.EvaluateIP("zone", netip.MustParseAddr("fe80::1%eth0"), now, nil)
+	if err != nil || typed.Outcome != OutcomeSkip || typed.Reason != ReasonInvalidIP {
+		t.Fatalf("typed zoned IP decision=%+v err=%v", typed, err)
+	}
+	mapped, err := policy.EvaluateIP("mapped", netip.MustParseAddr("::ffff:192.0.2.9"), now, nil)
+	if err != nil || mapped.Outcome != OutcomeStartBlock || mapped.IP != netip.MustParseAddr("192.0.2.9") {
+		t.Fatalf("mapped IPv4 decision=%+v err=%v", mapped, err)
+	}
+}
+
 func TestEvaluateDoesNotExtendActiveBlock(t *testing.T) {
 	now := time.Date(2026, time.October, 9, 10, 0, 0, 0, time.UTC)
 	policy, err := New(5 * time.Minute)

@@ -347,6 +347,9 @@ func (manager *Manager) ProcessUniversalDetection(ctx context.Context, detection
 		err := fmt.Errorf("universal detection action type %q is not firewall", detection.ActionType)
 		return action.Result{Status: action.StatusFailed, IP: detection.GroupIP, Err: err}, err
 	}
+	if detection.GroupIP.Zone() != "" {
+		return action.Result{Status: action.StatusSkipped, IP: detection.GroupIP, Reason: string(blockpolicy.ReasonInvalidIP)}, nil
+	}
 	return manager.processIP(ctx, detection.RuleID, true, detection.GroupIP, now, detectionID)
 }
 

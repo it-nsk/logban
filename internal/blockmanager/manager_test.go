@@ -165,6 +165,11 @@ func TestProcessUniversalDetectionUsesTypedFirewallIPAndConfiguredScope(t *testi
 	if err != nil || ignoredResult.Status != action.StatusSkipped || len(blockAction.apply) != 1 {
 		t.Fatalf("whitelisted detection result=%+v err=%v", ignoredResult, err)
 	}
+	detection.GroupIP = netip.MustParseAddr("fe80::1%eth0")
+	zonedResult, err := manager.ProcessUniversalDetection(context.Background(), detection, now, 45)
+	if err != nil || zonedResult.Status != action.StatusSkipped || zonedResult.Reason != string(blockpolicy.ReasonInvalidIP) || len(blockAction.apply) != 1 {
+		t.Fatalf("zoned universal detection result=%+v err=%v", zonedResult, err)
+	}
 }
 
 func TestProcessProgressiveDurationPersistsAndResets(t *testing.T) {
