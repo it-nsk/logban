@@ -347,31 +347,34 @@ func (manager *Manager) ProcessUniversalDetection(ctx context.Context, detection
 		err := fmt.Errorf("universal detection action type %q is not firewall", detection.ActionType)
 		return action.Result{Status: action.StatusFailed, IP: detection.GroupIP, Err: err}, err
 	}
-	groupValue := ""
-	if detection.GroupIP.IsValid() {
-		groupValue = detection.GroupIP.Unmap().String()
-	}
-	return manager.process(ctx, engine.Detection{RuleID: detection.RuleID, GroupField: engine.GroupByIP, GroupValue: groupValue}, now, detectionID)
+	return manager.processIP(ctx, detection.RuleID, true, detection.GroupIP, now, detectionID)
 }
 
 func (manager *Manager) process(ctx context.Context, detection engine.Detection, now time.Time, detectionID int64) (action.Result, error) {
+	address := netip.Addr{}
+	if detection.GroupField == engine.GroupByIP {
+		address, _ = netip.ParseAddr(detection.GroupValue)
+	}
+	return manager.processIP(ctx, detection.RuleID, detection.GroupField == engine.GroupByIP, address, now, detectionID)
+}
+
+func (manager *Manager) processIP(ctx context.Context, ruleID string, groupByIP bool, address netip.Addr, now time.Time, detectionID int64) (action.Result, error) {
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
-	if detection.GroupField == engine.GroupByIP && manager.whitelist != nil {
-		if ip, err := netip.ParseAddr(detection.GroupValue); err == nil && manager.whitelist(ip.Unmap(), detection.RuleID) {
-			return action.Result{Status: action.StatusSkipped, IP: ip.Unmap(), Reason: "address is whitelisted"}, nil
-		}
+	if !groupByIP {
+		return action.Result{Status: action.StatusSkipped, Reason: string(blockpolicy.ReasonGroupByNotIP)}, nil
+	}
+	if address.IsValid() && manager.whitelist != nil && manager.whitelist(address.Unmap(), ruleID) {
+		return action.Result{Status: action.StatusSkipped, IP: address.Unmap(), Reason: "address is whitelisted"}, nil
 	}
 	var current *blockpolicy.ActiveBlock
-	if detection.GroupField == engine.GroupByIP {
-		if ip, err := netip.ParseAddr(detection.GroupValue); err == nil {
-			ip = ip.Unmap()
-			if block, ok := manager.active[ip]; ok {
-				current = &block
-			}
+	if address.IsValid() {
+		ip := address.Unmap()
+		if block, ok := manager.active[ip]; ok {
+			current = &block
 		}
 	}
-	decision, err := manager.policy.Evaluate(detection, now, current)
+	decision, err := manager.policy.EvaluateIP(ruleID, address, now, current)
 	if err != nil {
 		return action.Result{Status: action.StatusFailed, Err: err}, nil
 	}
@@ -381,14 +384,14 @@ func (manager *Manager) process(ctx context.Context, detection engine.Detection,
 	if decision.Outcome == blockpolicy.OutcomeKeepExistingBlock {
 		return action.Result{Status: action.StatusAlreadyActive, IP: decision.IP, ExpiresAt: decision.ExpiresAt, Reason: string(decision.Reason)}, nil
 	}
-	if manager.permanentRules[detection.RuleID] {
+	if manager.permanentRules[ruleID] {
 		decision.ExpiresAt = time.Date(9999, time.December, 31, 23, 59, 59, 0, time.UTC)
-	} else if duration, ok := manager.ruleDurations[detection.RuleID]; ok {
+	} else if duration, ok := manager.ruleDurations[ruleID]; ok {
 		decision.ExpiresAt = now.Add(duration)
 	}
 	strike := 0
-	if repeat, ok := manager.repeatRules[detection.RuleID]; ok && repeat.Multiplier > 1 && repeat.Maximum > 0 {
-		level, err := manager.store.BlockStrike(ctx, detection.RuleID, decision.IP, now, 7*24*time.Hour)
+	if repeat, ok := manager.repeatRules[ruleID]; ok && repeat.Multiplier > 1 && repeat.Maximum > 0 {
+		level, err := manager.store.BlockStrike(ctx, ruleID, decision.IP, now, 7*24*time.Hour)
 		if err != nil {
 			return action.Result{Status: action.StatusFailed, IP: decision.IP, Err: err}, err
 		}
@@ -405,20 +408,20 @@ func (manager *Manager) process(ctx context.Context, detection engine.Detection,
 		decision.ExpiresAt = now.Add(base)
 		strike = level
 	}
-	result := manager.action.Apply(ctx, action.BlockRequest{IP: decision.IP, ExpiresAt: decision.ExpiresAt, RuleID: decision.RuleID})
+	result := manager.action.Apply(ctx, action.BlockRequest{IP: decision.IP, ExpiresAt: decision.ExpiresAt, RuleID: ruleID})
 	if result.Status == action.StatusWouldApply || result.Status == action.StatusApplied {
 		manager.rememberActive(blockpolicy.ActiveBlock{IP: decision.IP, ExpiresAt: decision.ExpiresAt})
 	}
 	if result.Status == action.StatusApplied {
-		actionName := manager.ruleActions[decision.RuleID]
+		actionName := manager.ruleActions[ruleID]
 		if actionName == "" {
 			actionName = "block"
 		}
-		if err := manager.store.RecordBlockWithActionForDetection(ctx, decision.IP, decision.RuleID, actionName, now, decision.ExpiresAt, detectionID); err != nil {
+		if err := manager.store.RecordBlockWithActionForDetection(ctx, decision.IP, ruleID, actionName, now, decision.ExpiresAt, detectionID); err != nil {
 			return result, fmt.Errorf("persist active block: %w", err)
 		}
 		if strike > 0 {
-			if err := manager.store.RecordBlockStrike(ctx, decision.RuleID, decision.IP, strike, now); err != nil {
+			if err := manager.store.RecordBlockStrike(ctx, ruleID, decision.IP, strike, now); err != nil {
 				return result, err
 			}
 		}

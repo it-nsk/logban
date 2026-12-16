@@ -12,7 +12,6 @@ import (
 	"github.com/it-nsk/logban/internal/blockpolicy"
 	"github.com/it-nsk/logban/internal/config"
 	"github.com/it-nsk/logban/internal/engine"
-	"github.com/it-nsk/logban/internal/request"
 	"github.com/it-nsk/logban/internal/storage"
 )
 
@@ -88,7 +87,7 @@ func TestReconcileRestoresRemainingLeaseAndRemovesWhitelistedIPs(t *testing.T) {
 	if len(remaining) != 1 || remaining[0].IP.String() != "203.0.113.7" {
 		t.Fatalf("persisted leases after reconciliation = %+v", remaining)
 	}
-	if ruleEngine.IsIgnored(request.Event{IP: ignoredIPs[0]}) != true {
+	if ruleEngine.IsIgnoredIP(ignoredIPs[0]) != true {
 		t.Fatal("CIDR whitelist did not match lease IP")
 	}
 }

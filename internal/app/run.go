@@ -217,7 +217,7 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) (runErr erro
 	isFirewallWhitelisted := func(ip netip.Addr, ruleID string) bool {
 		if ruleActions[ruleID] != config.RuleActionNFTables && ruleActions[ruleID] != config.RuleActionIPTables {
 			for _, ruleEngine := range ruleEngines {
-				if ruleEngine.IsIgnored(request.Event{IP: ip}) {
+				if ruleEngine.IsIgnoredIP(ip) {
 					return true
 				}
 			}
@@ -229,7 +229,7 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) (runErr erro
 			}
 		}
 		for _, ruleEngine := range ruleEngines {
-			if ruleEngine.IsIgnored(request.Event{IP: ip}) {
+			if ruleEngine.IsIgnoredIP(ip) {
 				return true
 			}
 		}
@@ -275,7 +275,7 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) (runErr erro
 			}
 		}
 		for _, ruleEngine := range ruleEngines {
-			if ruleEngine.IsIgnored(request.Event{IP: ip}) {
+			if ruleEngine.IsIgnoredIP(ip) {
 				return true
 			}
 		}

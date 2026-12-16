@@ -327,7 +327,12 @@ func (rule *compiledRule) detectionReason(event request.Event) string {
 }
 
 func (engine *Engine) IsIgnored(event request.Event) bool {
-	address := event.IP
+	return engine.IsIgnoredIP(event.IP)
+}
+
+// IsIgnoredIP reports whether an address is in the engine's global whitelist.
+// It avoids manufacturing a request.Event for callers that only have an IP.
+func (engine *Engine) IsIgnoredIP(address netip.Addr) bool {
 	if !address.IsValid() {
 		return false
 	}
@@ -343,8 +348,7 @@ func (engine *Engine) IsIgnored(event request.Event) bool {
 // IsIgnoredForRule reports whether an address is excluded globally or by the
 // whitelist of the named rule. It is also used when restoring stored leases.
 func (engine *Engine) IsIgnoredForRule(address netip.Addr, ruleID string) bool {
-	event := request.Event{IP: address}
-	if engine.IsIgnored(event) {
+	if engine.IsIgnoredIP(address) {
 		return true
 	}
 	for index := range engine.rules {
