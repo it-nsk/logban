@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -18,10 +19,12 @@ import (
 func TestHistoryRewritePlanUnionsSourcesAndDoesNotReleaseWhenDisabled(t *testing.T) {
 	root := t.TempDir()
 	alphaPath, betaPath := filepath.Join(root, "alpha.log"), filepath.Join(root, "beta.log")
-	if err := os.WriteFile(alphaPath, []byte("2024-01-01T00:00:02Z 192.0.2.1 /hit\n"), 0600); err != nil {
+	alphaTime := time.Now().UTC().Add(-time.Minute).Format("2006-01-02T15:04:05Z07:00")
+	betaTime := time.Now().UTC().Add(-2 * time.Minute).Format("2006-01-02T15:04:05Z07:00")
+	if err := os.WriteFile(alphaPath, []byte(alphaTime+" 192.0.2.1 /hit\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(betaPath, []byte("2024-01-01T00:00:01Z 192.0.2.2 /hit\n"), 0600); err != nil {
+	if err := os.WriteFile(betaPath, []byte(betaTime+" 192.0.2.2 /hit\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	databasePath := filepath.Join(root, "state.sqlite")
@@ -69,7 +72,7 @@ func TestHistoryRewritePlanUnionsSourcesAndDoesNotReleaseWhenDisabled(t *testing
 	if err := json.Unmarshal(artifactJSON, &artifact); err != nil {
 		t.Fatalf("decode plan artifact: %v", err)
 	}
-	if artifact.PlanID == "" || len(artifact.ConfigFingerprint) != 64 || len(artifact.SourceFingerprint) != 64 || len(artifact.CurrentLeaseFingerprint) != 64 || len(artifact.Inputs) != 2 || artifact.Plan.DesiredFirewallIPs[0] != "192.0.2.1" {
+	if artifact.PlanID == "" || len(artifact.ConfigFingerprint) != 64 || len(artifact.SourceFingerprint) != 64 || len(artifact.CurrentLeaseFingerprint) != 64 || len(artifact.Inputs) != 2 || artifact.Plan.DesiredFirewallIPs[0] != "192.0.2.1" || len(artifact.Plan.DesiredFirewallLeases) != 2 || len(artifact.Plan.DesiredChallengeLeases) != 1 {
 		t.Fatalf("artifact = %+v", artifact)
 	}
 	if len(artifact.Inputs[0].SHA256) != 64 || len(artifact.Inputs[1].SHA256) != 64 {
@@ -109,6 +112,10 @@ func TestHistoryRewritePlanUnionsSourcesAndDoesNotReleaseWhenDisabled(t *testing
 	if strings.Join(activeIPs, ",") != "198.51.100.9,192.0.2.1" && strings.Join(activeIPs, ",") != "192.0.2.1,198.51.100.9" {
 		t.Fatalf("dry run changed active firewall membership: %v", activeIPs)
 	}
+	softBlocks, err := reader.ActiveSoftBlocks(context.Background(), time.Now(), 10)
+	if err != nil || len(softBlocks) != 0 {
+		t.Fatalf("dry run changed challenge leases: %+v err=%v", softBlocks, err)
+	}
 }
 
 func TestHistoryRewritePlanMissingSourceAbortsWithoutSideEffects(t *testing.T) {
@@ -146,6 +153,51 @@ func TestHistoryRewritePlanMissingSourceAbortsWithoutSideEffects(t *testing.T) {
 	active, err := reader.ActiveBlocks(context.Background(), time.Now(), 10)
 	if err != nil || len(active) != 1 || active[0].IP != netip.MustParseAddr("198.51.100.9") {
 		t.Fatalf("active after aborted plan=%+v err=%v", active, err)
+	}
+}
+
+func TestHistoryRewritePlanReleasesIPWithExpiredHistoricalDetection(t *testing.T) {
+	root := t.TempDir()
+	alphaPath, betaPath := filepath.Join(root, "alpha.log"), filepath.Join(root, "beta.log")
+	if err := os.WriteFile(alphaPath, []byte("2024-01-01T00:00:02Z 192.0.2.77 /hit\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(betaPath, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	databasePath := filepath.Join(root, "state.sqlite")
+	store, err := storage.Open(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if err := store.RecordBlock(context.Background(), netip.MustParseAddr("192.0.2.77"), "current", now, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	configPath := writeRewritePlanConfigRelease(t, root, databasePath, true)
+	var output bytes.Buffer
+	err = historyCommand(context.Background(), []string{"rewrite-plan", "--config", configPath, "--source-file", "alpha=" + alphaPath, "--source-file", "beta=" + betaPath}, &output)
+	if err != nil {
+		t.Fatalf("history rewrite-plan: %v\n%s", err, output.String())
+	}
+	var plan history.UniversalRewritePlan
+	if err := json.Unmarshal(output.Bytes(), &plan); err != nil {
+		t.Fatalf("decode plan %q: %v", output.String(), err)
+	}
+	if !plan.Complete || !plan.ReleaseMissing || len(plan.DesiredFirewallIPs) != 0 || !reflect.DeepEqual(plan.ReleaseFirewallIPs, []string{"192.0.2.77"}) || len(plan.DesiredFirewallLeases) != 0 {
+		t.Fatalf("expired historical detection remained desired: %+v", plan)
+	}
+	reader, err := storage.OpenReader(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	active, err := reader.ActiveBlocks(context.Background(), time.Now(), 10)
+	if err != nil || len(active) != 1 || active[0].IP != netip.MustParseAddr("192.0.2.77") {
+		t.Fatalf("dry-run changed current lease: %+v err=%v", active, err)
 	}
 }
 
@@ -232,16 +284,26 @@ func TestHistoryRewritePlanOutRefusesDanglingSymlink(t *testing.T) {
 }
 
 func writeRewritePlanConfig(t *testing.T, root, databasePath string) string {
+	return writeRewritePlanConfigRelease(t, root, databasePath, false)
+}
+
+func writeRewritePlanConfigRelease(t *testing.T, root, databasePath string, releaseMissing bool) string {
 	t.Helper()
+	releaseValue := "false"
+	if releaseMissing {
+		releaseValue = "true"
+	}
 	lines := []string{
-		"system:", "  database: " + databasePath, "  whitelist: []", "  rewrite_history: true", "  release_missing: false",
+		"system:", "  database: " + databasePath, "  whitelist: []", "  rewrite_history: true", "  release_missing: " + releaseValue,
+		"soft_block:", "  cookie_ttl: 30m", "  sites:", "    main:", "      hosts: [example.test]", "      log_sources: [beta]",
 		"sources:", "  alpha:", "    type: file", "    path: " + filepath.Join(root, "configured-alpha.log"), "    events:", "      alpha-access:",
 		"        match: '^(?P<timestamp>\\S+) (?P<ip>\\S+) (?P<path>\\S+)$'", "        parse:", "          timestamp:", "            type: datetime", "            format: '2006-01-02T15:04:05Z07:00'", "          ip: ip", "          fields:", "            path: string",
 		"  beta:", "    type: file", "    path: " + filepath.Join(root, "configured-beta.log"), "    events:", "      beta-access:",
 		"        match: '^(?P<timestamp>\\S+) (?P<ip>\\S+) (?P<path>\\S+)$'", "        parse:", "          timestamp:", "            type: datetime", "            format: '2006-01-02T15:04:05Z07:00'", "          ip: ip", "          fields:", "            path: string",
 		"rules:", "  alpha-rule:", "    event: alpha.alpha-access", "    conditions:", "      - field: path", "        operator: equals", "        value: /hit", "    window: 10s", "    threshold: 1", "    group_by: [ip]", "    action: firewall",
 		"  beta-rule:", "    event: beta.beta-access", "    conditions:", "      - field: path", "        operator: equals", "        value: /hit", "    window: 10s", "    threshold: 1", "    group_by: [ip]", "    action: firewall",
-		"actions:", "  firewall:", "    type: firewall", "    backend: nftables",
+		"  challenge-rule:", "    event: beta.beta-access", "    conditions:", "      - field: path", "        operator: equals", "        value: /hit", "    window: 10s", "    threshold: 1", "    group_by: [ip]", "    action: challenge",
+		"actions:", "  firewall:", "    type: firewall", "    backend: nftables", "  challenge:", "    type: challenge",
 	}
 	path := filepath.Join(root, "rewrite.yaml")
 	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0600); err != nil {

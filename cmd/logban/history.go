@@ -843,17 +843,16 @@ func historyRewritePlanCommand(ctx context.Context, args []string, out io.Writer
 		}
 	}
 
-	desiredByIP := make(map[netip.Addr]struct{})
+	asOf := time.Now().UTC()
+	projector, err := history.NewUniversalHistoricalLeaseProjector(*yamlConfig, asOf)
+	if err != nil {
+		return fmt.Errorf("initialize historical lease projection: %w", err)
+	}
 	snapshot, err := history.ReplayUniversalSnapshot(ctx, history.UniversalSnapshotOptions{
 		YAMLConfig: *yamlConfig, SourceFiles: manifest, TempDirectory: tempDirectory,
 		MaxFiles: 1000, MaxInputBytes: 100 << 30, MaxExpandedBytes: 200 << 30,
 		MaxLineBytes: 1 << 20, SortMemoryBytes: 256 << 20, MaxSortBytes: 50 << 30,
-		Consume: func(_ context.Context, detection engine.UniversalDetection) error {
-			if detection.ActionType == "firewall" {
-				desiredByIP[detection.GroupIP.Unmap()] = struct{}{}
-			}
-			return nil
-		},
+		Consume: func(_ context.Context, detection engine.UniversalDetection) error { return projector.Add(detection) },
 	})
 	if err != nil || !snapshot.Complete {
 		if err != nil {
@@ -861,27 +860,31 @@ func historyRewritePlanCommand(ctx context.Context, args []string, out io.Writer
 		}
 		return fmt.Errorf("rewrite snapshot incomplete; no plan produced")
 	}
+	projection := projector.Projection()
 
 	database, err := storage.OpenReader(yamlConfig.System.Database)
 	if err != nil {
 		return fmt.Errorf("read current active firewall leases: %w", err)
 	}
 	defer database.Close()
-	current, err := database.ActiveBlocks(ctx, time.Now(), 1000)
+	current, err := database.ActiveBlocks(ctx, asOf, 1000)
 	if err != nil {
 		return fmt.Errorf("read current active firewall leases: %w", err)
 	}
 	if len(current) == 1000 {
 		return fmt.Errorf("current firewall lease set reached the 1000-row read limit; refusing to produce a potentially incomplete plan")
 	}
-	detections := make([]engine.UniversalDetection, 0, len(desiredByIP))
-	for ip := range desiredByIP {
-		detections = append(detections, engine.UniversalDetection{ActionType: "firewall", GroupIP: ip})
+	detections := make([]engine.UniversalDetection, 0, len(projection.Firewall))
+	for _, lease := range projection.Firewall {
+		detections = append(detections, engine.UniversalDetection{ActionType: "firewall", GroupIP: lease.IP})
 	}
 	plan, err := history.PlanUniversalRewrite(detections, current, snapshot.Complete, yamlConfig.System.ReleaseMissing)
 	if err != nil {
 		return fmt.Errorf("plan firewall rewrite: %w", err)
 	}
+	plan.AsOf = asOf
+	plan.DesiredFirewallLeases = projection.Firewall
+	plan.DesiredChallengeLeases = projection.Challenges
 	if artifactPath != "" {
 		artifact, err := history.NewUniversalRewritePlanArtifact(*yamlConfig, snapshot, current, plan)
 		if err != nil {

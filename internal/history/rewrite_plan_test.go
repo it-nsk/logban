@@ -173,3 +173,44 @@ func TestPlanUniversalRewriteRejectsInvalidFirewallIPWithoutRelease(t *testing.T
 		t.Fatalf("error plan includes releases: %+v", plan)
 	}
 }
+
+func TestUniversalRewritePlanIDTracksSemanticStateNotAsOfTime(t *testing.T) {
+	cfg := config.YAML09Config{System: config.YAML09System{Database: "/var/lib/logban/db.sqlite"}}
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	snapshot := UniversalSnapshotResult{Complete: true, Files: 1, Lines: 1, Parsed: 1, Detections: 1, Inputs: []UniversalSnapshotFile{{SourceID: "web", Path: "/var/log/access.log", Size: 12, SHA256: strings.Repeat("a", 64)}}}
+	ip := netip.MustParseAddr("192.0.2.10")
+	current := []storage.BlockRow{{IP: ip, RuleID: "existing", StartedAt: now.Add(-time.Hour), ExpiresAt: now.Add(time.Hour), Origin: "detected"}}
+	plan := UniversalRewritePlan{Complete: true, ReleaseMissing: true, DesiredFirewallIPs: []string{"192.0.2.10"}, KeepFirewallIPs: []string{"192.0.2.10"}, DesiredFirewallLeases: []HistoricalFirewallLease{{IP: ip, RuleID: "rule-a", Backend: "nftables", StartedAt: now, ExpiresAt: now.Add(time.Hour)}}}
+	plan.AsOf = now
+	first, err := NewUniversalRewritePlanArtifact(cfg, snapshot, current, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.AsOf = now.Add(time.Minute)
+	second, err := NewUniversalRewritePlanArtifact(cfg, snapshot, current, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.PlanID != second.PlanID || !second.Plan.AsOf.Equal(now.Add(time.Minute)) {
+		t.Fatalf("as_of changed semantic ID or was not preserved: first=%+v second=%+v", first, second)
+	}
+	changedPlan := plan
+	changedPlan.DesiredFirewallLeases = append([]HistoricalFirewallLease(nil), plan.DesiredFirewallLeases...)
+	changedPlan.DesiredFirewallLeases[0].ExpiresAt = now.Add(2 * time.Hour)
+	changedProjection, err := NewUniversalRewritePlanArtifact(cfg, snapshot, current, changedPlan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changedProjection.PlanID == first.PlanID {
+		t.Fatal("changed desired lease projection did not change plan ID")
+	}
+	changedCurrent := append([]storage.BlockRow(nil), current...)
+	changedCurrent[0].ExpiresAt = now.Add(2 * time.Hour)
+	changedLeaseState, err := NewUniversalRewritePlanArtifact(cfg, snapshot, changedCurrent, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changedLeaseState.PlanID == first.PlanID {
+		t.Fatal("changed current lease state did not change plan ID")
+	}
+}
