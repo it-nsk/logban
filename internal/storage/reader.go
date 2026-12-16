@@ -40,6 +40,10 @@ func (r *Reader) Close() error { return r.db.Close() }
 
 type DetectionRow struct {
 	ID               int64
+	SourceID         string
+	EventID          string
+	FieldsJSON       string
+	RawEvent         string
 	EventTimeText    string
 	RuleID           string
 	GroupingID       string
@@ -163,7 +167,7 @@ func (r *Reader) DetectionPage(ctx context.Context, from, to time.Time, before i
 	if from.UnixNano() < 0 || !to.After(from) || before < 0 || limit < 1 || limit > 1000 {
 		return page, fmt.Errorf("invalid detection page range, cursor, or limit")
 	}
-	query := `SELECT id,log_source,event_time_text,recorded_at_unix_ms,rule_id,grouping_id,group_values_json,trigger_ip,trigger_user_agent,method,path,raw_query,protocol,raw_event,reason,status,request_count,window_millis,threshold
+	query := `SELECT id,source_id,event_id,fields_json,is_void,event_time_text,recorded_at_unix_ms,rule_id,grouping_id,group_values_json,trigger_ip,trigger_user_agent,method,path,raw_query,protocol,raw_event,reason,status,request_count,window_millis,threshold
 		FROM detections WHERE event_time_unix_ns>=? AND event_time_unix_ns<?`
 	args := []any{from.UnixNano(), to.UnixNano()}
 	if before > 0 {
@@ -179,8 +183,13 @@ func (r *Reader) DetectionPage(ctx context.Context, from, to time.Time, before i
 	defer rows.Close()
 	for rows.Next() {
 		var d DashboardDetection
-		if err := rows.Scan(&d.ID, &d.SourceID, &d.EventTime, &d.RecordedAt, &d.Rule, &d.GroupBy, &d.Group, &d.IP, &d.UserAgent, &d.Method, &d.Path, &d.RawQuery, &d.Protocol, &d.RawEvent, &d.Reason, &d.Status, &d.Count, &d.WindowMS, &d.Threshold); err != nil {
+		var isVoid sql.NullBool
+		if err := rows.Scan(&d.ID, &d.SourceID, &d.EventID, &d.FieldsJSON, &isVoid, &d.EventTime, &d.RecordedAt, &d.Rule, &d.GroupBy, &d.Group, &d.IP, &d.UserAgent, &d.Method, &d.Path, &d.RawQuery, &d.Protocol, &d.RawEvent, &d.Reason, &d.Status, &d.Count, &d.WindowMS, &d.Threshold); err != nil {
 			return page, err
+		}
+		if isVoid.Valid {
+			value := isVoid.Bool
+			d.IsVoid = &value
 		}
 		page.Detections = append(page.Detections, d)
 	}
@@ -198,7 +207,7 @@ func (r *Reader) Detections(ctx context.Context, limit int) ([]DetectionRow, err
 	if limit < 1 || limit > 1000 {
 		return nil, fmt.Errorf("limit must be between 1 and 1000")
 	}
-	rows, err := r.db.QueryContext(ctx, `SELECT id, event_time_text, rule_id,
+	rows, err := r.db.QueryContext(ctx, `SELECT id, source_id, event_id, fields_json, raw_event, event_time_text, rule_id,
 		grouping_id, group_values_json, trigger_ip, trigger_user_agent,
 		request_count, window_millis, threshold
 		FROM detections ORDER BY id DESC LIMIT ?`, limit)
@@ -209,7 +218,7 @@ func (r *Reader) Detections(ctx context.Context, limit int) ([]DetectionRow, err
 	result := make([]DetectionRow, 0)
 	for rows.Next() {
 		var row DetectionRow
-		if err := rows.Scan(&row.ID, &row.EventTimeText, &row.RuleID, &row.GroupingID,
+		if err := rows.Scan(&row.ID, &row.SourceID, &row.EventID, &row.FieldsJSON, &row.RawEvent, &row.EventTimeText, &row.RuleID, &row.GroupingID,
 			&row.GroupValuesJSON, &row.TriggerIP, &row.TriggerUserAgent,
 			&row.RequestCount, &row.WindowMillis, &row.Threshold); err != nil {
 			return nil, err

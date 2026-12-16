@@ -35,6 +35,7 @@ func (config *YAML09Config) BuildUniversalEngine() (*engine.UniversalEngine, err
 			ID: ruleID, Event: configured.Event, Conditions: conditions,
 			Window: configured.Window, Threshold: configured.Threshold,
 			GroupBy: append([]string(nil), configured.GroupBy...), Action: configured.Action,
+			ActionType: config.Actions[configured.Action].Type,
 		})
 	}
 	return engine.NewUniversalEngine(rules, engine.UniversalOptions{Whitelist: append([]string(nil), config.System.Whitelist...)})

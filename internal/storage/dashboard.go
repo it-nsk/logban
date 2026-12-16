@@ -25,6 +25,9 @@ type TrafficPoint struct {
 type DashboardDetection struct {
 	ID         int64  `json:"id"`
 	SourceID   string `json:"source_id"`
+	EventID    string `json:"event_id"`
+	FieldsJSON string `json:"fields_json"`
+	IsVoid     *bool  `json:"is_void"`
 	EventTime  string `json:"event_time"`
 	RecordedAt int64  `json:"recorded_at"`
 	Rule       string `json:"rule"`
@@ -272,7 +275,7 @@ func (r *Reader) Dashboard(ctx context.Context, from, to time.Time, before int64
 		p.Interval = end - start
 		d.Points = append(d.Points, p)
 	}
-	query := `SELECT id,log_source,event_time_text,recorded_at_unix_ms,rule_id,grouping_id,group_values_json,trigger_ip,trigger_user_agent,method,path,raw_query,protocol,raw_event,reason,status,request_count,window_millis,threshold FROM detections WHERE event_time_unix_ns>=? AND event_time_unix_ns<?`
+	query := `SELECT id,source_id,event_id,fields_json,is_void,event_time_text,recorded_at_unix_ms,rule_id,grouping_id,group_values_json,trigger_ip,trigger_user_agent,method,path,raw_query,protocol,raw_event,reason,status,request_count,window_millis,threshold FROM detections WHERE event_time_unix_ns>=? AND event_time_unix_ns<?`
 	args := []any{from.UnixNano(), to.UnixNano()}
 	if before > 0 {
 		query += ` AND id<?`
@@ -286,9 +289,14 @@ func (r *Reader) Dashboard(ctx context.Context, from, to time.Time, before int64
 	}
 	for rows.Next() {
 		var v DashboardDetection
-		if err := rows.Scan(&v.ID, &v.SourceID, &v.EventTime, &v.RecordedAt, &v.Rule, &v.GroupBy, &v.Group, &v.IP, &v.UserAgent, &v.Method, &v.Path, &v.RawQuery, &v.Protocol, &v.RawEvent, &v.Reason, &v.Status, &v.Count, &v.WindowMS, &v.Threshold); err != nil {
+		var isVoid sql.NullBool
+		if err := rows.Scan(&v.ID, &v.SourceID, &v.EventID, &v.FieldsJSON, &isVoid, &v.EventTime, &v.RecordedAt, &v.Rule, &v.GroupBy, &v.Group, &v.IP, &v.UserAgent, &v.Method, &v.Path, &v.RawQuery, &v.Protocol, &v.RawEvent, &v.Reason, &v.Status, &v.Count, &v.WindowMS, &v.Threshold); err != nil {
 			rows.Close()
 			return d, err
+		}
+		if isVoid.Valid {
+			value := isVoid.Bool
+			v.IsVoid = &value
 		}
 		d.Detections = append(d.Detections, v)
 	}

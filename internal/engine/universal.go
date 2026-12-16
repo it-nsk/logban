@@ -36,6 +36,7 @@ type UniversalRule struct {
 	Threshold  int
 	GroupBy    []string
 	Action     string
+	ActionType string
 }
 
 type UniversalOptions struct {
@@ -49,6 +50,7 @@ type UniversalDetection struct {
 	SourceID       string
 	ParserID       string
 	Action         string
+	ActionType     string
 	GroupIP        netip.Addr
 	EventTimestamp time.Time
 	Count          int
@@ -88,6 +90,7 @@ type compiledUniversalRule struct {
 	sourceID   string
 	parserID   string
 	action     string
+	actionType string
 	window     time.Duration
 	threshold  int
 	conditions []compiledUniversalCondition
@@ -147,7 +150,7 @@ func NewUniversalEngine(rules []UniversalRule, options UniversalOptions) (*Unive
 			return nil, fmt.Errorf("rule[%q] revision: %w", rule.ID, revisionErr)
 		}
 		result.rules = append(result.rules, compiledUniversalRule{
-			id: rule.ID, revision: revision, sourceID: parts[0], parserID: parts[1], action: rule.Action,
+			id: rule.ID, revision: revision, sourceID: parts[0], parserID: parts[1], action: rule.Action, actionType: rule.ActionType,
 			window: rule.Window, threshold: rule.Threshold, conditions: conditions,
 			groups: make(map[GroupKey]*timestampWindow),
 		})
@@ -282,7 +285,7 @@ func (engine *UniversalEngine) Process(event request.UniversalEvent) ([]Universa
 		if violated {
 			evaluation.Detection = &UniversalDetection{
 				RuleID: rule.id, RuleRevision: rule.revision, SourceID: event.SourceID, ParserID: event.ParserID,
-				Action: rule.action, GroupIP: address, EventTimestamp: event.Timestamp,
+				Action: rule.action, ActionType: rule.actionType, GroupIP: address, EventTimestamp: event.Timestamp,
 				Count: count, Window: rule.window, Threshold: rule.threshold,
 			}
 		}
@@ -408,13 +411,14 @@ func universalRuleRevision(rule UniversalRule, sourceID, parserID string) (strin
 		SourceID   string               `json:"source_id"`
 		ParserID   string               `json:"parser_id"`
 		Action     string               `json:"action"`
+		ActionType string               `json:"action_type"`
 		Conditions []UniversalCondition `json:"conditions"`
 		WindowNS   int64                `json:"window_ns"`
 		Threshold  int                  `json:"threshold"`
 		GroupBy    []string             `json:"group_by"`
 	}{
 		Version: "universal-rule-v1", ID: rule.ID, SourceID: sourceID, ParserID: parserID,
-		Action: rule.Action, Conditions: append([]UniversalCondition(nil), rule.Conditions...),
+		Action: rule.Action, ActionType: rule.ActionType, Conditions: append([]UniversalCondition(nil), rule.Conditions...),
 		WindowNS: int64(rule.Window), Threshold: rule.Threshold, GroupBy: append([]string(nil), rule.GroupBy...),
 	}
 	encoded, err := json.Marshal(canonical)

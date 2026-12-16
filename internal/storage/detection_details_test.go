@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"net/netip"
 	"path/filepath"
 	"testing"
@@ -66,9 +67,10 @@ func TestOpenAddsDetectionDetailsWithoutLosingExistingRows(t *testing.T) {
 		grouping_id TEXT NOT NULL, group_values_json TEXT NOT NULL, trigger_ip TEXT NOT NULL,
 		trigger_user_agent TEXT NOT NULL, method TEXT NOT NULL DEFAULT '', path TEXT NOT NULL DEFAULT '',
 		status INTEGER NOT NULL DEFAULT 0, request_count INTEGER NOT NULL, window_millis INTEGER NOT NULL,
-		threshold INTEGER NOT NULL, dry_run INTEGER NOT NULL
+		threshold INTEGER NOT NULL, dry_run INTEGER NOT NULL, pattern_method TEXT
 	);
-	INSERT INTO detections VALUES (7,'web',1,'legacy',2,'web-sqli','ip','["203.0.113.10"]','203.0.113.10','agent','GET','/where2buy',200,1,1000,1,1)`)
+	INSERT INTO detections (id,log_source,event_time_unix_ns,event_time_text,recorded_at_unix_ms,rule_id,grouping_id,group_values_json,trigger_ip,trigger_user_agent,method,path,status,request_count,window_millis,threshold,dry_run,pattern_method)
+	VALUES (7,'web',1,'legacy',2,'web-sqli','ip','["203.0.113.10"]','203.0.113.10','agent','GET','/where2buy',200,1,1000,1,1,'GET')`)
 	if err != nil {
 		db.Close()
 		t.Fatal(err)
@@ -83,11 +85,89 @@ func TestOpenAddsDetectionDetailsWithoutLosingExistingRows(t *testing.T) {
 	}
 	defer store.Close()
 	var id int
-	var pathValue, rawQuery, protocol, rawEvent, reason string
-	if err := store.db.QueryRow(`SELECT id,path,raw_query,protocol,raw_event,reason FROM detections WHERE id=7`).Scan(&id, &pathValue, &rawQuery, &protocol, &rawEvent, &reason); err != nil {
+	var pathValue, rawQuery, protocol, rawEvent, reason, sourceID, eventID, fieldsJSON string
+	var isVoid sql.NullInt64
+	if err := store.db.QueryRow(`SELECT id,path,raw_query,protocol,raw_event,reason,source_id,event_id,fields_json,is_void FROM detections WHERE id=7`).Scan(&id, &pathValue, &rawQuery, &protocol, &rawEvent, &reason, &sourceID, &eventID, &fieldsJSON, &isVoid); err != nil {
 		t.Fatal(err)
 	}
-	if id != 7 || pathValue != "/where2buy" || rawQuery != "" || protocol != "" || rawEvent != "" || reason != "" {
-		t.Fatalf("migrated legacy row = %d %q %q %q %q %q", id, pathValue, rawQuery, protocol, rawEvent, reason)
+	if id != 7 || pathValue != "/where2buy" || rawQuery != "" || protocol != "" || rawEvent != "" || reason != "" || sourceID != "web" || eventID != "" || fieldsJSON != "{}" || isVoid.Valid {
+		t.Fatalf("migrated legacy row = id:%d HTTP:%q/%q/%q/%q/%q source:%q event:%q fields:%q void:%+v", id, pathValue, rawQuery, protocol, rawEvent, reason, sourceID, eventID, fieldsJSON, isVoid)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(path)
+	if err != nil {
+		t.Fatalf("reopen after additive detection migration: %v", err)
+	}
+	defer reopened.Close()
+	var sourceAfterReopen string
+	var isVoidAfterReopen sql.NullInt64
+	if err := reopened.db.QueryRow(`SELECT source_id,is_void FROM detections WHERE id=7`).Scan(&sourceAfterReopen, &isVoidAfterReopen); err != nil {
+		t.Fatal(err)
+	}
+	if sourceAfterReopen != "web" || isVoidAfterReopen.Valid {
+		t.Fatalf("reopened legacy metadata source=%q is_void=%+v", sourceAfterReopen, isVoidAfterReopen)
+	}
+}
+
+func TestRecordUniversalSecurityDetectionPersistsTypedFieldsWithoutHTTPValues(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "universal-detection.sqlite")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	when := time.Date(2026, 12, 16, 9, 10, 12, 0, time.FixedZone("+0700", 7*60*60))
+	address := netip.MustParseAddr("203.0.113.12")
+	event := request.UniversalEvent{
+		Timestamp: when, SourceID: "auth", ParserID: "ssh_failed", IP: &address,
+		Raw: "Dec 16 09:10:12 host sshd[808]: Failed password for demo from 203.0.113.12 port 50221 ssh2",
+		Fields: map[string]request.TypedField{
+			"reason": {Type: request.FieldString, Value: "Failed password"},
+			"user":   {Type: request.FieldString, Value: "demo"},
+			"port":   {Type: request.FieldInt, Value: int64(50221)},
+		},
+	}
+	detection := engine.UniversalDetection{
+		RuleID: "ssh-fail", RuleRevision: "revision", SourceID: "auth", ParserID: "ssh_failed",
+		Action: "observe", ActionType: "void", GroupIP: address, EventTimestamp: when,
+		Count: 3, Window: time.Minute, Threshold: 3,
+	}
+	id, err := store.RecordUniversalDetectionID(context.Background(), detection, event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sourceID, eventID, fieldsJSON, rawEvent, method, parsedPath string
+	var isVoid int
+	if err := store.db.QueryRow(`SELECT source_id,event_id,fields_json,raw_event,method,path,is_void FROM detections WHERE id=?`, id).Scan(&sourceID, &eventID, &fieldsJSON, &rawEvent, &method, &parsedPath, &isVoid); err != nil {
+		t.Fatal(err)
+	}
+	if sourceID != "auth" || eventID != "ssh_failed" || rawEvent != event.Raw || method != "" || parsedPath != "" || isVoid != 1 {
+		t.Fatalf("persisted universal row source=%q event=%q raw=%q method=%q path=%q void=%d", sourceID, eventID, rawEvent, method, parsedPath, isVoid)
+	}
+	var fields map[string]request.TypedField
+	if err := json.Unmarshal([]byte(fieldsJSON), &fields); err != nil {
+		t.Fatal(err)
+	}
+	if fields["reason"].Value != "Failed password" || fields["port"].Value != int64(50221) {
+		t.Fatalf("typed fields JSON = %+v", fields)
+	}
+	reader, err := OpenReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	page, err := reader.DetectionPage(context.Background(), when.Add(-time.Second), when.Add(time.Second), 0, 10)
+	if err != nil || len(page.Detections) != 1 {
+		t.Fatalf("detection page=%+v err=%v", page, err)
+	}
+	row := page.Detections[0]
+	if row.SourceID != "auth" || row.EventID != "ssh_failed" || row.FieldsJSON != fieldsJSON || row.RawEvent != event.Raw || row.Method != "" || row.Path != "" || row.IsVoid == nil || !*row.IsVoid {
+		t.Fatalf("dashboard/API detection = %+v", row)
+	}
+	apiRows, err := reader.Detections(context.Background(), 10)
+	if err != nil || len(apiRows) != 1 || apiRows[0].SourceID != "auth" || apiRows[0].EventID != "ssh_failed" || apiRows[0].FieldsJSON != fieldsJSON || apiRows[0].RawEvent != event.Raw {
+		t.Fatalf("detection API rows=%+v err=%v", apiRows, err)
 	}
 }

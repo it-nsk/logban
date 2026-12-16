@@ -127,6 +127,10 @@ func (store *Store) createSchema(ctx context.Context) error {
 		`CREATE TABLE IF NOT EXISTS detections (
 			id INTEGER PRIMARY KEY,
 			log_source TEXT NOT NULL DEFAULT '',
+			source_id TEXT NOT NULL DEFAULT '',
+			event_id TEXT NOT NULL DEFAULT '',
+			fields_json TEXT NOT NULL DEFAULT '{}',
+			is_void INTEGER CHECK (is_void IN (0, 1)),
 			event_time_unix_ns INTEGER NOT NULL,
 			event_time_text TEXT NOT NULL,
 		recorded_at_unix_ms INTEGER NOT NULL,
@@ -277,6 +281,10 @@ func (store *Store) createSchema(ctx context.Context) error {
 		return err
 	}
 	for _, column := range []struct{ name, definition string }{
+		{"source_id", `TEXT NOT NULL DEFAULT ''`},
+		{"event_id", `TEXT NOT NULL DEFAULT ''`},
+		{"fields_json", `TEXT NOT NULL DEFAULT '{}'`},
+		{"is_void", `INTEGER CHECK (is_void IN (0, 1))`},
 		{"method", `TEXT NOT NULL DEFAULT ''`},
 		{"path", `TEXT NOT NULL DEFAULT ''`},
 		{"raw_query", `TEXT NOT NULL DEFAULT ''`},
@@ -288,6 +296,9 @@ func (store *Store) createSchema(ctx context.Context) error {
 		if err := store.addColumnIfMissing(ctx, "detections", column.name, column.definition); err != nil {
 			return err
 		}
+	}
+	if _, err := store.db.ExecContext(ctx, `UPDATE detections SET source_id=log_source WHERE source_id=''`); err != nil {
+		return fmt.Errorf("backfill detection source IDs: %w", err)
 	}
 	if err := store.removeObsoleteColumns(ctx, "traffic_samples", "updated_at_unix_ms"); err != nil {
 		return err
@@ -505,6 +516,10 @@ func (store *Store) migrateDetections(ctx context.Context) error {
 	if _, err := tx.ExecContext(ctx, `CREATE TABLE detections_new (
 		id INTEGER PRIMARY KEY,
 		log_source TEXT NOT NULL DEFAULT '',
+		source_id TEXT NOT NULL DEFAULT '',
+		event_id TEXT NOT NULL DEFAULT '',
+		fields_json TEXT NOT NULL DEFAULT '{}',
+		is_void INTEGER CHECK (is_void IN (0, 1)),
 		event_time_unix_ns INTEGER NOT NULL,
 		event_time_text TEXT NOT NULL,
 		recorded_at_unix_ms INTEGER NOT NULL,
@@ -527,7 +542,7 @@ func (store *Store) migrateDetections(ctx context.Context) error {
 	)`); err != nil {
 		return fmt.Errorf("create migrated detections table: %w", err)
 	}
-	const persistedColumns = `id, log_source, event_time_unix_ns, event_time_text, recorded_at_unix_ms,
+	const persistedColumns = `id, log_source, source_id, event_id, fields_json, is_void, event_time_unix_ns, event_time_text, recorded_at_unix_ms,
 		rule_id, grouping_id, group_values_json, trigger_ip, trigger_user_agent,
 		method, path, raw_query, protocol, raw_event, reason, status,
 		request_count, window_millis, threshold, dry_run`
@@ -625,11 +640,12 @@ func (store *Store) RecordDetectionID(ctx context.Context, detection engine.Dete
 		return 0, fmt.Errorf("encode detection group values: %w", err)
 	}
 	result, err := store.db.ExecContext(ctx, `INSERT INTO detections (
-		log_source, event_time_unix_ns, event_time_text, recorded_at_unix_ms,
+		log_source, source_id, event_time_unix_ns, event_time_text, recorded_at_unix_ms,
 		rule_id, grouping_id, group_values_json,
 		trigger_ip, trigger_user_agent, method, path, raw_query, protocol, raw_event, reason, status, request_count, window_millis,
 		threshold, dry_run
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		detection.LogSource,
 		detection.LogSource,
 		event.Timestamp.UnixNano(),
 		event.Timestamp.Format(time.RFC3339Nano),
@@ -657,6 +673,62 @@ func (store *Store) RecordDetectionID(ctx context.Context, detection engine.Dete
 	id, err := result.LastInsertId()
 	if err != nil {
 		return 0, fmt.Errorf("read detection id: %w", err)
+	}
+	return id, nil
+}
+
+// RecordUniversalDetectionID persists a source-independent detection. Legacy
+// HTTP columns stay empty; typed parsed fields are stored in fields_json.
+func (store *Store) RecordUniversalDetectionID(ctx context.Context, detection engine.UniversalDetection, event request.UniversalEvent) (int64, error) {
+	if err := event.Validate(); err != nil {
+		return 0, fmt.Errorf("validate universal detection event: %w", err)
+	}
+	if event.IP == nil {
+		return 0, fmt.Errorf("universal detection requires an IP group")
+	}
+	if !detection.GroupIP.IsValid() || event.IP.Unmap() != detection.GroupIP.Unmap() {
+		return 0, fmt.Errorf("universal detection group IP does not match event IP")
+	}
+	if detection.SourceID != event.SourceID || detection.ParserID != event.ParserID {
+		return 0, fmt.Errorf("universal detection source/parser identity does not match event")
+	}
+	groupValues, err := json.Marshal([]string{detection.GroupIP.Unmap().String()})
+	if err != nil {
+		return 0, fmt.Errorf("encode universal detection group values: %w", err)
+	}
+	fields := event.Fields
+	if fields == nil {
+		fields = map[string]request.TypedField{}
+	}
+	fieldsJSON, err := json.Marshal(fields)
+	if err != nil {
+		return 0, fmt.Errorf("encode universal event fields: %w", err)
+	}
+	isVoid := 0
+	switch detection.ActionType {
+	case "void":
+		isVoid = 1
+	case "challenge", "firewall":
+	default:
+		return 0, fmt.Errorf("unsupported universal detection action type %q", detection.ActionType)
+	}
+	result, err := store.db.ExecContext(ctx, `INSERT INTO detections (
+		log_source, source_id, event_id, fields_json, is_void,
+		event_time_unix_ns, event_time_text, recorded_at_unix_ms,
+		rule_id, grouping_id, group_values_json, trigger_ip, trigger_user_agent,
+		raw_event, request_count, window_millis, threshold, dry_run
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		detection.SourceID, detection.SourceID, detection.ParserID, string(fieldsJSON), isVoid,
+		event.Timestamp.UnixNano(), event.Timestamp.Format(time.RFC3339Nano), time.Now().UnixMilli(),
+		detection.RuleID, "ip", string(groupValues), detection.GroupIP.Unmap().String(), "",
+		event.Raw, detection.Count, detection.Window.Milliseconds(), detection.Threshold, true,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("record universal detection: %w", err)
+	}
+	id, err := result.LastInsertId()
+	if err != nil {
+		return 0, fmt.Errorf("read universal detection id: %w", err)
 	}
 	return id, nil
 }
