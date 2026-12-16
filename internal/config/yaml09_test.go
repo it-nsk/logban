@@ -2,11 +2,13 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/it-nsk/logban/internal/engine"
 	"github.com/it-nsk/logban/internal/parser"
 )
 
@@ -177,6 +179,66 @@ func TestYAML09ConfigCompilesSourceAndParsesFixture(t *testing.T) {
 	for name, want := range parityFields {
 		if got := event.Fields[name].Value; got != want {
 			t.Errorf("YAML09 field %q = %#v; legacy = %#v", name, got, want)
+		}
+	}
+}
+
+func TestYAML09ConfigParserAndEngineIntegration(t *testing.T) {
+	data, err := os.ReadFile("../../config.yaml")
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			t.Skip("config.yaml is a local working-tree sample and is not included in every checkout")
+		}
+		t.Fatal(err)
+	}
+	config, err := DecodeYAML09(strings.NewReader(string(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule := config.Rules["site-soft"]
+	if rule.Threshold != 8 || rule.Action != "challenge_1" {
+		t.Fatalf("sample rule threshold/action = %d/%q, want 8/challenge_1", rule.Threshold, rule.Action)
+	}
+	compiledParser, err := config.Sources["nginx_access_log1"].CompileParser("nginx_access_log1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	universalEngine, err := config.BuildUniversalEngine()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2000, time.October, 10, 13, 55, 36, 0, time.FixedZone("-0700", -7*60*60))
+	processLine := func(at time.Time, path string) (bool, *engine.UniversalDetection) {
+		t.Helper()
+		line := fmt.Sprintf(`203.0.113.7 - - [%s] "GET %s HTTP/1.1" 200 123 "-" "fixture-agent" "application"`, at.Format("02/Jan/2006:15:04:05 -0700"), path)
+		event, parseErr := compiledParser.ParseRecord(line, parser.YAML09ParseContext{})
+		if parseErr != nil {
+			t.Fatal(parseErr)
+		}
+		results, matched, processErr := universalEngine.Process(event)
+		if processErr != nil {
+			t.Fatal(processErr)
+		}
+		if len(results) == 0 {
+			return matched, nil
+		}
+		return matched, results[0].Detection
+	}
+	if matched, detection := processLine(base, "/other"); matched || detection != nil {
+		t.Fatalf("non-matching path matched=%v detection=%+v", matched, detection)
+	}
+	for index := 1; index <= 8; index++ {
+		matched, detection := processLine(base.Add(time.Duration(index)*time.Second), "/")
+		if !matched {
+			t.Fatalf("matching record %d was not reported as matched", index)
+		}
+		if index < 8 && detection != nil {
+			t.Fatalf("record %d detected before threshold: %+v", index, detection)
+		}
+		if index == 8 {
+			if detection == nil || detection.Action != "challenge_1" || detection.SourceID != "nginx_access_log1" || detection.ParserID != "nginx_access_1" || detection.Count != 8 {
+				t.Fatalf("threshold detection = %+v", detection)
+			}
 		}
 	}
 }
