@@ -418,6 +418,107 @@ func TestHistoryImportCommandPublishesOnlyIsolatedOutput(t *testing.T) {
 	}
 }
 
+func TestHistoryImportCommandUsesYAML09UniversalPipeline(t *testing.T) {
+	root := t.TempDir()
+	logs := filepath.Join(root, "logs")
+	if err := os.Mkdir(logs, 0700); err != nil {
+		t.Fatal(err)
+	}
+	contents := "2024-01-01T00:00:01Z 192.0.2.9 /login\n" +
+		"2024-01-01T00:00:02Z 192.0.2.9 /login\n" +
+		"2024-01-01T00:00:03Z 192.0.2.9 /other\n"
+	if err := os.WriteFile(filepath.Join(logs, "access.log"), []byte(contents), 0600); err != nil {
+		t.Fatal(err)
+	}
+	liveDB := filepath.Join(root, "live.sqlite")
+	configFile := filepath.Join(root, "config.yaml")
+	document := strings.Join([]string{
+		"system:",
+		"  database: " + liveDB,
+		"  whitelist: []",
+		"  rewrite_history: false",
+		"  release_missing: false",
+		"sources:",
+		"  web:",
+		"    type: file",
+		"    path: /unused/live.log",
+		"    events:",
+		"      access:",
+		"        match: '^(?P<timestamp>\\S+) (?P<ip>\\S+) (?P<path>\\S+)$'",
+		"        parse:",
+		"          timestamp:",
+		"            type: datetime",
+		"            format: '2006-01-02T15:04:05Z07:00'",
+		"          ip: ip",
+		"          fields:",
+		"            path: string",
+		"rules:",
+		"  login:",
+		"    event: web.access",
+		"    conditions:",
+		"      - field: path",
+		"        operator: equals",
+		"        value: /login",
+		"    window: 10s",
+		"    threshold: 2",
+		"    group_by: [ip]",
+		"    action: observe",
+		"actions:",
+		"  observe:",
+		"    type: void",
+		"    dedupe_for: 1m",
+	}, "\n") + "\n"
+	if err := os.WriteFile(configFile, []byte(document), 0600); err != nil {
+		t.Fatal(err)
+	}
+	output := filepath.Join(root, "history.sqlite")
+	var printed bytes.Buffer
+	err := executeCommand(context.Background(), []string{
+		"history", "import", "--config", configFile, "--source", "web", "--directory", logs,
+		"--name-regex", `^access\.log$`, "--output", output, "--sort-memory-bytes", "256", "--max-sort-bytes", "1048576",
+	}, slog.Default(), &printed)
+	if err != nil {
+		t.Fatalf("YAML history import: %v\n%s", err, printed.String())
+	}
+	if !strings.Contains(printed.String(), "actions and live database are disabled") || !strings.Contains(printed.String(), "parsed: 3; ignored: 0; malformed: 0") || !strings.Contains(printed.String(), "detections: 1") {
+		t.Fatalf("output = %s", printed.String())
+	}
+	if _, err := os.Stat(liveDB); !os.IsNotExist(err) {
+		t.Fatalf("YAML history import touched live database: %v", err)
+	}
+	db, err := sql.Open("sqlite3", output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var sourceID, eventID, raw, fields string
+	var isVoid int
+	if err := db.QueryRow(`SELECT source_id,event_id,raw_event,fields_json,is_void FROM detections`).Scan(&sourceID, &eventID, &raw, &fields, &isVoid); err != nil {
+		t.Fatal(err)
+	}
+	if sourceID != "web" || eventID != "access" || isVoid != 1 || raw != "2024-01-01T00:00:02Z 192.0.2.9 /login" || !strings.Contains(fields, `"path":{"type":"string","value":"/login"}`) {
+		t.Fatalf("universal detection source/event/void/raw/fields = %q/%q/%d/%q/%s", sourceID, eventID, isVoid, raw, fields)
+	}
+	var requests, matched int
+	if err := db.QueryRow(`SELECT SUM(requests),SUM(matched_requests) FROM traffic_samples`).Scan(&requests, &matched); err != nil {
+		t.Fatal(err)
+	}
+	if requests != 3 || matched != 2 {
+		t.Fatalf("universal traffic requests=%d matched=%d", requests, matched)
+	}
+}
+
+func TestHistoryImportConfigSelectionKeepsMalformedJSONOnLegacyDecoder(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "broken.json")
+	if err := os.WriteFile(path, []byte(`{"system": `), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := loadHistoryImportConfig(path)
+	if err == nil || strings.Contains(err.Error(), "YAML 0.9") {
+		t.Fatalf("malformed JSON was not kept on the JSON decoder path: %v", err)
+	}
+}
+
 func TestParseHistoryPeriodRequiresBothOrderedRFC3339Bounds(t *testing.T) {
 	if _, _, err := parseHistoryPeriod("2024-01-01T00:00:00Z", ""); err == nil {
 		t.Fatal("one-sided period was accepted")

@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -898,7 +900,7 @@ func historyImportCommand(ctx context.Context, args []string, out io.Writer) err
 	var maxInputBytes, maxExpandedBytes, sortMemoryBytes, maxSortBytes, allowMalformed int64
 	f := flag.NewFlagSet("history import", flag.ContinueOnError)
 	f.SetOutput(out)
-	f.StringVar(&configFile, "config", configPath(), "configuration whose source and enabled rules are snapshotted")
+	f.StringVar(&configFile, "config", configPath(), "JSON 0.8 or YAML 0.9 configuration whose source and rules are snapshotted")
 	f.StringVar(&sourceID, "source", "", "configured logical log source")
 	f.StringVar(&directory, "directory", "", "absolute directory containing archived logs")
 	f.StringVar(&nameRegex, "name-regex", "", "Go RE2 expression matched against base filenames")
@@ -928,7 +930,7 @@ func historyImportCommand(ctx context.Context, args []string, out io.Writer) err
 	if err != nil {
 		return err
 	}
-	cfg, err := config.Load(configFile)
+	cfg, yamlConfig, err := loadHistoryImportConfig(configFile)
 	if err != nil {
 		return err
 	}
@@ -940,7 +942,7 @@ func historyImportCommand(ctx context.Context, args []string, out io.Writer) err
 		}
 	}
 	fmt.Fprintf(out, "Historical import started: source=%s output=%s; actions and live database are disabled.\n", sourceID, outputPath)
-	result, err := history.Import(ctx, history.ImportOptions{
+	importOptions := history.ImportOptions{
 		Config: cfg, SourceID: sourceID, Directory: directory, NameRegex: nameRegex, OutputPath: outputPath,
 		Order: order, Location: location, SyslogYear: syslogYear, MaxFiles: maxFiles,
 		MaxInputBytes: maxInputBytes, MaxExpandedBytes: maxExpandedBytes, MaxLineBytes: maxLineBytes,
@@ -954,7 +956,13 @@ func historyImportCommand(ctx context.Context, args []string, out io.Writer) err
 				fmt.Fprintf(out, "Analyzed: %d/%d events; detections: %d\n", progress.Processed, progress.Parsed, progress.Detections)
 			}
 		},
-	})
+	}
+	var result history.ImportResult
+	if yamlConfig != nil {
+		result, err = history.ImportUniversal(ctx, history.UniversalImportOptions{ImportOptions: importOptions, YAMLConfig: *yamlConfig})
+	} else {
+		result, err = history.Import(ctx, importOptions)
+	}
 	if err != nil {
 		return err
 	}
@@ -969,6 +977,33 @@ func historyImportCommand(ctx context.Context, args []string, out io.Writer) err
 			formatHistoryTime(result.From), formatHistoryTime(result.To), formatHistoryTime(result.WarmupFrom), result.WarmupComplete)
 	}
 	return err
+}
+
+func loadHistoryImportConfig(path string) (config.Config, *config.YAML09Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return config.Config{}, nil, fmt.Errorf("read configuration %q: %w", path, err)
+	}
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) > 0 && trimmed[0] == '{' {
+		if !json.Valid(trimmed) {
+			legacy, err := config.Load(path)
+			return legacy, nil, err
+		}
+		var topLevel map[string]json.RawMessage
+		if err := json.Unmarshal(trimmed, &topLevel); err != nil {
+			return config.Config{}, nil, fmt.Errorf("inspect configuration %q: %w", path, err)
+		}
+		if _, isYAML09 := topLevel["system"]; !isYAML09 {
+			legacy, err := config.Load(path)
+			return legacy, nil, err
+		}
+	}
+	yamlConfig, err := config.DecodeYAML09(bytes.NewReader(data))
+	if err != nil {
+		return config.Config{}, nil, fmt.Errorf("load YAML 0.9 configuration %q: %w", path, err)
+	}
+	return config.Config{}, &yamlConfig, nil
 }
 
 func parseHistoryPeriod(fromText, toText string) (time.Time, time.Time, error) {
