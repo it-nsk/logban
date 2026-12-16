@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/it-nsk/logban/internal/action"
+	"github.com/it-nsk/logban/internal/config"
 	"github.com/it-nsk/logban/internal/history"
 	"github.com/it-nsk/logban/internal/storage"
 )
@@ -52,7 +54,7 @@ func TestHistoryRewritePlanUnionsSourcesAndDoesNotReleaseWhenDisabled(t *testing
 	if err := json.Unmarshal(output.Bytes(), &plan); err != nil {
 		t.Fatalf("decode plan %q: %v", output.String(), err)
 	}
-	if !plan.Complete || plan.ReleaseMissing || strings.Join(plan.DesiredFirewallIPs, ",") != "192.0.2.1,192.0.2.2" || strings.Join(plan.KeepFirewallIPs, ",") != "192.0.2.1" || strings.Join(plan.AddFirewallIPs, ",") != "192.0.2.2" || len(plan.ReleaseFirewallIPs) != 0 {
+	if !plan.Complete || plan.ReleaseMissing || strings.Join(plan.DesiredFirewallIPs, ",") != "192.0.2.1,192.0.2.2" || len(plan.KeepFirewallIPs) != 0 || strings.Join(plan.ReplaceFirewallIPs, ",") != "192.0.2.1" || strings.Join(plan.AddFirewallIPs, ",") != "192.0.2.2" || len(plan.ReleaseFirewallIPs) != 0 {
 		t.Fatalf("plan = %+v", plan)
 	}
 	artifactPath := filepath.Join(root, "rewrite-plan.json")
@@ -504,6 +506,139 @@ func (fixture *rewritePlanFixture) assertDatabaseUnchanged(t *testing.T, wantRow
 	}
 }
 
+type rewriteApplyFakeBackend struct {
+	applied []action.BlockRequest
+	removed []netip.Addr
+}
+
+func (b *rewriteApplyFakeBackend) Apply(_ context.Context, r action.BlockRequest) action.Result {
+	b.applied = append(b.applied, r)
+	return action.Result{Status: action.StatusApplied, IP: r.IP, ExpiresAt: r.ExpiresAt}
+}
+func (b *rewriteApplyFakeBackend) Remove(_ context.Context, ip netip.Addr) action.Result {
+	b.removed = append(b.removed, ip)
+	return action.Result{Status: action.StatusRemoved, IP: ip}
+}
+func (b *rewriteApplyFakeBackend) ReadManagedBlocks(context.Context) ([]action.ManagedBlock, error) {
+	return nil, nil
+}
+
+func TestHistoryRewriteApplyRejectsWrongConfirmationAndStalePlanBeforeActions(t *testing.T) {
+	fixture := newRewritePlanFixture(t)
+	path, artifact := fixture.saveArtifact(t)
+	backend := &rewriteApplyFakeBackend{}
+	old := rewriteApplyRouterFactory
+	defer func() { rewriteApplyRouterFactory = old }()
+	rewriteApplyRouterFactory = func(config.YAML09Config) (action.Action, error) {
+		return action.Router{ByRule: map[string]action.Action{"alpha-rule": backend, "beta-rule": backend}, ByBackend: map[string]action.Action{"nftables": backend}, BackendByRule: map[string]string{"alpha-rule": "nftables", "beta-rule": "nftables"}}, nil
+	}
+	args := []string{"rewrite-apply", "--config", fixture.configPath, "--source-file", "alpha=" + fixture.alphaPath, "--source-file", "beta=" + fixture.betaPath, "--plan", path, "--confirm-plan", artifact.PlanID}
+	wrong := append([]string(nil), args...)
+	wrong[len(wrong)-1] = strings.Repeat("0", 64)
+	if err := historyCommand(context.Background(), wrong, &bytes.Buffer{}); err == nil {
+		t.Fatal("wrong confirmation accepted")
+	}
+	if len(backend.applied)+len(backend.removed) != 0 {
+		t.Fatal("wrong confirmation invoked backend")
+	}
+	if err := os.WriteFile(fixture.alphaPath, []byte(fixture.alphaLine+" changed\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := historyCommand(context.Background(), args, &bytes.Buffer{}); err == nil {
+		t.Fatal("stale plan accepted")
+	}
+	if len(backend.applied)+len(backend.removed) != 0 {
+		t.Fatal("stale plan invoked backend")
+	}
+}
+
+func TestHistoryRewriteApplyFreshPlanUsesFakeBackend(t *testing.T) {
+	fixture := newRewritePlanFixture(t)
+	path, artifact := fixture.saveArtifact(t)
+	backend := &rewriteApplyFakeBackend{}
+	old := rewriteApplyRouterFactory
+	defer func() { rewriteApplyRouterFactory = old }()
+	rewriteApplyRouterFactory = func(config.YAML09Config) (action.Action, error) {
+		return action.Router{ByRule: map[string]action.Action{"alpha-rule": backend, "beta-rule": backend}, ByBackend: map[string]action.Action{"nftables": backend}, BackendByRule: map[string]string{"alpha-rule": "nftables", "beta-rule": "nftables"}}, nil
+	}
+	args := []string{"rewrite-apply", "--config", fixture.configPath, "--source-file", "alpha=" + fixture.alphaPath, "--source-file", "beta=" + fixture.betaPath, "--plan", path, "--confirm-plan", artifact.PlanID}
+	var out bytes.Buffer
+	if err := historyCommand(context.Background(), args, &out); err != nil {
+		t.Fatalf("apply: %v output=%s", err, out.String())
+	}
+	if len(backend.applied) != 2 || len(backend.removed) != 0 {
+		t.Fatalf("backend apply=%+v remove=%v", backend.applied, backend.removed)
+	}
+}
+
+func TestHistoryRewriteApplyRejectsDisabledAndLockedDatabaseBeforeActions(t *testing.T) {
+	fixture := newRewritePlanFixture(t)
+	planPath, artifact := fixture.saveArtifact(t)
+	backend := &rewriteApplyFakeBackend{}
+	old := rewriteApplyRouterFactory
+	defer func() { rewriteApplyRouterFactory = old }()
+	rewriteApplyRouterFactory = func(config.YAML09Config) (action.Action, error) {
+		return action.Router{ByRule: map[string]action.Action{"alpha-rule": backend, "beta-rule": backend}, ByBackend: map[string]action.Action{"nftables": backend}, BackendByRule: map[string]string{"alpha-rule": "nftables", "beta-rule": "nftables"}}, nil
+	}
+	args := []string{"rewrite-apply", "--config", fixture.configPath, "--source-file", "alpha=" + fixture.alphaPath, "--source-file", "beta=" + fixture.betaPath, "--plan", planPath, "--confirm-plan", artifact.PlanID}
+	configBytes, err := os.ReadFile(fixture.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	disabled := strings.Replace(string(configBytes), "rewrite_history: true", "rewrite_history: false", 1)
+	disabledPath := filepath.Join(fixture.root, "disabled.yaml")
+	if err := os.WriteFile(disabledPath, []byte(disabled), 0600); err != nil {
+		t.Fatal(err)
+	}
+	disabledArgs := append([]string(nil), args...)
+	disabledArgs[2] = disabledPath
+	if err := historyCommand(context.Background(), disabledArgs, &bytes.Buffer{}); err == nil {
+		t.Fatal("rewrite_history=false accepted")
+	}
+	lock, err := storage.AcquireDatabaseRuntimeLock(fixture.databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := historyCommand(context.Background(), args, &bytes.Buffer{}); err == nil {
+		t.Fatal("apply accepted while DB locked")
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if len(backend.applied)+len(backend.removed) != 0 {
+		t.Fatalf("blocked apply reached backend: apply=%v remove=%v", backend.applied, backend.removed)
+	}
+}
+
+func TestHistoryRewriteApplyRejectsChangedConfigBeforeActions(t *testing.T) {
+	fixture := newRewritePlanFixture(t)
+	planPath, artifact := fixture.saveArtifact(t)
+	backend := &rewriteApplyFakeBackend{}
+	old := rewriteApplyRouterFactory
+	defer func() { rewriteApplyRouterFactory = old }()
+	rewriteApplyRouterFactory = func(config.YAML09Config) (action.Action, error) {
+		return action.Router{ByRule: map[string]action.Action{"alpha-rule": backend, "beta-rule": backend}, ByBackend: map[string]action.Action{"nftables": backend}, BackendByRule: map[string]string{"alpha-rule": "nftables", "beta-rule": "nftables"}}, nil
+	}
+	b, err := os.ReadFile(fixture.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := strings.Replace(string(b), "threshold: 1", "threshold: 2", 1)
+	if changed == string(b) {
+		t.Fatal("fixture config threshold not found")
+	}
+	if err := os.WriteFile(fixture.configPath, []byte(changed), 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"rewrite-apply", "--config", fixture.configPath, "--source-file", "alpha=" + fixture.alphaPath, "--source-file", "beta=" + fixture.betaPath, "--plan", planPath, "--confirm-plan", artifact.PlanID}
+	if err := historyCommand(context.Background(), args, &bytes.Buffer{}); err == nil {
+		t.Fatal("changed config accepted")
+	}
+	if len(backend.applied)+len(backend.removed) != 0 {
+		t.Fatal("changed config reached backend")
+	}
+}
+
 func writeRewritePlanConfig(t *testing.T, root, databasePath string) string {
 	return writeRewritePlanConfigRelease(t, root, databasePath, false)
 }
@@ -523,6 +658,10 @@ func writeRewritePlanConfigRelease(t *testing.T, root, databasePath string, rele
 		"        match: '^(?P<timestamp>\\S+) (?P<ip>\\S+) (?P<path>\\S+)$'", "        parse:", "          timestamp:", "            type: datetime", "            format: '2006-01-02T15:04:05Z07:00'", "          ip: ip", "          fields:", "            path: string",
 		"rules:", "  alpha-rule:", "    event: alpha.alpha-access", "    conditions:", "      - field: path", "        operator: equals", "        value: /hit", "    window: 10s", "    threshold: 1", "    group_by: [ip]", "    action: firewall",
 		"  beta-rule:", "    event: beta.beta-access", "    conditions:", "      - field: path", "        operator: equals", "        value: /hit", "    window: 10s", "    threshold: 1", "    group_by: [ip]", "    action: firewall",
+		"  existing:", "    event: alpha.alpha-access", "    conditions:", "      - field: path", "        operator: equals", "        value: /never", "    window: 10s", "    threshold: 1", "    group_by: [ip]", "    action: firewall",
+		"  current:", "    event: alpha.alpha-access", "    conditions:", "      - field: path", "        operator: equals", "        value: /never", "    window: 10s", "    threshold: 1", "    group_by: [ip]", "    action: firewall",
+		"  stale:", "    event: alpha.alpha-access", "    conditions:", "      - field: path", "        operator: equals", "        value: /never", "    window: 10s", "    threshold: 1", "    group_by: [ip]", "    action: firewall",
+		"  changed:", "    event: alpha.alpha-access", "    conditions:", "      - field: path", "        operator: equals", "        value: /never", "    window: 10s", "    threshold: 1", "    group_by: [ip]", "    action: firewall",
 		"  challenge-rule:", "    event: beta.beta-access", "    conditions:", "      - field: path", "        operator: equals", "        value: /hit", "    window: 10s", "    threshold: 1", "    group_by: [ip]", "    action: challenge",
 		"actions:", "  firewall:", "    type: firewall", "    backend: nftables", "  challenge:", "    type: challenge",
 	}

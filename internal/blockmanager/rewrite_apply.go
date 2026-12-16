@@ -160,6 +160,15 @@ func (manager *Manager) ApplyFirewallLeaseRewrite(ctx context.Context, rewrite s
 
 func validateRewriteOperations(rewrite storage.FirewallLeaseRewrite, current []storage.BlockRow, router action.Router, locations map[netip.Addr]map[string]time.Time) error {
 	currentByIP := make(map[netip.Addr]storage.BlockRow, len(current))
+	seenOperations := make(map[netip.Addr]string)
+	claim := func(ip netip.Addr, operation string) error {
+		ip = ip.Unmap()
+		if old, exists := seenOperations[ip]; exists {
+			return fmt.Errorf("firewall rewrite IP %s appears in both %s and %s", ip, old, operation)
+		}
+		seenOperations[ip] = operation
+		return nil
+	}
 	for _, row := range current {
 		currentByIP[row.IP.Unmap()] = row
 	}
@@ -203,11 +212,17 @@ func validateRewriteOperations(rewrite storage.FirewallLeaseRewrite, current []s
 		return nil
 	}
 	for _, target := range rewrite.Add {
+		if err := claim(target.IP, "add"); err != nil {
+			return err
+		}
 		if err := validateNew(target); err != nil {
 			return err
 		}
 	}
 	for _, replacement := range rewrite.Replace {
+		if err := claim(replacement.Old.IP, "replace"); err != nil {
+			return err
+		}
 		if err := validateOld(replacement.Old); err != nil {
 			return err
 		}
@@ -227,6 +242,9 @@ func validateRewriteOperations(rewrite storage.FirewallLeaseRewrite, current []s
 		}
 	}
 	for _, target := range rewrite.Release {
+		if err := claim(target.IP, "release"); err != nil {
+			return err
+		}
 		if err := validateOld(target); err != nil {
 			return err
 		}

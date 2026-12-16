@@ -250,6 +250,34 @@ func TestApplyFirewallLeaseRewriteAcceptsOnlySubsecondBackendExpiryDifference(t 
 	}
 }
 
+func TestApplyFirewallLeaseRewriteRejectsDuplicateIPOperationsBeforeBackend(t *testing.T) {
+	manager, store := newTestManager(t, &testAction{})
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	current, err := store.UnexpiredBlocks(ctx, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ip := netip.MustParseAddr("192.0.2.25")
+	backend := &rewriteBackend{blocks: map[netip.Addr]time.Time{}}
+	manager.action = action.Router{
+		ByRule:        map[string]action.Action{"rule": backend},
+		ByBackend:     map[string]action.Action{"nftables": backend},
+		BackendByRule: map[string]string{"rule": "nftables"},
+	}
+	target := storage.FirewallLeaseTarget{IP: ip, RuleID: "rule", ActionID: "action", Backend: "nftables", StartedAt: now, ExpiresAt: now.Add(time.Hour)}
+	err = manager.ApplyFirewallLeaseRewrite(ctx, storage.FirewallLeaseRewrite{
+		AsOf: now, ExpectedCurrent: current,
+		Add: []storage.FirewallLeaseTarget{target}, Release: []storage.FirewallLeaseTarget{target},
+	})
+	if err == nil || !strings.Contains(err.Error(), "appears in both add and release") {
+		t.Fatalf("duplicate operation error=%v", err)
+	}
+	if len(backend.applyCalls) != 0 || len(backend.removeCalls) != 0 {
+		t.Fatalf("duplicate plan reached backend: apply=%v remove=%v", backend.applyCalls, backend.removeCalls)
+	}
+}
+
 func TestApplyFirewallLeaseRewriteDBConflictCompensatesAndReportsCompensationFailure(t *testing.T) {
 	for _, failCompensation := range []bool{false, true} {
 		t.Run(fmt.Sprintf("compensation_failure_%t", failCompensation), func(t *testing.T) {

@@ -34,6 +34,7 @@ const historyUsage = `Usage:
   logban history publish --config FILE --database FILE --confirm-import ID
   logban history rewrite-rule --config FILE --database FILE --confirm-import ID --rule ID --from RFC3339 --to RFC3339
   logban history rewrite-plan --config FILE --source-file SOURCE=ABS_PATH [--source-file SOURCE=ABS_PATH...]
+  logban history rewrite-apply --config FILE --source-file SOURCE=ABS_PATH... --plan FILE --confirm-plan ID
   logban history preflight --database FILE --database FILE [--database FILE...]
   logban history catalog list --catalog FILE
   logban history catalog coverage --catalog FILE --source ID --from RFC3339 --to RFC3339
@@ -87,6 +88,9 @@ func historyCommand(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if args[0] == "rewrite-plan" {
 		return historyRewritePlanCommand(ctx, args[1:], out)
+	}
+	if args[0] == "rewrite-apply" {
+		return historyRewriteApplyCommand(ctx, args[1:], out)
 	}
 	if args[0] == "preflight" {
 		return historyPreflightCommand(ctx, args[1:], out)
@@ -863,52 +867,12 @@ func historyRewritePlanCommand(ctx context.Context, args []string, out io.Writer
 	}
 
 	asOf := time.Now().UTC()
-	projector, err := history.NewUniversalHistoricalLeaseProjector(*yamlConfig, asOf)
+	artifact, err := buildUniversalRewriteArtifact(ctx, *yamlConfig, manifest, tempDirectory, asOf)
 	if err != nil {
-		return fmt.Errorf("initialize historical lease projection: %w", err)
+		return err
 	}
-	snapshot, err := history.ReplayUniversalSnapshot(ctx, history.UniversalSnapshotOptions{
-		YAMLConfig: *yamlConfig, SourceFiles: manifest, TempDirectory: tempDirectory,
-		MaxFiles: 1000, MaxInputBytes: 100 << 30, MaxExpandedBytes: 200 << 30,
-		MaxLineBytes: 1 << 20, SortMemoryBytes: 256 << 20, MaxSortBytes: 50 << 30,
-		Consume: func(_ context.Context, detection engine.UniversalDetection) error { return projector.Add(detection) },
-	})
-	if err != nil || !snapshot.Complete {
-		if err != nil {
-			return fmt.Errorf("rewrite snapshot incomplete; no plan produced: %w", err)
-		}
-		return fmt.Errorf("rewrite snapshot incomplete; no plan produced")
-	}
-	projection := projector.Projection()
-
-	database, err := storage.OpenReader(yamlConfig.System.Database)
-	if err != nil {
-		return fmt.Errorf("read current active firewall leases: %w", err)
-	}
-	defer database.Close()
-	current, err := database.ActiveBlocks(ctx, asOf, 1000)
-	if err != nil {
-		return fmt.Errorf("read current active firewall leases: %w", err)
-	}
-	if len(current) == 1000 {
-		return fmt.Errorf("current firewall lease set reached the 1000-row read limit; refusing to produce a potentially incomplete plan")
-	}
-	detections := make([]engine.UniversalDetection, 0, len(projection.Firewall))
-	for _, lease := range projection.Firewall {
-		detections = append(detections, engine.UniversalDetection{ActionType: "firewall", GroupIP: lease.IP})
-	}
-	plan, err := history.PlanUniversalRewrite(detections, current, snapshot.Complete, yamlConfig.System.ReleaseMissing)
-	if err != nil {
-		return fmt.Errorf("plan firewall rewrite: %w", err)
-	}
-	plan.AsOf = asOf
-	plan.DesiredFirewallLeases = projection.Firewall
-	plan.DesiredChallengeLeases = projection.Challenges
+	plan := artifact.Plan
 	if artifactPath != "" || verifyPlanPath != "" {
-		artifact, err := history.NewUniversalRewritePlanArtifact(*yamlConfig, snapshot, current, plan)
-		if err != nil {
-			return err
-		}
 		if verifyPlanPath != "" {
 			stored := verifiedArtifact
 			if stored.PlanID != confirmPlanID {
@@ -931,9 +895,52 @@ func historyRewritePlanCommand(ctx context.Context, args []string, out io.Writer
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(plan)
 	}
-	_, err = fmt.Fprintf(out, "Complete: %t\nRelease missing: %t\nAdd: %s\nKeep: %s\nRelease: %s\nPreserve: %s\n",
-		plan.Complete, plan.ReleaseMissing, strings.Join(plan.AddFirewallIPs, ","), strings.Join(plan.KeepFirewallIPs, ","), strings.Join(plan.ReleaseFirewallIPs, ","), strings.Join(plan.PreserveFirewallIPs, ","))
+	_, err = fmt.Fprintf(out, "Complete: %t\nRelease missing: %t\nAdd: %s\nKeep: %s\nReplace: %s\nRelease: %s\nPreserve: %s\n",
+		plan.Complete, plan.ReleaseMissing, strings.Join(plan.AddFirewallIPs, ","), strings.Join(plan.KeepFirewallIPs, ","), strings.Join(plan.ReplaceFirewallIPs, ","), strings.Join(plan.ReleaseFirewallIPs, ","), strings.Join(plan.PreserveFirewallIPs, ","))
 	return err
+}
+
+// buildUniversalRewriteArtifact is shared by preview and apply so confirmation
+// always covers the same replay, exact lease diff, and current DB snapshot.
+func buildUniversalRewriteArtifact(ctx context.Context, cfg config.YAML09Config, manifest map[string][]string, tempDirectory string, asOf time.Time) (history.UniversalRewritePlanArtifact, error) {
+	projector, err := history.NewUniversalHistoricalLeaseProjector(cfg, asOf)
+	if err != nil {
+		return history.UniversalRewritePlanArtifact{}, fmt.Errorf("initialize historical lease projection: %w", err)
+	}
+	snapshot, err := history.ReplayUniversalSnapshot(ctx, history.UniversalSnapshotOptions{YAMLConfig: cfg, SourceFiles: manifest, TempDirectory: tempDirectory, MaxFiles: 1000, MaxInputBytes: 100 << 30, MaxExpandedBytes: 200 << 30, MaxLineBytes: 1 << 20, SortMemoryBytes: 256 << 20, MaxSortBytes: 50 << 30, Consume: func(_ context.Context, d engine.UniversalDetection) error { return projector.Add(d) }})
+	if err != nil {
+		return history.UniversalRewritePlanArtifact{}, fmt.Errorf("rewrite snapshot incomplete; no plan produced: %w", err)
+	}
+	if !snapshot.Complete {
+		return history.UniversalRewritePlanArtifact{}, fmt.Errorf("rewrite snapshot incomplete; no plan produced")
+	}
+	database, err := storage.OpenReader(cfg.System.Database)
+	if err != nil {
+		return history.UniversalRewritePlanArtifact{}, fmt.Errorf("read current active firewall leases: %w", err)
+	}
+	defer database.Close()
+	current, err := database.ActiveBlocks(ctx, asOf, 1000)
+	if err != nil {
+		return history.UniversalRewritePlanArtifact{}, fmt.Errorf("read current active firewall leases: %w", err)
+	}
+	if len(current) == 1000 {
+		return history.UniversalRewritePlanArtifact{}, fmt.Errorf("current firewall lease set reached the 1000-row read limit; refusing to produce a potentially incomplete plan")
+	}
+	backends := make(map[string]string, len(cfg.Rules))
+	for ruleID, rule := range cfg.Rules {
+		action := cfg.Actions[rule.Action]
+		if action.Type == "firewall" {
+			backends[ruleID] = action.Backend
+		}
+	}
+	projection := projector.Projection()
+	plan, err := history.PlanUniversalRewriteLeases(projection.Firewall, current, backends, snapshot.Complete, cfg.System.ReleaseMissing)
+	if err != nil {
+		return history.UniversalRewritePlanArtifact{}, fmt.Errorf("plan firewall rewrite: %w", err)
+	}
+	plan.AsOf = asOf
+	plan.DesiredChallengeLeases = projection.Challenges
+	return history.NewUniversalRewritePlanArtifact(cfg, snapshot, current, plan)
 }
 
 func validateRewritePlanOutput(output string, protected []string) error {
