@@ -340,6 +340,20 @@ func (manager *Manager) ProcessDetection(ctx context.Context, detection engine.D
 	return manager.process(ctx, detection, now, detectionID)
 }
 
+// ProcessUniversalDetection accepts the typed firewall action output directly.
+// Only fields consumed by block policy are adapted; HTTP metadata is not used.
+func (manager *Manager) ProcessUniversalDetection(ctx context.Context, detection engine.UniversalDetection, now time.Time, detectionID int64) (action.Result, error) {
+	if detection.ActionType != "firewall" {
+		err := fmt.Errorf("universal detection action type %q is not firewall", detection.ActionType)
+		return action.Result{Status: action.StatusFailed, IP: detection.GroupIP, Err: err}, err
+	}
+	groupValue := ""
+	if detection.GroupIP.IsValid() {
+		groupValue = detection.GroupIP.Unmap().String()
+	}
+	return manager.process(ctx, engine.Detection{RuleID: detection.RuleID, GroupField: engine.GroupByIP, GroupValue: groupValue}, now, detectionID)
+}
+
 func (manager *Manager) process(ctx context.Context, detection engine.Detection, now time.Time, detectionID int64) (action.Result, error) {
 	manager.mu.Lock()
 	defer manager.mu.Unlock()

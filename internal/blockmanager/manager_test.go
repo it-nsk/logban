@@ -134,6 +134,39 @@ func TestProcessUsesRuleDurationAndPermanentLease(t *testing.T) {
 	}
 }
 
+func TestProcessUniversalDetectionUsesTypedFirewallIPAndConfiguredScope(t *testing.T) {
+	blockAction := &testAction{}
+	manager, store := newTestManager(t, blockAction)
+	manager.SetRuleDurations(map[string]time.Duration{"login-fail": 2 * time.Minute}, nil)
+	manager.SetRuleActions(map[string]string{"login-fail": "firewall_nft"})
+	ignored := netip.MustParseAddr("192.0.2.99")
+	manager.SetWhitelist(func(ip netip.Addr, rule string) bool { return ip == ignored && rule == "login-fail" })
+	now := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	ip := netip.MustParseAddr("::ffff:192.0.2.44")
+	detection := engine.UniversalDetection{RuleID: "login-fail", SourceID: "ssh", ParserID: "ssh-auth", ActionType: "firewall", ActionBackend: "nftables", GroupIP: ip, EventTimestamp: now}
+	result, err := manager.ProcessUniversalDetection(context.Background(), detection, now, 42)
+	if err != nil || result.Status != action.StatusApplied || result.IP != netip.MustParseAddr("192.0.2.44") || result.ExpiresAt != now.Add(2*time.Minute) {
+		t.Fatalf("universal firewall result=%+v err=%v", result, err)
+	}
+	if len(blockAction.apply) != 1 || blockAction.apply[0].RuleID != "login-fail" || blockAction.apply[0].IP != netip.MustParseAddr("192.0.2.44") {
+		t.Fatalf("firewall apply scope=%+v", blockAction.apply)
+	}
+	leases, err := store.UnexpiredBlocks(context.Background(), now)
+	if err != nil || len(leases) != 1 || leases[0].RuleID != "login-fail" || leases[0].IP != netip.MustParseAddr("192.0.2.44") {
+		t.Fatalf("persisted lease=%+v err=%v", leases, err)
+	}
+	detection.ActionType = "challenge"
+	if _, err := manager.ProcessUniversalDetection(context.Background(), detection, now, 43); err == nil {
+		t.Fatal("challenge detection was accepted by firewall manager")
+	}
+	detection.ActionType = "firewall"
+	detection.GroupIP = ignored
+	ignoredResult, err := manager.ProcessUniversalDetection(context.Background(), detection, now, 44)
+	if err != nil || ignoredResult.Status != action.StatusSkipped || len(blockAction.apply) != 1 {
+		t.Fatalf("whitelisted detection result=%+v err=%v", ignoredResult, err)
+	}
+}
+
 func TestProcessProgressiveDurationPersistsAndResets(t *testing.T) {
 	backend := &testAction{}
 	manager, store := newTestManager(t, backend)

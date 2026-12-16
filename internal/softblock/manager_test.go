@@ -55,6 +55,54 @@ func TestProcessUsesSiteRuleIPKeyAndDoesNotExtend(t *testing.T) {
 	}
 }
 
+func TestProcessUniversalUsesSourceSiteRuleAndTypedIP(t *testing.T) {
+	store, err := storage.Open(filepath.Join(t.TempDir(), "state.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	policy, err := blockpolicy.New(time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager, err := New(policy, store, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	cfg := config.Config{
+		BlockMode: config.BlockModeHybrid,
+		SoftBlock: config.SoftBlockConfig{CookieTTL: 30 * time.Minute, Sites: []config.SiteConfig{{ID: "main", Hosts: []string{"example.test"}, LogSources: []string{"nginx"}}}},
+		Engine:    config.EngineConfig{Rules: []config.RuleConfig{{ID: "captcha-rule", LogSource: "nginx", Action: config.RuleActionSoftBlock}}},
+	}
+	if err := manager.Restore(context.Background(), cfg, now, nil); err != nil {
+		t.Fatal(err)
+	}
+	detection := engine.UniversalDetection{RuleID: "captcha-rule", SourceID: "nginx", ParserID: "access", ActionType: "challenge", GroupIP: netip.MustParseAddr("::ffff:192.0.2.55")}
+	first, err := manager.ProcessUniversal(context.Background(), detection, now)
+	if err != nil || first != OutcomeCreated {
+		t.Fatalf("first universal challenge=%s err=%v", first, err)
+	}
+	repeat, err := manager.ProcessUniversal(context.Background(), detection, now.Add(30*time.Second))
+	if err != nil || repeat != OutcomeAlreadyActive {
+		t.Fatalf("repeat universal challenge=%s err=%v", repeat, err)
+	}
+	wrongSource := detection
+	wrongSource.SourceID = "other"
+	if outcome, err := manager.ProcessUniversal(context.Background(), wrongSource, now); err != nil || outcome != OutcomeSkipped {
+		t.Fatalf("wrong source outcome=%s err=%v", outcome, err)
+	}
+	wrongAction := detection
+	wrongAction.ActionType = "firewall"
+	if outcome, err := manager.ProcessUniversal(context.Background(), wrongAction, now); err != nil || outcome != OutcomeSkipped {
+		t.Fatalf("wrong action outcome=%s err=%v", outcome, err)
+	}
+	leases, err := manager.Snapshot(now.Add(30 * time.Second))
+	if err != nil || len(leases) != 1 || leases[0].SiteID != "main" || leases[0].RuleID != "captcha-rule" || leases[0].SourceID != "nginx" || leases[0].IP != netip.MustParseAddr("192.0.2.55") || leases[0].ExpiresAt != now.Add(time.Minute) {
+		t.Fatalf("universal challenge lease=%+v err=%v", leases, err)
+	}
+}
+
 func TestManagerFeedSnapshotPublishesSettingsAndDecisionsConsistently(t *testing.T) {
 	store, err := storage.Open(filepath.Join(t.TempDir(), "state.sqlite"))
 	if err != nil {

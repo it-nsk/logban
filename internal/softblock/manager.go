@@ -212,6 +212,29 @@ func (manager *Manager) Process(ctx context.Context, detection engine.Detection,
 	return OutcomeCreated, nil
 }
 
+// ProcessUniversal accepts a typed challenge detection. Site/source scope is
+// resolved by the manager's validated configuration; HTTP pseudo-fields are
+// neither required nor synthesized.
+func (manager *Manager) ProcessUniversal(ctx context.Context, detection engine.UniversalDetection, now time.Time) (Outcome, error) {
+	if detection.ActionType != "challenge" {
+		return OutcomeSkipped, nil
+	}
+	if !detection.GroupIP.IsValid() || detection.GroupIP.Zone() != "" {
+		return OutcomeSkipped, nil
+	}
+	manager.mu.Lock()
+	siteID := manager.sourceSite[detection.SourceID]
+	manager.mu.Unlock()
+	if siteID == "" {
+		return OutcomeSkipped, nil
+	}
+	legacy := engine.Detection{
+		SiteID: siteID, RuleID: detection.RuleID, LogSource: detection.SourceID,
+		GroupField: engine.GroupByIP, GroupValue: detection.GroupIP.Unmap().String(),
+	}
+	return manager.Process(ctx, legacy, now)
+}
+
 // Restore reconciles persistent leases with the current mode, site/rule/source
 // graph, expiry, and caller-provided whitelist policy before publishing them.
 func (manager *Manager) Restore(ctx context.Context, cfg config.Config, now time.Time, isWhitelisted func(netip.Addr, string) bool) error {

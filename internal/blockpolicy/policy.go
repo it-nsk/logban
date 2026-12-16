@@ -88,8 +88,21 @@ func (policy *Policy) Evaluate(detection engine.Detection, now time.Time, active
 		return Decision{Outcome: OutcomeSkip, Reason: ReasonGroupByNotIP, RuleID: detection.RuleID}, nil
 	}
 	address, err := netip.ParseAddr(detection.GroupValue)
-	if err != nil || !address.IsValid() {
-		return Decision{Outcome: OutcomeSkip, Reason: ReasonInvalidIP, RuleID: detection.RuleID}, nil
+	if err != nil {
+		address = netip.Addr{}
+	}
+	return policy.EvaluateIP(detection.RuleID, address, now, active)
+}
+
+// EvaluateIP applies block policy to an already typed address, as produced by
+// UniversalEvent. It shares the same eligibility and expiry behavior as the
+// legacy string-valued Detection API without projecting through HTTP fields.
+func (policy *Policy) EvaluateIP(ruleID string, address netip.Addr, now time.Time, active *ActiveBlock) (Decision, error) {
+	if policy == nil {
+		return Decision{}, fmt.Errorf("block policy is not configured")
+	}
+	if !address.IsValid() || address.Zone() != "" {
+		return Decision{Outcome: OutcomeSkip, Reason: ReasonInvalidIP, RuleID: ruleID}, nil
 	}
 	address = address.Unmap()
 	if active != nil {
@@ -97,8 +110,8 @@ func (policy *Policy) Evaluate(detection engine.Detection, now time.Time, active
 			return Decision{}, fmt.Errorf("active block has an invalid IP address")
 		}
 		if active.IP.Unmap() == address && active.ExpiresAt.After(now) {
-			return Decision{Outcome: OutcomeKeepExistingBlock, Reason: ReasonAlreadyBlocked, RuleID: detection.RuleID, IP: address, ExpiresAt: active.ExpiresAt}, nil
+			return Decision{Outcome: OutcomeKeepExistingBlock, Reason: ReasonAlreadyBlocked, RuleID: ruleID, IP: address, ExpiresAt: active.ExpiresAt}, nil
 		}
 	}
-	return Decision{Outcome: OutcomeStartBlock, Reason: ReasonNone, RuleID: detection.RuleID, IP: address, ExpiresAt: now.Add(policy.duration)}, nil
+	return Decision{Outcome: OutcomeStartBlock, Reason: ReasonNone, RuleID: ruleID, IP: address, ExpiresAt: now.Add(policy.duration)}, nil
 }

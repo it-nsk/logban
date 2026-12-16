@@ -289,14 +289,6 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 		Close()
 	}, 0, len(config09.Sources))
 	sourcePaths := map[string]string{}
-	sourceSite := map[string]string{}
-	if config09.SoftBlock != nil {
-		for siteID, site := range config09.SoftBlock.Sites {
-			for _, sourceID := range site.LogSources {
-				sourceSite[sourceID] = siteID
-			}
-		}
-	}
 	sourceIDs := make([]string, 0, len(config09.Sources))
 	for sourceID := range config09.Sources {
 		sourceIDs = append(sourceIDs, sourceID)
@@ -471,15 +463,13 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 							logger.Info("YAML 0.9 void action suppressed", "rule", detection.RuleID, "ip", detection.GroupIP, "dedupe_for", detection.DedupeFor)
 						}
 					case "challenge":
-						legacyDetection := universalLegacyDetection(*detection, sourceSite)
-						outcome, err := softManager.Process(ctx, legacyDetection, time.Now())
-						logger.Info("YAML 0.9 challenge decision", "outcome", outcome, "site", legacyDetection.SiteID, "rule", detection.RuleID, "ip", detection.GroupIP)
+						outcome, err := softManager.ProcessUniversal(ctx, *detection, time.Now())
+						logger.Info("YAML 0.9 challenge decision", "outcome", outcome, "source", detection.SourceID, "rule", detection.RuleID, "ip", detection.GroupIP)
 						if err != nil {
 							logger.Error("persist YAML 0.9 challenge decision", "rule", detection.RuleID, "error", err)
 						}
 					case "firewall":
-						legacyDetection := universalLegacyDetection(*detection, sourceSite)
-						result, err := blockManager.ProcessDetection(ctx, legacyDetection, time.Now(), detectionID)
+						result, err := blockManager.ProcessUniversalDetection(ctx, *detection, time.Now(), detectionID)
 						logBlockResult(logger, result, false)
 						if err != nil {
 							logger.Error("persist YAML 0.9 firewall action", "ip", result.IP, "error", err)
@@ -662,15 +652,6 @@ func yaml09SoftBlockAdapter(cfg config.YAML09Config) config.Config {
 		legacy.Engine.Rules = append(legacy.Engine.Rules, config.RuleConfig{ID: ruleID, LogSource: parts[0], Action: actionName})
 	}
 	return legacy
-}
-
-func universalLegacyDetection(detection engine.UniversalDetection, sites map[string]string) engine.Detection {
-	return engine.Detection{
-		SiteID: sites[detection.SourceID], RuleID: detection.RuleID, LogSource: detection.SourceID,
-		RuleRevision: detection.RuleRevision, GroupField: engine.GroupByIP, GroupValue: detection.GroupIP.Unmap().String(),
-		GroupKey: engine.GroupKey(detection.GroupIP.Unmap().String()), EventTimestamp: detection.EventTimestamp,
-		Count: detection.Count, Window: detection.Window, Threshold: detection.Threshold,
-	}
 }
 
 func universalWhitelist(values []string) func(netip.Addr, string) bool {
