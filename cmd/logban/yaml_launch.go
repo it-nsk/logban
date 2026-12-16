@@ -103,9 +103,6 @@ func launchYAML09(ctx context.Context, args []string, options runOptions, cfg co
 	if options.LogFile != "" {
 		return fmt.Errorf("--log-file cannot be used with YAML 0.9; configure sources.<id>.path or paths")
 	}
-	if options.WebSocket != "" {
-		return fmt.Errorf("YAML 0.9 launch does not support the web/config editor socket yet")
-	}
 	plan, err := makeYAMLLaunchPlan(cfg, options.ControlSocket)
 	if err != nil {
 		return err
@@ -150,7 +147,9 @@ func launchYAML09(ctx context.Context, args []string, options runOptions, cfg co
 			return fmt.Errorf("reconcile disabled YAML 0.9 firewalls: %w", err)
 		}
 	}
-	logger.Warn("YAML 0.9 launch currently starts without the web/config editor socket")
+	if options.WebSocket != "" {
+		logger.Warn("YAML 0.9 web socket exposes read-only config preview; config editing is unavailable")
+	}
 	if len(plan.DropCaps) == 0 {
 		return hooks.run(ctx, yamlRunOptions(options, plan, softFeedGroupID), logger)
 	}
@@ -176,6 +175,7 @@ func yamlRunOptions(options runOptions, plan yamlLaunchPlan, softFeedGroupID *in
 		Config: options.Config, FromStart: options.FromStart, Once: options.Once,
 		PrintLines: options.PrintLines, PrintEvents: options.PrintEvents,
 		ControlSocketPath:  plan.ControlSocket,
+		WebSocketPath:      options.WebSocket,
 		SoftFeedSocketPath: options.SoftFeedSocket, SoftFeedSocketGroupID: softFeedGroupID,
 	}
 }

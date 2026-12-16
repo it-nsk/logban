@@ -79,6 +79,7 @@ type Backend interface {
 	Dashboard(context.Context, time.Time, time.Time, int64, int) (storage.Dashboard, error)
 	DetectionPage(context.Context, time.Time, time.Time, int64, int) (storage.DetectionPage, error)
 	Config(context.Context) (webcontrol.ConfigState, error)
+	ConfigPreview(context.Context) (configservice.YAMLPreview, error)
 	SaveRules(context.Context, configservice.Update) (webcontrol.ConfigState, error)
 	ChallengeStatus(context.Context) (challengeadmin.Status, error)
 	ChallengeMetrics(context.Context, time.Time, time.Time, int) ([]challengeadmin.Metric, error)
@@ -147,6 +148,7 @@ func New(o Options, auth *webauth.Store, backend Backend, logger *slog.Logger) (
 	mux.HandleFunc("GET /api/challenge/metrics", s.protected(false, s.challengeMetrics))
 	mux.HandleFunc("GET /api/soft-blocks", s.protected(false, s.softBlocks))
 	mux.HandleFunc("GET /api/config", s.protected(false, s.getConfig))
+	mux.HandleFunc("GET /api/config/preview", s.protected(false, s.getConfigPreview))
 	mux.HandleFunc("GET /api/captcha/domains", s.protected(true, s.captchaDomains))
 	mux.HandleFunc("PUT /api/config/rules", s.protected(true, s.saveConfig))
 	mux.HandleFunc("GET /api/users", s.protected(true, s.users))
@@ -759,6 +761,14 @@ func (s *Server) getConfig(w http.ResponseWriter, r *http.Request, v webauth.Ses
 		return
 	}
 	writeJSON(w, 200, state)
+}
+func (s *Server) getConfigPreview(w http.ResponseWriter, r *http.Request, v webauth.Session) {
+	preview, err := s.backend.ConfigPreview(r.Context())
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	writeJSON(w, 200, preview)
 }
 func (s *Server) saveConfig(w http.ResponseWriter, r *http.Request, v webauth.Session) {
 	var in configservice.Update

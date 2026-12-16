@@ -112,6 +112,9 @@ func (b *testBackend) Config(context.Context) (webcontrol.ConfigState, error) {
 	restart := false
 	return webcontrol.ConfigState{Config: document, DaemonAvailable: true, RestartRequired: &restart}, nil
 }
+func (b *testBackend) ConfigPreview(context.Context) (configservice.YAMLPreview, error) {
+	return configservice.YAMLPreview{Format: "yaml09", Revision: "preview-revision", Sources: []configservice.YAMLPreviewSource{}, Rules: []configservice.YAMLPreviewRule{}, Actions: []configservice.YAMLPreviewAction{}}, nil
+}
 func (b *testBackend) SaveRules(_ context.Context, update configservice.Update) (webcontrol.ConfigState, error) {
 	document, err := b.config.Save(update)
 	if err != nil {
@@ -198,7 +201,7 @@ func TestWebAuthenticationRolesAndWhitelist(t *testing.T) {
 		t.Fatal("detection page should require authentication", w.Code)
 	}
 	viewer, vs := loginAs(t, s, "viewer")
-	for _, path := range []string{"/api/session", "/api/dashboard", "/api/dashboard/detections?from=1700000000&to=1700003600", "/api/config"} {
+	for _, path := range []string{"/api/session", "/api/dashboard", "/api/dashboard/detections?from=1700000000&to=1700003600", "/api/config", "/api/config/preview"} {
 		if w := request(s, "GET", path, "", viewer, "", ""); w.Code != 200 {
 			t.Fatal(path, w.Code, w.Body.String())
 		}

@@ -17,8 +17,10 @@ import (
 	"github.com/it-nsk/logban/internal/blockmanager"
 	"github.com/it-nsk/logban/internal/blockpolicy"
 	"github.com/it-nsk/logban/internal/config"
+	"github.com/it-nsk/logban/internal/configservice"
 	"github.com/it-nsk/logban/internal/softfeed"
 	"github.com/it-nsk/logban/internal/storage"
+	"github.com/it-nsk/logban/internal/webcontrol"
 	_ "github.com/mattn/go-sqlite3"
 )
 
@@ -314,12 +316,71 @@ func TestRunYAML09RequiresSupportedSockets(t *testing.T) {
 	}
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	err = Run(context.Background(), RunOptions{Config: configPath, WebSocketPath: filepath.Join(directory, "web.sock")}, logger)
-	if err == nil || !strings.Contains(err.Error(), "--web-socket") {
-		t.Fatalf("unsupported YAML web socket error = %v", err)
+	if err == nil || !strings.Contains(err.Error(), "--control-socket") {
+		t.Fatalf("firewall config without control socket error = %v", err)
 	}
 	err = Run(context.Background(), RunOptions{Config: configPath}, logger)
 	if err == nil || !strings.Contains(err.Error(), "--control-socket") {
 		t.Fatalf("missing YAML firewall control socket error = %v", err)
+	}
+}
+
+func TestRunYAML09StartsReadOnlyConfigPreviewSocket(t *testing.T) {
+	directory := t.TempDir()
+	databasePath := filepath.Join(directory, "state.sqlite")
+	logPath := filepath.Join(directory, "access.log")
+	if err := os.WriteFile(logPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sample, err := os.ReadFile("../../config.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	document := strings.ReplaceAll(string(sample), "/var/lib/logban/db.sqlite", databasePath)
+	document = strings.ReplaceAll(document, "/var/log/nginx/site_logban.log", logPath)
+	document = strings.Replace(document, "    action: challenge_1\n", "    action: observe\n", 1)
+	configPath := filepath.Join(directory, "config.yaml")
+	if err := os.WriteFile(configPath, []byte(document), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	webPath := filepath.Join(directory, "web.sock")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	go func() { done <- Run(ctx, RunOptions{Config: configPath, WebSocketPath: webPath}, logger) }()
+	client := webcontrol.NewClient(webPath)
+	deadline := time.Now().Add(5 * time.Second)
+	var previewErr error
+	for time.Now().Before(deadline) {
+		var preview configservice.YAMLPreview
+		preview, previewErr = client.ConfigPreview(context.Background())
+		if previewErr == nil {
+			if preview.Format != "yaml09" || len(preview.Rules) == 0 {
+				t.Fatalf("unexpected config preview: %+v", preview)
+			}
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if previewErr != nil {
+		cancel()
+		<-done
+		t.Fatalf("YAML config preview socket unavailable: %v", previewErr)
+	}
+	if _, err := client.Config(context.Background()); err == nil {
+		t.Fatal("preview-only socket exposed legacy config API")
+	}
+	if _, err := client.SaveRules(context.Background(), configservice.Update{}); err == nil {
+		t.Fatal("preview-only socket exposed config mutation API")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("stop YAML run: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("YAML run did not stop")
 	}
 }
 

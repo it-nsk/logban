@@ -21,6 +21,7 @@ import (
 	"github.com/it-nsk/logban/internal/blockmanager"
 	"github.com/it-nsk/logban/internal/blockpolicy"
 	"github.com/it-nsk/logban/internal/config"
+	"github.com/it-nsk/logban/internal/configservice"
 	"github.com/it-nsk/logban/internal/control"
 	"github.com/it-nsk/logban/internal/engine"
 	"github.com/it-nsk/logban/internal/metrics"
@@ -30,6 +31,7 @@ import (
 	"github.com/it-nsk/logban/internal/softblock"
 	"github.com/it-nsk/logban/internal/softfeed"
 	"github.com/it-nsk/logban/internal/storage"
+	"github.com/it-nsk/logban/internal/webcontrol"
 )
 
 type universalBackendFactory struct {
@@ -62,9 +64,6 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 	}()
 	if opts.LogFile != "" {
 		return fmt.Errorf("--log-file cannot be used with YAML 0.9; configure sources.<id>.path or paths")
-	}
-	if opts.WebSocketPath != "" {
-		return fmt.Errorf("YAML 0.9 run does not support --web-socket yet; use JSON 0.8 or omit the web socket")
 	}
 	config09, err := config.DecodeYAML09(strings.NewReader(string(data)))
 	if err != nil {
@@ -206,7 +205,7 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 	}
 
 	localCtx, cancelLocal := context.WithCancel(ctx)
-	localErrors := make(chan error, 2)
+	localErrors := make(chan error, 3)
 	localServers := 0
 	defer func() {
 		cancelLocal()
@@ -217,6 +216,24 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 	if len(allFirewallActions) > 0 {
 		localServers++
 		go func() { localErrors <- control.Serve(localCtx, opts.ControlSocketPath, blockManager) }()
+	}
+	if opts.WebSocketPath != "" {
+		ready := make(chan struct{})
+		previewService := &webcontrol.Service{
+			Ready:       ready,
+			Config:      &configservice.Service{Path: opts.Config},
+			PreviewOnly: true,
+		}
+		localServers++
+		go func() { localErrors <- webcontrol.Serve(localCtx, opts.WebSocketPath, previewService) }()
+		select {
+		case <-ready:
+		case err := <-localErrors:
+			localServers--
+			return fmt.Errorf("start YAML 0.9 config preview socket: %w", err)
+		case <-localCtx.Done():
+			return localCtx.Err()
+		}
 	}
 	if softFeedEnabled {
 		localServers++

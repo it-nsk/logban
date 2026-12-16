@@ -114,6 +114,24 @@ func TestLaunchYAML09DoesNotInitializeBackendForVoidOrChallenge(t *testing.T) {
 	}
 }
 
+func TestLaunchYAML09PassesWebSocketForReadOnlyPreview(t *testing.T) {
+	cfg := yamlLaunchConfig("nftables", "iptables")
+	webPath := "/tmp/config-preview.sock"
+	var got app.RunOptions
+	hooks := yamlLaunchHooks{
+		initNFTables:      func(context.Context, []uint16) error { return nil },
+		initIPTables:      func(context.Context, []uint16) error { return nil },
+		reconcileDisabled: func(context.Context, config.Config, action.Action, *slog.Logger) error { return nil },
+		run:               func(_ context.Context, options app.RunOptions, _ *slog.Logger) error { got = options; return nil },
+	}
+	if err := launchYAML09(context.Background(), nil, runOptions{Config: "config.yaml", WebSocket: webPath}, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), hooks); err != nil {
+		t.Fatal(err)
+	}
+	if got.WebSocketPath != webPath {
+		t.Fatalf("run WebSocketPath = %q, want %q", got.WebSocketPath, webPath)
+	}
+}
+
 func TestLaunchYAML09NftablesPreflightAndSetprivPlan(t *testing.T) {
 	cfg := yamlLaunchConfig("nftables")
 	var initPorts []uint16

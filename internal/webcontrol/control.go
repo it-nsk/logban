@@ -52,6 +52,9 @@ type Service struct {
 	ManualBlock     func(context.Context, netip.Addr, string, time.Time) action.Result
 	OnConfigSaved   func(context.Context, configservice.Document) error
 	ApplyConfig     func()
+	// PreviewOnly exposes only GET /v1/config/preview. It is used by YAML 0.9
+	// runs until the full control API has a YAML-native contract.
+	PreviewOnly bool
 }
 
 func (s *Service) effectiveSources(document configservice.Document) configservice.Document {
@@ -72,6 +75,17 @@ func (s *Service) state() (ConfigState, error) {
 
 func (s *Service) handler() http.Handler {
 	mux := http.NewServeMux()
+	if s.PreviewOnly {
+		mux.HandleFunc("GET /v1/config/preview", func(w http.ResponseWriter, r *http.Request) {
+			preview, err := s.Config.PreviewYAML09()
+			if err != nil {
+				writeError(w, http.StatusBadRequest, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, preview)
+		})
+		return mux
+	}
 	mux.HandleFunc("GET /v1/soft-blocks", func(w http.ResponseWriter, r *http.Request) {
 		q, err := url.ParseQuery(r.URL.RawQuery)
 		if err != nil || len(q) != 1 || len(q["limit"]) != 1 {
@@ -139,7 +153,24 @@ func (s *Service) handler() http.Handler {
 		}
 		writeJSON(w, http.StatusOK, state)
 	})
+	mux.HandleFunc("GET /v1/config/preview", func(w http.ResponseWriter, r *http.Request) {
+		preview, err := s.Config.PreviewYAML09()
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, preview)
+	})
 	mux.HandleFunc("PUT /v1/config/rules", func(w http.ResponseWriter, r *http.Request) {
+		isYAML, err := s.Config.IsYAML09()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if isYAML {
+			writeError(w, http.StatusConflict, fmt.Errorf("YAML 0.9 configuration is read-only in this editor"))
+			return
+		}
 		var update configservice.Update
 		if err := decodeBody(w, r, &update); err != nil {
 			writeError(w, http.StatusBadRequest, err)
@@ -412,6 +443,12 @@ func (c *Client) DetectionPage(ctx context.Context, from, to time.Time, before i
 func (c *Client) Config(ctx context.Context) (ConfigState, error) {
 	var result ConfigState
 	err := c.request(ctx, http.MethodGet, "/v1/config", nil, &result)
+	return result, err
+}
+
+func (c *Client) ConfigPreview(ctx context.Context) (configservice.YAMLPreview, error) {
+	var result configservice.YAMLPreview
+	err := c.request(ctx, http.MethodGet, "/v1/config/preview", nil, &result)
 	return result, err
 }
 
