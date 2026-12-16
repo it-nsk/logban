@@ -1,0 +1,46 @@
+[
+  {
+    "name": "nginx error authentication failure",
+    "format": "nginx_error",
+    "line": "2026/12/16 09:10:11 [error] 120#120: *42 password mismatch, client: 198.51.100.11, server: example.test, request: \"GET /login HTTP/1.1\", host: \"example.test\"",
+    "timestamp": "2026-12-16T09:10:11+07:00",
+    "ip": "198.51.100.11",
+    "method": "NGINX_ERROR",
+    "path": "/auth/basic/failure",
+    "protocol": "-",
+    "status": 500
+  },
+  {
+    "name": "ssh failed password",
+    "format": "syslog_sshd",
+    "line": "Dec 16 09:10:12 host sshd[808]: Failed password for demo from 203.0.113.12 port 50221 ssh2",
+    "timestamp": "2026-12-16T09:10:12+07:00",
+    "ip": "203.0.113.12",
+    "method": "SSH",
+    "path": "/ssh/failed",
+    "protocol": "-",
+    "status": 401
+  },
+  {
+    "name": "ssh invalid user",
+    "format": "syslog_sshd",
+    "line": "Dec 16 09:10:13 host sshd-session[809]: Invalid user guest from 203.0.113.13 port 50222",
+    "timestamp": "2026-12-16T09:10:13+07:00",
+    "ip": "203.0.113.13",
+    "method": "SSH",
+    "path": "/ssh/invalid-user",
+    "protocol": "-",
+    "status": 401
+  },
+  {
+    "name": "netfilter destination port",
+    "format": "netfilter_log",
+    "line": "Dec 16 09:10:14 host kernel: [UFW BLOCK] IN=eth0 OUT= MAC=aa:bb:cc SRC=2001:db8::14 DST=2001:db8::1 PROTO=TCP SPT=50223 DPT=443",
+    "timestamp": "2026-12-16T09:10:14+07:00",
+    "ip": "2001:db8::14",
+    "method": "NETFILTER",
+    "path": "/port/tcp/443",
+    "protocol": "tcp",
+    "status": 403
+  }
+]
