@@ -23,6 +23,8 @@ type Store struct {
 	db *sql.DB
 }
 
+const currentSchemaVersion = 1
+
 func Open(path string) (*Store, error) { return open(path, 5*time.Second) }
 
 // OpenHistoricalPublisher opens the live database for the brief final history
@@ -52,6 +54,15 @@ func open(path string, busyTimeout time.Duration) (*Store, error) {
 	db.SetConnMaxLifetime(0)
 
 	store := &Store{db: db}
+	schemaVersion, err := store.schemaVersion(context.Background())
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	if schemaVersion > currentSchemaVersion {
+		db.Close()
+		return nil, fmt.Errorf("SQLite schema version %d is newer than supported version %d", schemaVersion, currentSchemaVersion)
+	}
 	if err := store.configure(context.Background(), busyTimeout); err != nil {
 		db.Close()
 		return nil, err
@@ -59,6 +70,12 @@ func open(path string, busyTimeout time.Duration) (*Store, error) {
 	if err := store.createSchema(context.Background()); err != nil {
 		db.Close()
 		return nil, err
+	}
+	if schemaVersion == 0 {
+		if _, err := db.ExecContext(context.Background(), fmt.Sprintf("PRAGMA user_version = %d", currentSchemaVersion)); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("set SQLite schema version: %w", err)
+		}
 	}
 	// The daemon owns the database, while the authenticated web process runs
 	// in the logban supplementary group and may publish reviewed historical
@@ -80,6 +97,14 @@ func open(path string, busyTimeout time.Duration) (*Store, error) {
 		}
 	}
 	return store, nil
+}
+
+func (store *Store) schemaVersion(ctx context.Context) (int, error) {
+	var version int
+	if err := store.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return 0, fmt.Errorf("read SQLite schema version: %w", err)
+	}
+	return version, nil
 }
 
 func (store *Store) configure(ctx context.Context, busyTimeout time.Duration) error {
