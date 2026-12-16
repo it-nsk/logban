@@ -256,6 +256,46 @@ func TestOpenUpgradesVersionThreeWithoutCopyingExistingHistoryRows(t *testing.T)
 	}
 }
 
+func TestOpenUpgradesVersionFourWithoutCopyingBlockHistoryRows(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy-v4.sqlite")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`INSERT INTO block_history(ip,rule_id,action,started_at_unix_ms,expires_at_unix_ms)
+		VALUES('192.0.2.44','legacy','dry_run',100,200)`); err != nil {
+		store.Close()
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`DROP INDEX block_history_live_void_dedupe_idx; PRAGMA user_version=4`); err != nil {
+		store.Close()
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	upgraded, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer upgraded.Close()
+	var version, rows int
+	if err := upgraded.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if err := upgraded.db.QueryRow("SELECT COUNT(*) FROM block_history").Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	var indexSQL string
+	if err := upgraded.db.QueryRow(`SELECT sql FROM sqlite_master WHERE type='index' AND name='block_history_live_void_dedupe_idx'`).Scan(&indexSQL); err != nil {
+		t.Fatal(err)
+	}
+	if version != currentSchemaVersion || rows != 1 || !strings.Contains(indexSQL, "action='void'") || !strings.Contains(indexSQL, "history_import_id IS NULL") {
+		t.Fatalf("v4 upgrade version=%d rows=%d index=%q", version, rows, indexSQL)
+	}
+}
+
 func TestOpenRejectsUnknownFutureSchemaVersionWithoutChangingIt(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "future.sqlite")
 	db, err := sql.Open("sqlite3", path)

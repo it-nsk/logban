@@ -204,6 +204,21 @@ func TestYAML09VoidDedupeForReachesUniversalDetection(t *testing.T) {
 	}
 }
 
+func TestYAML09VoidDedupeForMinimumMatchesStoragePrecision(t *testing.T) {
+	belowMinimum := strings.Replace(validYAML09Sample, "dedupe_for: 1m", "dedupe_for: 999µs", 1)
+	if _, err := DecodeYAML09(strings.NewReader(belowMinimum)); err == nil {
+		t.Fatal("void dedupe_for below 1ms was accepted")
+	}
+	minimum := strings.Replace(validYAML09Sample, "dedupe_for: 1m", "dedupe_for: 1ms", 1)
+	cfg, err := DecodeYAML09(strings.NewReader(minimum))
+	if err != nil {
+		t.Fatalf("void dedupe_for at 1ms was rejected: %v", err)
+	}
+	if cfg.Actions["observe"].DedupeFor != time.Millisecond {
+		t.Fatalf("dedupe_for = %s, want 1ms", cfg.Actions["observe"].DedupeFor)
+	}
+}
+
 func TestDecodeYAML09ValidatesLegacyFirewallPolicyLimits(t *testing.T) {
 	permanentIPTables := strings.Replace(validYAML09Sample, "action: challenge_1", "action: firewall_iptables", 1)
 	permanentIPTables = strings.Replace(permanentIPTables, "    action: firewall_iptables\n", "    action: firewall_iptables\n    block_duration: permanent\n", 1)

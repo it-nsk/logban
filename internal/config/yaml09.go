@@ -651,8 +651,8 @@ func validateYAML09Action(actionID string, raw yaml09RawAction) (YAML09Action, e
 			return YAML09Action{}, fmt.Errorf("actions[%q].dedupe_for is required for void", actionID)
 		}
 		duration, err := ParseDuration(raw.DedupeFor)
-		if err != nil || duration <= 0 {
-			return YAML09Action{}, fmt.Errorf("actions[%q].dedupe_for must be a positive duration", actionID)
+		if err != nil || duration < time.Millisecond {
+			return YAML09Action{}, fmt.Errorf("actions[%q].dedupe_for must be at least 1ms", actionID)
 		}
 		if raw.Backend != "" {
 			return YAML09Action{}, fmt.Errorf("actions[%q].backend is only valid for firewall", actionID)

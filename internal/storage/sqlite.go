@@ -23,7 +23,7 @@ type Store struct {
 	db *sql.DB
 }
 
-const currentSchemaVersion = 4
+const currentSchemaVersion = 5
 
 func Open(path string) (*Store, error) { return open(path, 5*time.Second) }
 
@@ -369,6 +369,7 @@ func (store *Store) createSchema(ctx context.Context) error {
 	for _, statement := range []string{
 		`CREATE INDEX IF NOT EXISTS block_history_started_idx ON block_history(started_at_unix_ms DESC)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS block_history_historical_detection_idx ON block_history(history_import_id,history_detection_id) WHERE history_import_id IS NOT NULL`,
+		`CREATE INDEX IF NOT EXISTS block_history_live_void_dedupe_idx ON block_history(rule_id,ip,started_at_unix_ms DESC) WHERE action='void' AND history_import_id IS NULL`,
 		`CREATE INDEX IF NOT EXISTS detections_event_time_idx ON detections(event_time_unix_ns)`,
 		`CREATE INDEX IF NOT EXISTS detections_trigger_ip_time_idx ON detections(trigger_ip, event_time_unix_ns)`,
 		`CREATE INDEX IF NOT EXISTS detections_grouping_time_idx ON detections(grouping_id, event_time_unix_ns)`,
@@ -884,6 +885,38 @@ func (store *Store) RecordObservedBlock(ctx context.Context, ip netip.Addr, rule
 		return err
 	}
 	return nil
+}
+
+// RecordVoidDedupe atomically records one live void action unless the same
+// rule/IP has a live void history row newer than now-ttl. Historical rows are
+// excluded from the lease window. The return value is true when inserted and
+// false when an existing live row suppressed this action.
+func (store *Store) RecordVoidDedupe(ctx context.Context, ip netip.Addr, ruleID string, now time.Time, ttl time.Duration, detectionID int64) (bool, error) {
+	if !ip.IsValid() || ruleID == "" || ttl <= 0 || detectionID < 0 {
+		return false, fmt.Errorf("invalid void dedupe record")
+	}
+	expiresAt := now.Add(ttl)
+	startedAtMS, expiresAtMS := now.UnixMilli(), expiresAt.UnixMilli()
+	if expiresAtMS <= startedAtMS {
+		return false, fmt.Errorf("void dedupe ttl is below SQLite millisecond precision")
+	}
+	address := ip.Unmap().String()
+	result, err := store.db.ExecContext(ctx, `INSERT INTO block_history(
+		ip,rule_id,action,started_at_unix_ms,expires_at_unix_ms,detection_id
+	)
+	SELECT ?,?,'void',?,?,NULLIF(?,0)
+	WHERE NOT EXISTS (
+		SELECT 1 FROM block_history
+		WHERE action='void' AND history_import_id IS NULL AND rule_id=? AND ip=? AND started_at_unix_ms>?
+	)`, address, ruleID, startedAtMS, expiresAtMS, detectionID, ruleID, address, now.Add(-ttl).UnixMilli())
+	if err != nil {
+		return false, fmt.Errorf("record void dedupe for %s: %w", address, err)
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("read void dedupe result: %w", err)
+	}
+	return rows > 0, nil
 }
 
 // RecordHistoricalObservation records what a provenance-scoped historical

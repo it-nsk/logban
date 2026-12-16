@@ -9,6 +9,21 @@ import (
 	"github.com/it-nsk/logban/internal/request"
 )
 
+func TestUniversalEngineRequiresDedupeForVoidAction(t *testing.T) {
+	rule := UniversalRule{
+		ID: "observe", Event: "src.event", Window: time.Second, Threshold: 1,
+		GroupBy: []string{"ip"}, Action: "observe", ActionType: "void",
+		Conditions: []UniversalCondition{{Field: "kind", Operator: "exists"}},
+	}
+	if _, err := NewUniversalEngine([]UniversalRule{rule}, UniversalOptions{}); err == nil {
+		t.Fatal("void action without dedupe_for was accepted")
+	}
+	rule.DedupeFor = time.Minute
+	if _, err := NewUniversalEngine([]UniversalRule{rule}, UniversalOptions{}); err != nil {
+		t.Fatalf("valid void dedupe_for was rejected: %v", err)
+	}
+}
+
 func TestUniversalEngineConditionsUseTypedANDAndEventIdentity(t *testing.T) {
 	instance, err := NewUniversalEngine([]UniversalRule{{
 		ID: "home", Event: "web.access", Window: time.Minute, Threshold: 2,

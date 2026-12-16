@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/netip"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -145,6 +146,145 @@ func TestBlockHistorySurvivesExpiryAndSeparatesObservation(t *testing.T) {
 	}
 	if len(dashboard.Blocks) != 2 || dashboard.Blocks[0].Action != "block" || dashboard.Blocks[1].Action != "dry_run" || dashboard.Blocks[0].Active || dashboard.Blocks[1].Active {
 		t.Fatalf("history = %+v", dashboard.Blocks)
+	}
+}
+
+func TestRecordVoidDedupeFirstRepeatExactExpiryAndHistoryExclusion(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "void.sqlite")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+	now := time.Date(2026, 12, 16, 10, 0, 0, 123_000_000, time.UTC)
+	ip := netip.MustParseAddr("192.0.2.90")
+	inserted, err := store.RecordVoidDedupe(ctx, ip, "rule-a", now, time.Second, 41)
+	if err != nil || !inserted {
+		t.Fatalf("first void record inserted=%v err=%v", inserted, err)
+	}
+	inserted, err = store.RecordVoidDedupe(ctx, ip, "rule-a", now.Add(500*time.Millisecond), time.Second, 42)
+	if err != nil || inserted {
+		t.Fatalf("repeat void record inserted=%v err=%v, want suppressed", inserted, err)
+	}
+	var startedMS, expiresMS, detectionID int64
+	if err := store.db.QueryRow(`SELECT started_at_unix_ms,expires_at_unix_ms,detection_id FROM block_history WHERE rule_id='rule-a' AND ip=? AND action='void'`, ip.String()).Scan(&startedMS, &expiresMS, &detectionID); err != nil {
+		t.Fatal(err)
+	}
+	if startedMS != now.UnixMilli() || expiresMS != now.Add(time.Second).UnixMilli() || detectionID != 41 {
+		t.Fatalf("stored void record=%d/%d/%d, want %d/%d/41", startedMS, expiresMS, detectionID, now.UnixMilli(), now.Add(time.Second).UnixMilli())
+	}
+	inserted, err = store.RecordVoidDedupe(ctx, ip, "rule-a", now.Add(time.Second), time.Second, 43)
+	if err != nil || !inserted {
+		t.Fatalf("exact-expiry void record inserted=%v err=%v, want inserted", inserted, err)
+	}
+	otherIP := netip.MustParseAddr("192.0.2.91")
+	if _, err := store.db.ExecContext(ctx, `INSERT INTO block_history(ip,rule_id,action,started_at_unix_ms,expires_at_unix_ms,history_import_id,history_detection_id)
+		VALUES(?,?, 'void', ?, ?, 'archived-import', 1)`, otherIP.String(), "rule-a", now.UnixMilli(), now.Add(time.Minute).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	inserted, err = store.RecordVoidDedupe(ctx, otherIP, "rule-a", now.Add(100*time.Millisecond), time.Second, 44)
+	if err != nil || !inserted {
+		t.Fatalf("historical void row suppressed live insert=%v err=%v", !inserted, err)
+	}
+	if err := store.RecordObservedBlock(ctx, ip, "rule-a", now.Add(2*time.Second), now.Add(3*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	inserted, err = store.RecordVoidDedupe(ctx, ip, "rule-a", now.Add(2*time.Second), time.Second, 45)
+	if err != nil || !inserted {
+		t.Fatalf("legacy dry_run row suppressed void insert=%v err=%v", !inserted, err)
+	}
+}
+
+func TestRecordVoidDedupeConcurrentCallersInsertOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "void-concurrent.sqlite")
+	const callers = 8
+	stores := make([]*Store, 0, callers)
+	for i := 0; i < callers; i++ {
+		store, err := Open(path)
+		if err != nil {
+			for _, opened := range stores {
+				opened.Close()
+			}
+			t.Fatal(err)
+		}
+		stores = append(stores, store)
+	}
+	defer func() {
+		for _, store := range stores {
+			store.Close()
+		}
+	}()
+
+	now := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	ip := netip.MustParseAddr("198.51.100.12")
+	start := make(chan struct{})
+	results := make(chan bool, callers)
+	errors := make(chan error, callers)
+	var wait sync.WaitGroup
+	for _, store := range stores {
+		wait.Add(1)
+		go func(store *Store) {
+			defer wait.Done()
+			<-start
+			inserted, err := store.RecordVoidDedupe(context.Background(), ip, "concurrent-rule", now, time.Minute, 0)
+			results <- inserted
+			errors <- err
+		}(store)
+	}
+	close(start)
+	wait.Wait()
+	close(results)
+	close(errors)
+	insertedCount := 0
+	for inserted := range results {
+		if inserted {
+			insertedCount++
+		}
+	}
+	for err := range errors {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if insertedCount != 1 {
+		t.Fatalf("concurrent insert count = %d, want 1", insertedCount)
+	}
+	var rows int
+	if err := stores[0].db.QueryRow(`SELECT COUNT(*) FROM block_history WHERE action='void' AND history_import_id IS NULL AND rule_id='concurrent-rule' AND ip=?`, ip.String()).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 1 {
+		t.Fatalf("live void rows = %d, want 1", rows)
+	}
+}
+
+func TestRecordVoidDedupeRejectsInvalidInput(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "void-invalid.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	for _, tc := range []struct {
+		name        string
+		ip          netip.Addr
+		ruleID      string
+		ttl         time.Duration
+		detectionID int64
+	}{
+		{name: "invalid IP", ruleID: "r", ttl: time.Second},
+		{name: "empty rule", ip: netip.MustParseAddr("192.0.2.1"), ttl: time.Second},
+		{name: "zero TTL", ip: netip.MustParseAddr("192.0.2.1"), ruleID: "r"},
+		{name: "negative detection", ip: netip.MustParseAddr("192.0.2.1"), ruleID: "r", ttl: time.Second, detectionID: -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := store.RecordVoidDedupe(context.Background(), tc.ip, tc.ruleID, time.Now(), tc.ttl, tc.detectionID); err == nil {
+				t.Fatal("invalid void dedupe input was accepted")
+			}
+		})
+	}
+	if _, err := store.RecordVoidDedupe(context.Background(), netip.MustParseAddr("192.0.2.1"), "r", time.Now(), time.Nanosecond, 0); err == nil {
+		t.Fatal("sub-millisecond TTL was silently rounded into a lease")
 	}
 }
 
