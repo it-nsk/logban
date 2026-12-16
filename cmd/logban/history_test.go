@@ -508,6 +508,137 @@ func TestHistoryImportCommandUsesYAML09UniversalPipeline(t *testing.T) {
 	}
 }
 
+func TestHistoryRunUsesYAML09UniversalImportAndPublishes(t *testing.T) {
+	root := t.TempDir()
+	logs := filepath.Join(root, "logs")
+	if err := os.Mkdir(logs, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(logs, "access.log"), []byte(strings.Join([]string{
+		"2024-01-01T00:00:01Z 192.0.2.9 /login",
+		"2024-01-01T00:00:02Z 192.0.2.9 /login",
+		"2024-01-01T00:00:03Z 192.0.2.9 /other",
+	}, "\n")+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	liveDB := filepath.Join(root, "live.sqlite")
+	configFile := writeHistoryRunYAMLConfig(t, root, liveDB)
+	retainedResult := filepath.Join(root, "retained.sqlite")
+	var output bytes.Buffer
+	err := executeCommand(context.Background(), []string{
+		"history", "run", "--config", configFile, "--source", "web", "--directory", logs,
+		"--name-regex", `^access\.log$`, "--result", retainedResult,
+		"--sort-memory-bytes", "256", "--max-sort-bytes", "1048576",
+	}, slog.Default(), &output)
+	if err != nil {
+		t.Fatalf("YAML history run: %v\n%s", err, output.String())
+	}
+	for _, expected := range []string{"Historical analysis: source=web", "Enforcement is disabled", "parsed: 3", "detections=1", "Isolated result retained:"} {
+		if !strings.Contains(output.String(), expected) {
+			t.Fatalf("output missing %q:\n%s", expected, output.String())
+		}
+	}
+	if _, err := os.Stat(retainedResult); err != nil {
+		t.Fatalf("retained isolated result missing: %v", err)
+	}
+	db, err := sql.Open("sqlite3", liveDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var sourceID, eventID, raw, fields string
+	var isVoid int
+	if err := db.QueryRow(`SELECT source_id,event_id,raw_event,fields_json,is_void FROM detections`).Scan(&sourceID, &eventID, &raw, &fields, &isVoid); err != nil {
+		t.Fatal(err)
+	}
+	if sourceID != "web" || eventID != "access" || isVoid != 1 || raw != "2024-01-01T00:00:02Z 192.0.2.9 /login" || !strings.Contains(fields, `"path":{"type":"string","value":"/login"}`) {
+		t.Fatalf("published universal detection source/event/void/raw/fields = %q/%q/%d/%q/%s", sourceID, eventID, isVoid, raw, fields)
+	}
+	var imports, blocks, observations int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM history_imports`).Scan(&imports); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM active_blocks`).Scan(&blocks); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM block_history`).Scan(&observations); err != nil {
+		t.Fatal(err)
+	}
+	if imports != 1 || blocks != 0 || observations != 0 {
+		t.Fatalf("history imports=%d active blocks=%d block history=%d, want 1/0/0", imports, blocks, observations)
+	}
+}
+
+func TestHistoryRunRejectsUnsupportedYAML09Modes(t *testing.T) {
+	root := t.TempDir()
+	liveDB := filepath.Join(root, "live.sqlite")
+	configFile := writeHistoryRunYAMLConfig(t, root, liveDB)
+	for _, args := range [][]string{
+		{"--apply-blocks", "--confirm-archive-blocks"},
+		{"--snapshot-current"},
+	} {
+		command := append([]string{"history", "run", "--config", configFile}, args...)
+		err := executeCommand(context.Background(), command, slog.Default(), &bytes.Buffer{})
+		if err == nil {
+			t.Fatalf("unsupported YAML flags %v were accepted", args)
+		}
+		if args[0] == "--snapshot-current" && !strings.Contains(err.Error(), "--snapshot-current") {
+			t.Fatalf("snapshot error = %v", err)
+		}
+		if args[0] == "--apply-blocks" && !strings.Contains(err.Error(), "--apply-blocks") {
+			t.Fatalf("enforcement error = %v", err)
+		}
+	}
+	if _, err := os.Stat(liveDB); !os.IsNotExist(err) {
+		t.Fatalf("rejected YAML history options touched database: %v", err)
+	}
+}
+
+func writeHistoryRunYAMLConfig(t *testing.T, root, liveDB string) string {
+	t.Helper()
+	configFile := filepath.Join(root, "config.yaml")
+	document := strings.Join([]string{
+		"system:",
+		"  database: " + liveDB,
+		"  whitelist: []",
+		"  rewrite_history: false",
+		"  release_missing: false",
+		"sources:",
+		"  web:",
+		"    type: file",
+		"    path: /unused/live.log",
+		"    events:",
+		"      access:",
+		"        match: '^(?P<timestamp>\\S+) (?P<ip>\\S+) (?P<path>\\S+)$'",
+		"        parse:",
+		"          timestamp:",
+		"            type: datetime",
+		"            format: '2006-01-02T15:04:05Z07:00'",
+		"          ip: ip",
+		"          fields:",
+		"            path: string",
+		"rules:",
+		"  login:",
+		"    event: web.access",
+		"    conditions:",
+		"      - field: path",
+		"        operator: equals",
+		"        value: /login",
+		"    window: 10s",
+		"    threshold: 2",
+		"    group_by: [ip]",
+		"    action: observe",
+		"actions:",
+		"  observe:",
+		"    type: void",
+		"    dedupe_for: 1m",
+	}, "\n") + "\n"
+	if err := os.WriteFile(configFile, []byte(document), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return configFile
+}
+
 func TestHistoryImportConfigSelectionKeepsMalformedJSONOnLegacyDecoder(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "broken.json")
 	if err := os.WriteFile(path, []byte(`{"system": `), 0600); err != nil {

@@ -129,6 +129,23 @@ func historyRunCommand(ctx context.Context, args []string, out io.Writer) error 
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected arguments: %v", f.Args())
 	}
+	yamlConfig, loadErr := loadHistoryRunYAML09(configFile)
+	if loadErr != nil {
+		return loadErr
+	}
+	if yamlConfig != nil {
+		if applyBlocks || confirmArchiveBlocks {
+			return fmt.Errorf("YAML 0.9 history run does not support --apply-blocks or --confirm-archive-blocks yet")
+		}
+		if snapshotCurrent {
+			return fmt.Errorf("YAML 0.9 history run does not support --snapshot-current yet")
+		}
+		from, to, err := parseHistoryPeriod(fromText, toText)
+		if err != nil {
+			return err
+		}
+		return historyRunUniversal(ctx, *yamlConfig, sourceID, directory, nameRegex, resultPath, workDirectory, order, timezone, syslogYear, maxFiles, maxLineBytes, maxInputBytes, maxExpandedBytes, sortMemoryBytes, maxSortBytes, allowMalformed, from, to, out)
+	}
 	if applyBlocks != confirmArchiveBlocks {
 		return fmt.Errorf("historical enforcement requires both --apply-blocks and --confirm-archive-blocks")
 	}
@@ -294,6 +311,35 @@ func historyRunCommand(ctx context.Context, args []string, out io.Writer) error 
 	return nil
 }
 
+func loadHistoryRunYAML09(path string) (*config.YAML09Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		// Preserve the legacy loader's error and precedence for JSON configs.
+		return nil, nil
+	}
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 {
+		return nil, nil
+	}
+	if trimmed[0] == '{' {
+		if !json.Valid(trimmed) {
+			return nil, nil
+		}
+		var topLevel map[string]json.RawMessage
+		if err := json.Unmarshal(trimmed, &topLevel); err != nil {
+			return nil, nil
+		}
+		if _, ok := topLevel["system"]; !ok {
+			return nil, nil
+		}
+	}
+	cfg, err := config.DecodeYAML09(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("load YAML 0.9 configuration %q: %w", path, err)
+	}
+	return &cfg, nil
+}
+
 func reserveHistoryResultPath(directory string) (string, error) {
 	file, err := os.CreateTemp(directory, ".logban-history-result-*.sqlite")
 	if err != nil {
@@ -307,6 +353,100 @@ func reserveHistoryResultPath(directory string) (string, error) {
 		return "", fmt.Errorf("prepare history result path: %w", err)
 	}
 	return path, nil
+}
+
+func historyRunUniversal(
+	ctx context.Context,
+	cfg config.YAML09Config,
+	sourceID, directory, nameRegex, resultPath, workDirectory, order, timezone string,
+	syslogYear, maxFiles, maxLineBytes int,
+	maxInputBytes, maxExpandedBytes, sortMemoryBytes, maxSortBytes, allowMalformed int64,
+	from, to time.Time,
+	out io.Writer,
+) error {
+	if sourceID == "" {
+		if len(cfg.Sources) != 1 {
+			return fmt.Errorf("--source is required when the YAML config has %d log sources", len(cfg.Sources))
+		}
+		for id := range cfg.Sources {
+			sourceID = id
+		}
+	}
+	if _, ok := cfg.Sources[sourceID]; !ok {
+		return fmt.Errorf("unknown configured source %q", sourceID)
+	}
+	if workDirectory == "" {
+		workDirectory = filepath.Dir(cfg.System.Database)
+	}
+	if !filepath.IsAbs(workDirectory) {
+		return fmt.Errorf("work directory must be absolute")
+	}
+	keepResult := resultPath != ""
+	var err error
+	if resultPath == "" {
+		resultPath, err = reserveHistoryResultPath(workDirectory)
+		if err != nil {
+			return err
+		}
+	}
+	var location *time.Location
+	if timezone != "" {
+		location, err = time.LoadLocation(timezone)
+		if err != nil {
+			return fmt.Errorf("load timezone %q: %w", timezone, err)
+		}
+	}
+	ruleIDs := make([]string, 0)
+	for ruleID, rule := range cfg.Rules {
+		if strings.HasPrefix(rule.Event, sourceID+".") {
+			ruleIDs = append(ruleIDs, ruleID)
+		}
+	}
+	sort.Strings(ruleIDs)
+	fmt.Fprintf(out, "Historical analysis: source=%s files=%s/%s rules=%s target=%s\n", sourceID, directory, nameRegex, strings.Join(ruleIDs, ","), cfg.System.Database)
+	fmt.Fprintln(out, "Enforcement is disabled: no real blocks, soft-block decisions, or notifications will be created.")
+	options := history.ImportOptions{
+		SourceID: sourceID, Directory: directory, NameRegex: nameRegex, OutputPath: resultPath,
+		Order: order, Location: location, SyslogYear: syslogYear, MaxFiles: maxFiles,
+		MaxInputBytes: maxInputBytes, MaxExpandedBytes: maxExpandedBytes, MaxLineBytes: maxLineBytes,
+		SortMemoryBytes: sortMemoryBytes, MaxSortBytes: maxSortBytes, TempDirectory: workDirectory,
+		AllowMalformed: allowMalformed, From: from, To: to,
+		Progress: func(progress history.ImportProgress) {
+			if progress.Stage == "read-sort" {
+				fmt.Fprintf(out, "Read/sorted files: %d; lines: %d; parsed: %d\n", progress.Files, progress.Lines, progress.Parsed)
+			} else {
+				fmt.Fprintf(out, "Analyzed: %d/%d events; detections: %d\n", progress.Processed, progress.Parsed, progress.Detections)
+			}
+		},
+	}
+	result, err := history.ImportUniversal(ctx, history.UniversalImportOptions{ImportOptions: options, YAMLConfig: cfg})
+	if err != nil {
+		return err
+	}
+	published, err := history.PublishToDatabase(ctx, result.OutputPath, cfg.System.Database, result.ImportID)
+	if err != nil {
+		fmt.Fprintf(out, "Isolated result retained for review/retry: %s (import %s)\n", result.OutputPath, result.ImportID)
+		return fmt.Errorf("publish historical analysis: %w", err)
+	}
+	if !keepResult {
+		removeHistoryResultFiles(result.OutputPath)
+	}
+	fmt.Fprintf(out, "Archive input: files: %d; lines: %d; parsed: %d; ignored: %d; malformed: %d; warm-up events: %d\n",
+		result.Files, result.Lines, result.Parsed, result.Ignored, result.Malformed, result.Warmup)
+	if published.AlreadyPublished {
+		fmt.Fprintf(out, "Historical analysis was already recorded: import=%s source=%s period=[%s, %s); no rows were duplicated.\n",
+			result.ImportID, sourceID, formatHistoryTime(published.Entry.From), formatHistoryTime(published.Entry.To))
+	} else {
+		fmt.Fprintf(out, "Historical analysis recorded: import=%s source=%s events=%d detections=%d period=[%s, %s); enforcement remains disabled.\n",
+			result.ImportID, sourceID, result.Published, published.Detections, formatHistoryTime(published.Entry.From), formatHistoryTime(published.Entry.To))
+	}
+	if !result.WarmupComplete {
+		fmt.Fprintln(out, "Warning: no earlier archive events were available to warm the first rule window; detections near the beginning may be undercounted.")
+	}
+	if keepResult {
+		fmt.Fprintf(out, "Isolated result retained: %s\n", result.OutputPath)
+	}
+	return nil
 }
 
 func applyHistoricalBlocks(ctx context.Context, cfg config.Config, importID, detectionDatabase string) (int, error) {
