@@ -28,8 +28,8 @@ func TestPlanUniversalRewriteUnionsFirewallRulesAndIgnoresOtherActions(t *testin
 		{RuleID: "captcha", ActionType: "challenge", GroupIP: ip3},
 	}
 	current := []storage.BlockRow{
-		{IP: ip1, RuleID: "old-a", ExpiresAt: time.Now().Add(time.Hour)},
-		{IP: ip3, RuleID: "old-captcha", ExpiresAt: time.Now().Add(time.Hour)},
+		{IP: ip1, RuleID: "old-a", Origin: "detected", ExpiresAt: time.Now().Add(time.Hour)},
+		{IP: ip3, RuleID: "old-captcha", Origin: "detected", ExpiresAt: time.Now().Add(time.Hour)},
 	}
 	plan, err := PlanUniversalRewrite(detections, current, true, true)
 	if err != nil {
@@ -38,8 +38,30 @@ func TestPlanUniversalRewriteUnionsFirewallRulesAndIgnoresOtherActions(t *testin
 	if !reflect.DeepEqual(plan.DesiredFirewallIPs, []string{"192.0.2.1", "192.0.2.2"}) ||
 		!reflect.DeepEqual(plan.KeepFirewallIPs, []string{"192.0.2.1"}) ||
 		!reflect.DeepEqual(plan.AddFirewallIPs, []string{"192.0.2.2"}) ||
-		!reflect.DeepEqual(plan.ReleaseFirewallIPs, []string{"192.0.2.3"}) {
+		!reflect.DeepEqual(plan.ReleaseFirewallIPs, []string{"192.0.2.3"}) ||
+		!reflect.DeepEqual(plan.PreserveFirewallIPs, []string{}) {
 		t.Fatalf("unexpected firewall plan: %+v", plan)
+	}
+}
+
+func TestPlanUniversalRewritePreservesNonDetectedRowsAndSortsResults(t *testing.T) {
+	now := time.Now().UTC()
+	current := []storage.BlockRow{
+		{IP: netip.MustParseAddr("192.0.2.4"), RuleID: "manual", Origin: "manual", StartedAt: now, ExpiresAt: now.Add(time.Hour)},
+		{IP: netip.MustParseAddr("192.0.2.3"), RuleID: "external", Origin: "external", StartedAt: now, ExpiresAt: now.Add(time.Hour)},
+		{IP: netip.MustParseAddr("192.0.2.2"), RuleID: "unknown", Origin: "operator-import", StartedAt: now, ExpiresAt: now.Add(time.Hour)},
+		{IP: netip.MustParseAddr("192.0.2.1"), RuleID: "detected", Origin: "detected", StartedAt: now, ExpiresAt: now.Add(time.Hour)},
+	}
+	before := append([]storage.BlockRow(nil), current...)
+	plan, err := PlanUniversalRewrite(nil, current, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(plan.ReleaseFirewallIPs, []string{"192.0.2.1"}) || !reflect.DeepEqual(plan.PreserveFirewallIPs, []string{"192.0.2.2", "192.0.2.3", "192.0.2.4"}) {
+		t.Fatalf("unexpected release/preserve plan: release=%v preserve=%v", plan.ReleaseFirewallIPs, plan.PreserveFirewallIPs)
+	}
+	if !reflect.DeepEqual(current, before) {
+		t.Fatalf("planner mutated current lease input: before=%+v after=%+v", before, current)
 	}
 }
 
@@ -160,6 +182,9 @@ func TestPlanUniversalRewriteNeverReleasesFromIncompleteOrDisabledSnapshot(t *te
 			}
 			if len(plan.ReleaseFirewallIPs) != 0 {
 				t.Fatalf("unsafe release plan: %+v", plan)
+			}
+			if !reflect.DeepEqual(plan.PreserveFirewallIPs, []string{"192.0.2.9"}) {
+				t.Fatalf("current IP was not reported as preserved: %+v", plan)
 			}
 		})
 	}

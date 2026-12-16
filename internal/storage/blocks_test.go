@@ -47,6 +47,49 @@ func TestActiveBlockRecordsAreReadableAndExpiredRowsCanBePruned(t *testing.T) {
 	}
 }
 
+func TestActiveBlocksInfersManualOriginFromExactLiveHistory(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "manual-origins.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	manualIP := netip.MustParseAddr("192.0.2.10")
+	configuredManualIP := netip.MustParseAddr("192.0.2.11")
+	nonmatchingIP := netip.MustParseAddr("192.0.2.12")
+	if err := store.RecordBlockWithAction(ctx, manualIP, "manual-rule", "manual", now, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordBlockWithActionForDetection(ctx, configuredManualIP, "manual", "manual", now, now.Add(time.Hour), 42); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordBlockWithAction(ctx, nonmatchingIP, "manual-rule", "manual", now, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx, `UPDATE active_blocks SET expires_at_unix_ms=expires_at_unix_ms+1 WHERE ip=?`, nonmatchingIP.String()); err != nil {
+		t.Fatal(err)
+	}
+
+	rows, err := store.UnexpiredBlocks(ctx, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	origins := make(map[netip.Addr]string, len(rows))
+	for _, row := range rows {
+		origins[row.IP] = row.Origin
+	}
+	if origins[manualIP] != "manual" {
+		t.Fatalf("current manual write origin = %q; rows=%+v", origins[manualIP], rows)
+	}
+	if origins[configuredManualIP] != "detected" {
+		t.Fatalf("detected row with action ID manual was misclassified: %+v", rows)
+	}
+	if origins[nonmatchingIP] != "detected" {
+		t.Fatalf("nonmatching manual history was inferred: %+v", rows)
+	}
+}
+
 func TestNFTMigrationStateAndCompletionAreTransactional(t *testing.T) {
 	store, err := Open(filepath.Join(t.TempDir(), "migration.sqlite"))
 	if err != nil {

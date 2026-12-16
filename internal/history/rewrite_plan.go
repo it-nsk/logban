@@ -496,6 +496,7 @@ type UniversalRewritePlan struct {
 	AddFirewallIPs         []string                   `json:"add_firewall_ips"`
 	KeepFirewallIPs        []string                   `json:"keep_firewall_ips"`
 	ReleaseFirewallIPs     []string                   `json:"release_firewall_ips"`
+	PreserveFirewallIPs    []string                   `json:"preserve_firewall_ips"`
 	DesiredFirewallLeases  []HistoricalFirewallLease  `json:"desired_firewall_leases"`
 	DesiredChallengeLeases []HistoricalChallengeLease `json:"desired_challenge_leases"`
 }
@@ -508,7 +509,7 @@ func PlanUniversalRewrite(detections []engine.UniversalDetection, current []stor
 	plan := UniversalRewritePlan{
 		Complete: complete, ReleaseMissing: releaseMissing,
 		DesiredFirewallIPs: []string{}, AddFirewallIPs: []string{},
-		KeepFirewallIPs: []string{}, ReleaseFirewallIPs: []string{},
+		KeepFirewallIPs: []string{}, ReleaseFirewallIPs: []string{}, PreserveFirewallIPs: []string{},
 		DesiredFirewallLeases: []HistoricalFirewallLease{}, DesiredChallengeLeases: []HistoricalChallengeLease{},
 	}
 	desired := make(map[netip.Addr]struct{})
@@ -521,12 +522,12 @@ func PlanUniversalRewrite(detections []engine.UniversalDetection, current []stor
 		}
 		desired[detection.GroupIP.Unmap()] = struct{}{}
 	}
-	existing := make(map[netip.Addr]struct{}, len(current))
+	existing := make(map[netip.Addr]storage.BlockRow, len(current))
 	for _, lease := range current {
 		if !lease.IP.IsValid() {
 			return plan, fmt.Errorf("current firewall lease has no valid IP")
 		}
-		existing[lease.IP.Unmap()] = struct{}{}
+		existing[lease.IP.Unmap()] = lease
 	}
 	for ip := range desired {
 		plan.DesiredFirewallIPs = append(plan.DesiredFirewallIPs, ip.String())
@@ -536,16 +537,20 @@ func PlanUniversalRewrite(detections []engine.UniversalDetection, current []stor
 			plan.AddFirewallIPs = append(plan.AddFirewallIPs, ip.String())
 		}
 	}
-	if complete && releaseMissing {
-		for ip := range existing {
-			if _, ok := desired[ip]; !ok {
-				plan.ReleaseFirewallIPs = append(plan.ReleaseFirewallIPs, ip.String())
-			}
+	for ip, lease := range existing {
+		if _, ok := desired[ip]; ok {
+			continue
+		}
+		if complete && releaseMissing && lease.Origin == "detected" {
+			plan.ReleaseFirewallIPs = append(plan.ReleaseFirewallIPs, ip.String())
+		} else {
+			plan.PreserveFirewallIPs = append(plan.PreserveFirewallIPs, ip.String())
 		}
 	}
 	sort.Strings(plan.DesiredFirewallIPs)
 	sort.Strings(plan.AddFirewallIPs)
 	sort.Strings(plan.KeepFirewallIPs)
 	sort.Strings(plan.ReleaseFirewallIPs)
+	sort.Strings(plan.PreserveFirewallIPs)
 	return plan, nil
 }

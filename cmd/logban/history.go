@@ -931,8 +931,8 @@ func historyRewritePlanCommand(ctx context.Context, args []string, out io.Writer
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(plan)
 	}
-	_, err = fmt.Fprintf(out, "Complete: %t\nRelease missing: %t\nAdd: %s\nKeep: %s\nRelease: %s\n",
-		plan.Complete, plan.ReleaseMissing, strings.Join(plan.AddFirewallIPs, ","), strings.Join(plan.KeepFirewallIPs, ","), strings.Join(plan.ReleaseFirewallIPs, ","))
+	_, err = fmt.Fprintf(out, "Complete: %t\nRelease missing: %t\nAdd: %s\nKeep: %s\nRelease: %s\nPreserve: %s\n",
+		plan.Complete, plan.ReleaseMissing, strings.Join(plan.AddFirewallIPs, ","), strings.Join(plan.KeepFirewallIPs, ","), strings.Join(plan.ReleaseFirewallIPs, ","), strings.Join(plan.PreserveFirewallIPs, ","))
 	return err
 }
 

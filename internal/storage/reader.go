@@ -95,8 +95,16 @@ type rowsQuerier interface {
 }
 
 func queryActiveBlocks(ctx context.Context, db rowsQuerier, now time.Time, limit int) ([]BlockRow, error) {
-	query := `SELECT ip, rule_id, started_at_unix_ms, expires_at_unix_ms, origin
-		FROM active_blocks WHERE expires_at_unix_ms > ?
+	query := `SELECT a.ip, a.rule_id, a.started_at_unix_ms, a.expires_at_unix_ms,
+		CASE WHEN a.origin='detected' AND EXISTS (
+			SELECT 1 FROM block_history h
+			WHERE h.ip=a.ip AND h.rule_id=a.rule_id
+				AND h.started_at_unix_ms=a.started_at_unix_ms
+				AND h.expires_at_unix_ms=a.expires_at_unix_ms
+				AND h.action='manual' AND h.history_import_id IS NULL
+				AND h.history_detection_id IS NULL AND h.detection_id IS NULL
+		) THEN 'manual' ELSE a.origin END
+		FROM active_blocks a WHERE a.expires_at_unix_ms > ?
 		ORDER BY expires_at_unix_ms DESC, ip`
 	var rows *sql.Rows
 	var err error

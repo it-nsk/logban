@@ -113,6 +113,21 @@ func TestProcessDoesNotExtendRepeatedDetection(t *testing.T) {
 	}
 }
 
+func TestManualBlockIsReturnedWithManualOrigin(t *testing.T) {
+	blockAction := &testAction{}
+	manager, store := newTestManager(t, blockAction)
+	ip := netip.MustParseAddr("192.0.2.99")
+	now := time.Now().UTC()
+	result := manager.ManualBlock(context.Background(), ip, "manual-rule", now.Add(time.Hour))
+	if result.Status != action.StatusApplied {
+		t.Fatalf("manual block result=%+v", result)
+	}
+	rows, err := store.UnexpiredBlocks(context.Background(), now)
+	if err != nil || len(rows) != 1 || rows[0].IP != ip || rows[0].Origin != "manual" {
+		t.Fatalf("manual rows=%+v err=%v", rows, err)
+	}
+}
+
 func TestProcessUsesRuleDurationAndPermanentLease(t *testing.T) {
 	blockAction := &testAction{}
 	manager, _ := newTestManager(t, blockAction)
