@@ -221,6 +221,9 @@ func TestWebAuthenticationRolesAndWhitelist(t *testing.T) {
 			t.Fatal(path, w.Code, w.Body.String())
 		}
 	}
+	if w := request(s, "GET", "/api/config/yaml", "", viewer, "", ""); w.Code != http.StatusForbidden {
+		t.Fatalf("viewer read full YAML document: %d", w.Code)
+	}
 	patchBody := `{"revision":"revision","patch":{"block_permanent":false}}`
 	if w := request(s, "PUT", "/api/config/rules/home", patchBody, viewer, vs.CSRF, s.origin.String()); w.Code != http.StatusForbidden {
 		t.Fatalf("viewer edited YAML rule: %d %s", w.Code, w.Body.String())
@@ -243,6 +246,15 @@ func TestWebAuthenticationRolesAndWhitelist(t *testing.T) {
 		t.Fatal("viewer changed config")
 	}
 	admin, as := loginAs(t, s, "admin")
+	if w := request(s, "GET", "/api/config/yaml", "", admin, "", ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"content"`) {
+		t.Fatalf("admin YAML document read: %d %s", w.Code, w.Body.String())
+	}
+	if w := request(s, "PUT", "/api/config/yaml", `{"revision":"yaml-revision","content":"system: {}\n"}`, admin, as.CSRF, s.origin.String()); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "yaml-updated") {
+		t.Fatalf("admin YAML document save: %d %s", w.Code, w.Body.String())
+	}
+	if w := request(s, "PUT", "/api/config/yaml", `{"revision":"stale","content":"system: {}\n"}`, admin, as.CSRF, s.origin.String()); w.Code != http.StatusConflict {
+		t.Fatalf("stale YAML document accepted: %d %s", w.Code, w.Body.String())
+	}
 	if w := request(s, "PUT", "/api/config/rules/home", patchBody, admin, as.CSRF, s.origin.String()); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "updated-revision") {
 		t.Fatalf("admin YAML rule edit: %d %s", w.Code, w.Body.String())
 	}

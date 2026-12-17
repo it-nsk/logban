@@ -403,8 +403,18 @@ func TestRunYAML09WebControl(t *testing.T) {
 	if err != nil || updated.Revision == preview.Revision {
 		t.Fatalf("YAML rule update through preview socket: revision %q err=%v", updated.Revision, err)
 	}
+	yamlDocument, err := client.ReadYAMLDocument(context.Background())
+	if err != nil || yamlDocument.Revision != updated.Revision {
+		t.Fatalf("read YAML document through socket: %+v err=%v", yamlDocument, err)
+	}
+	yamlSaved, err := client.SaveYAMLDocument(context.Background(), configservice.YAMLDocumentUpdate{
+		Revision: yamlDocument.Revision, Content: yamlDocument.Content + "\n# saved through panel YAML editor\n",
+	})
+	if err != nil || yamlSaved.Revision == yamlDocument.Revision {
+		t.Fatalf("save YAML document through socket: %+v err=%v", yamlSaved, err)
+	}
 	state, err := client.Config(ctx)
-	if err != nil || state.Config.Revision != updated.Revision || len(state.Config.Rules) != 1 || state.Config.Rules[0].Threshold != threshold || state.RestartRequired == nil || !*state.RestartRequired {
+	if err != nil || state.Config.Revision != yamlSaved.Revision || len(state.Config.Rules) != 1 || state.Config.Rules[0].Threshold != threshold || state.RestartRequired == nil || !*state.RestartRequired {
 		t.Fatalf("config after save = %+v, err=%v", state, err)
 	}
 	if _, err := client.Dashboard(ctx, time.Now().Add(-time.Hour), time.Now(), 0, 100); err != nil {
