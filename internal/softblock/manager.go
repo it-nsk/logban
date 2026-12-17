@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/netip"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -41,7 +42,8 @@ type Manager struct {
 	sourceSite     map[string]string
 	ruleSource     map[string]string
 	revision       uint64
-	config         config.Config
+	mode           string
+	settings       config.SoftBlockConfig
 	configRevision string
 	changed        chan struct{}
 }
@@ -63,41 +65,57 @@ func (manager *Manager) Configure(cfg config.Config) error {
 }
 
 func (manager *Manager) configureLocked(cfg config.Config) error {
-	if !config.UsesSoftBlock(cfg) {
-		manager.sourceSite = map[string]string{}
-		manager.ruleSource = map[string]string{}
-		manager.config = cfg
-		return nil
+	rules := make(map[string]string)
+	for _, rule := range cfg.Engine.Rules {
+		if config.EffectiveRuleAction(cfg.BlockMode, rule) == config.RuleActionSoftBlock {
+			rules[rule.ID] = rule.LogSource
+		}
 	}
-	sites := map[string]bool{}
-	sourceSite := map[string]string{}
-	for _, site := range cfg.SoftBlock.Sites {
-		sites[site.ID] = true
+	return manager.setSettings(cfg.BlockMode, cfg.SoftBlock, rules)
+}
+
+func (manager *Manager) setSettings(mode string, settings config.SoftBlockConfig, rules map[string]string) error {
+	sources := make(map[string]string)
+	for _, site := range settings.Sites {
 		for _, source := range site.LogSources {
-			if _, ok := sourceSite[source]; ok {
+			if _, ok := sources[source]; ok && len(rules) > 0 {
 				return fmt.Errorf("source %q belongs to multiple soft-block sites", source)
 			}
-			sourceSite[source] = site.ID
+			sources[source] = site.ID
 		}
 	}
-	ruleSource := map[string]string{}
-	for _, rule := range cfg.Engine.Rules {
-		if config.EffectiveRuleAction(cfg.BlockMode, rule) != config.RuleActionSoftBlock {
-			continue
+	for id, source := range rules {
+		if _, ok := sources[source]; !ok {
+			return fmt.Errorf("rule %q uses source without soft-block site", id)
 		}
-		site, ok := sourceSite[rule.LogSource]
-		if !ok {
-			return fmt.Errorf("rule %q uses source without soft-block site", rule.ID)
-		}
-		if !sites[site] {
-			return fmt.Errorf("rule %q has invalid site", rule.ID)
-		}
-		ruleSource[rule.ID] = rule.LogSource
 	}
-	manager.sourceSite = sourceSite
-	manager.ruleSource = ruleSource
-	manager.config = cfg
+	manager.mode, manager.settings = mode, settings
+	manager.sourceSite, manager.ruleSource = sources, rules
 	return nil
+}
+
+// RestoreChallenges loads only site settings and rules that issue challenges.
+func (manager *Manager) RestoreChallenges(ctx context.Context, cfg config.YAML09Config, now time.Time, isWhitelisted func(netip.Addr, string) bool) error {
+	var settings config.SoftBlockConfig
+	if cfg.SoftBlock != nil {
+		settings.CookieTTL = cfg.SoftBlock.CookieTTL
+		for id, site := range cfg.SoftBlock.Sites {
+			settings.Sites = append(settings.Sites, config.SiteConfig{ID: id, Hosts: site.Hosts, LogSources: site.LogSources})
+		}
+	}
+	rules := make(map[string]string)
+	for id, rule := range cfg.Rules {
+		if cfg.Actions[rule.Action].Type == "challenge" {
+			source, _, _ := strings.Cut(rule.Event, ".")
+			rules[id] = source
+		}
+	}
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	if err := manager.setSettings(config.BlockModeHybrid, settings, rules); err != nil {
+		return err
+	}
+	return manager.restoreLocked(ctx, now, isWhitelisted)
 }
 
 func (manager *Manager) SetConfigRevision(revision string) error {
@@ -116,11 +134,11 @@ func (manager *Manager) SetConfigRevision(revision string) error {
 func (manager *Manager) FeedSnapshot(epoch string, now time.Time) softfeed.Snapshot {
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
-	snapshot := softfeed.Snapshot{Protocol: 1, Epoch: epoch, Revision: manager.revision, Mode: manager.config.BlockMode, ConfigRevision: manager.configRevision, CookieTTL: manager.config.SoftBlock.CookieTTL.String(), Sites: []softfeed.Site{}, Decisions: []softfeed.Decision{}}
-	if manager.config.SoftBlock.CookieTTL == 0 {
+	snapshot := softfeed.Snapshot{Protocol: 1, Epoch: epoch, Revision: manager.revision, Mode: manager.mode, ConfigRevision: manager.configRevision, CookieTTL: manager.settings.CookieTTL.String(), Sites: []softfeed.Site{}, Decisions: []softfeed.Decision{}}
+	if manager.settings.CookieTTL == 0 {
 		snapshot.CookieTTL = ""
 	}
-	for _, site := range manager.config.SoftBlock.Sites {
+	for _, site := range manager.settings.Sites {
 		snapshot.Sites = append(snapshot.Sites, softfeed.Site{ID: site.ID, Hosts: append([]string(nil), site.Hosts...)})
 	}
 	for _, lease := range manager.active {
@@ -163,31 +181,44 @@ func (manager *Manager) bumpRevisionLocked() {
 }
 
 func (manager *Manager) Process(ctx context.Context, detection engine.Detection, now time.Time) (Outcome, error) {
+	if detection.GroupField != engine.GroupByIP || detection.SiteID == "" {
+		return OutcomeSkipped, nil
+	}
+	address, err := netip.ParseAddr(detection.GroupValue)
+	if err != nil {
+		return OutcomeSkipped, nil
+	}
+	return manager.process(ctx, detection.RuleID, detection.LogSource, detection.SiteID, address, now)
+}
+
+func (manager *Manager) ProcessUniversal(ctx context.Context, detection engine.UniversalDetection, now time.Time) (Outcome, error) {
+	if detection.ActionType != "challenge" {
+		return OutcomeSkipped, nil
+	}
+	return manager.process(ctx, detection.RuleID, detection.SourceID, "", detection.GroupIP, now)
+}
+
+func (manager *Manager) process(ctx context.Context, ruleID, sourceID, expectedSite string, address netip.Addr, now time.Time) (Outcome, error) {
+	if !address.IsValid() || address.Zone() != "" {
+		return OutcomeSkipped, nil
+	}
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
+	site, ok := manager.sourceSite[sourceID]
+	if !ok || manager.ruleSource[ruleID] != sourceID || (expectedSite != "" && expectedSite != site) {
+		return OutcomeSkipped, nil
+	}
 	for key, lease := range manager.active {
 		if !lease.ExpiresAt.After(now) {
 			delete(manager.active, key)
 		}
 	}
-	source, ruleOK := manager.ruleSource[detection.RuleID]
-	site, siteOK := manager.sourceSite[detection.LogSource]
-	if !ruleOK || !siteOK || site != detection.SiteID || source != detection.LogSource {
-		return OutcomeSkipped, nil
-	}
-	if detection.GroupField != engine.GroupByIP {
-		return OutcomeSkipped, nil
-	}
-	address, err := netip.ParseAddr(detection.GroupValue)
-	if err != nil || !address.IsValid() || address.Zone() != "" {
-		return OutcomeSkipped, nil
-	}
 	address = address.Unmap()
-	key := storage.SoftBlockKey{SiteID: site, RuleID: detection.RuleID, IP: address}
+	key := storage.SoftBlockKey{SiteID: site, RuleID: ruleID, IP: address}
 	if lease, ok := manager.active[key]; ok && lease.ExpiresAt.After(now) {
 		return OutcomeAlreadyActive, nil
 	}
-	decision, err := manager.policy.Evaluate(detection, now, nil)
+	decision, err := manager.policy.EvaluateIP(ruleID, address, now, nil)
 	if err != nil {
 		return OutcomeFailed, err
 	}
@@ -199,7 +230,7 @@ func (manager *Manager) Process(ctx context.Context, detection engine.Detection,
 			return OutcomeFailed, fmt.Errorf("soft-block decision capacity %d reached", manager.capacity)
 		}
 	}
-	lease := storage.SoftBlockLease{SiteID: site, RuleID: detection.RuleID, SourceID: detection.LogSource, IP: address, CreatedAt: now.UTC(), ExpiresAt: decision.ExpiresAt.UTC()}
+	lease := storage.SoftBlockLease{SiteID: site, RuleID: ruleID, SourceID: sourceID, IP: address, CreatedAt: now.UTC(), ExpiresAt: decision.ExpiresAt.UTC()}
 	created, err := manager.store.PutSoftBlockLease(ctx, lease)
 	if err != nil {
 		return OutcomeFailed, err
@@ -212,29 +243,6 @@ func (manager *Manager) Process(ctx context.Context, detection engine.Detection,
 	return OutcomeCreated, nil
 }
 
-// ProcessUniversal accepts a typed challenge detection. Site/source scope is
-// resolved by the manager's validated configuration; HTTP pseudo-fields are
-// neither required nor synthesized.
-func (manager *Manager) ProcessUniversal(ctx context.Context, detection engine.UniversalDetection, now time.Time) (Outcome, error) {
-	if detection.ActionType != "challenge" {
-		return OutcomeSkipped, nil
-	}
-	if !detection.GroupIP.IsValid() || detection.GroupIP.Zone() != "" {
-		return OutcomeSkipped, nil
-	}
-	manager.mu.Lock()
-	siteID := manager.sourceSite[detection.SourceID]
-	manager.mu.Unlock()
-	if siteID == "" {
-		return OutcomeSkipped, nil
-	}
-	legacy := engine.Detection{
-		SiteID: siteID, RuleID: detection.RuleID, LogSource: detection.SourceID,
-		GroupField: engine.GroupByIP, GroupValue: detection.GroupIP.Unmap().String(),
-	}
-	return manager.Process(ctx, legacy, now)
-}
-
 // Restore reconciles persistent leases with the current mode, site/rule/source
 // graph, expiry, and caller-provided whitelist policy before publishing them.
 func (manager *Manager) Restore(ctx context.Context, cfg config.Config, now time.Time, isWhitelisted func(netip.Addr, string) bool) error {
@@ -243,12 +251,15 @@ func (manager *Manager) Restore(ctx context.Context, cfg config.Config, now time
 	if err := manager.configureLocked(cfg); err != nil {
 		return err
 	}
+	return manager.restoreLocked(ctx, now, isWhitelisted)
+}
+
+func (manager *Manager) restoreLocked(ctx context.Context, now time.Time, isWhitelisted func(netip.Addr, string) bool) error {
 	leases, err := manager.store.SoftBlockDecisions(ctx)
 	if err != nil {
 		return err
 	}
-	validMode := config.UsesSoftBlock(cfg)
-	if !validMode {
+	if len(manager.ruleSource) == 0 {
 		keys := make([]storage.SoftBlockKey, 0, len(leases))
 		for _, lease := range leases {
 			keys = append(keys, storage.SoftBlockKey{SiteID: lease.SiteID, RuleID: lease.RuleID, IP: lease.IP})

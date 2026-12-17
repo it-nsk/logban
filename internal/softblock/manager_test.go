@@ -97,7 +97,22 @@ func TestProcessUniversalUsesSourceSiteRuleAndTypedIP(t *testing.T) {
 	if outcome, err := manager.ProcessUniversal(context.Background(), wrongAction, now); err != nil || outcome != OutcomeSkipped {
 		t.Fatalf("wrong action outcome=%s err=%v", outcome, err)
 	}
-	leases, err := manager.Snapshot(now.Add(30 * time.Second))
+	// Reopen with YAML settings. A matching lease must retain its original expiry.
+	restarted, err := New(policy, store, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := config.YAML09Config{
+		SoftBlock: &config.YAML09SoftBlock{CookieTTL: 30 * time.Minute, Sites: map[string]config.YAML09Site{
+			"main": {Hosts: []string{"example.test"}, LogSources: []string{"nginx"}},
+		}},
+		Actions: map[string]config.YAML09Action{"check": {Type: "challenge"}},
+		Rules:   map[string]config.YAML09Rule{"captcha-rule": {Event: "nginx.access", Action: "check"}},
+	}
+	if err := restarted.RestoreChallenges(context.Background(), settings, now.Add(30*time.Second), nil); err != nil {
+		t.Fatal(err)
+	}
+	leases, err := restarted.Snapshot(now.Add(30 * time.Second))
 	if err != nil || len(leases) != 1 || leases[0].SiteID != "main" || leases[0].RuleID != "captcha-rule" || leases[0].SourceID != "nginx" || leases[0].IP != netip.MustParseAddr("192.0.2.55") || leases[0].ExpiresAt != now.Add(time.Minute) {
 		t.Fatalf("universal challenge lease=%+v err=%v", leases, err)
 	}

@@ -165,20 +165,16 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 		return fmt.Errorf("prune expired block records: %w", err)
 	}
 
-	legacySoftConfig := yaml09SoftBlockAdapter(config09)
 	softManager, err := softblock.New(policy, database, softfeed.MaxDecisions)
 	if err != nil {
 		return err
-	}
-	if err := softManager.Configure(legacySoftConfig); err != nil {
-		return fmt.Errorf("configure YAML 0.9 challenge manager: %w", err)
 	}
 	if err := softManager.SetConfigRevision(analysisConfigID); err != nil {
 		return err
 	}
 	softFeedEnabled := config09HasChallenge(config09)
 	if softFeedEnabled {
-		if err := softManager.Restore(ctx, legacySoftConfig, time.Now(), func(ip netip.Addr, _ string) bool { return isUniversalWhitelisted(config09.System.Whitelist, ip) }); err != nil {
+		if err := softManager.RestoreChallenges(ctx, config09, time.Now(), whitelist); err != nil {
 			return fmt.Errorf("restore YAML 0.9 challenge decisions: %w", err)
 		}
 	}
@@ -236,7 +232,7 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 			YAML:      true,
 			Stats:     webReader,
 			Challenge: &challengeadmin.Client{},
-			Status:    webcontrol.Status{ConfigRevision: hex.EncodeToString(digest[:]), StartedAt: time.Now(), BlockMode: legacySoftConfig.BlockMode},
+			Status:    webcontrol.Status{ConfigRevision: hex.EncodeToString(digest[:]), StartedAt: time.Now(), BlockMode: config.BlockModeHybrid},
 		}
 		if len(allFirewallActions) > 0 {
 			service.Reconcile = blockManager.ReconcileFirewall
@@ -637,55 +633,6 @@ func buildUniversalFirewallAction(cfg config.YAML09Config, factory universalBack
 		backendByRule["manual"] = "iptables"
 	}
 	return action.Router{ByRule: byRule, All: all, ByBackend: byBackend, BackendByRule: backendByRule}, all
-}
-
-func yaml09SoftBlockAdapter(cfg config.YAML09Config) config.Config {
-	softBlockConfig := config.SoftBlockConfig{}
-	if cfg.SoftBlock != nil {
-		softBlockConfig.CookieTTL = cfg.SoftBlock.CookieTTL
-	}
-	legacy := config.Config{
-		DatabasePath: cfg.System.Database, BlockMode: config.BlockModeHybrid,
-		BlockDuration: cfg.System.BlockDuration, BlockTCPPorts: append([]uint16(nil), cfg.System.BlockTCPPorts...),
-		SoftBlock: softBlockConfig,
-		Engine:    config.EngineConfig{Rules: make([]config.RuleConfig, 0, len(cfg.Rules))},
-	}
-	if cfg.SoftBlock != nil {
-		siteIDs := make([]string, 0, len(cfg.SoftBlock.Sites))
-		for siteID := range cfg.SoftBlock.Sites {
-			siteIDs = append(siteIDs, siteID)
-		}
-		sort.Strings(siteIDs)
-		for _, siteID := range siteIDs {
-			site := cfg.SoftBlock.Sites[siteID]
-			legacy.SoftBlock.Sites = append(legacy.SoftBlock.Sites, config.SiteConfig{ID: siteID, Hosts: append([]string(nil), site.Hosts...), LogSources: append([]string(nil), site.LogSources...)})
-		}
-	}
-	ruleIDs := make([]string, 0, len(cfg.Rules))
-	for ruleID := range cfg.Rules {
-		ruleIDs = append(ruleIDs, ruleID)
-	}
-	sort.Strings(ruleIDs)
-	for _, ruleID := range ruleIDs {
-		rule := cfg.Rules[ruleID]
-		parts := strings.SplitN(rule.Event, ".", 2)
-		if len(parts) != 2 {
-			continue
-		}
-		actionName := config.RuleActionDryRun
-		switch cfg.Actions[rule.Action].Type {
-		case "challenge":
-			actionName = config.RuleActionSoftBlock
-		case "firewall":
-			if cfg.Actions[rule.Action].Backend == "nftables" {
-				actionName = config.RuleActionNFTables
-			} else {
-				actionName = config.RuleActionIPTables
-			}
-		}
-		legacy.Engine.Rules = append(legacy.Engine.Rules, config.RuleConfig{ID: ruleID, LogSource: parts[0], Action: actionName})
-	}
-	return legacy
 }
 
 func universalWhitelist(values []string) func(netip.Addr, string) bool {
