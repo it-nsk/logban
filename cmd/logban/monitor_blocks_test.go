@@ -52,6 +52,32 @@ func TestMonitorShowsUnexpiredBlockRecords(t *testing.T) {
 	}
 }
 
+func TestMonitorReadsYAML09Configuration(t *testing.T) {
+	directory := t.TempDir()
+	databasePath := filepath.Join(directory, "state.sqlite")
+	store, err := storage.Open(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(directory, "config.yaml")
+	document := "system:\n  database: " + databasePath + "\n  whitelist: []\n  rewrite_history: false\n  release_missing: false\nsources:\n  web:\n    type: file\n    path: /tmp/access.log\n    start_position: end\n    events:\n      hit:\n        match: '^(?P<ip>\\S+) (?P<timestamp>\\S+)$'\n        parse:\n          timestamp:\n            type: datetime\n            format: RFC3339\n          ip: ip\n          fields: {}\nrules:\n  observe:\n    event: web.hit\n    conditions:\n      - field: ip\n        operator: exists\n    window: 10s\n    threshold: 2\n    group_by: [ip]\n    action: noop\nactions:\n  noop:\n    type: void\n    dedupe_for: 1m\n"
+	if err := os.WriteFile(configPath, []byte(document), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if err := executeCommand(context.Background(), []string{"monitor", "--once", "--config", configPath}, slog.Default(), &output); err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []string{"Log: /tmp/access.log", "Database: " + databasePath, "Mode: rule actions"} {
+		if !strings.Contains(output.String(), expected) {
+			t.Errorf("monitor output missing %q:\n%s", expected, output.String())
+		}
+	}
+}
+
 func TestMonitorLogFileOverrideUsesServiceEnvironmentFile(t *testing.T) {
 	environmentFile := filepath.Join(t.TempDir(), "antiddos.env")
 	if err := os.WriteFile(environmentFile, []byte("# installer override\nANTIDDOS_LOG_FILE=/www/bgtweb/runtime/antiddos_access.log\n"), 0o600); err != nil {

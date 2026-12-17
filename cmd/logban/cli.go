@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -396,7 +397,7 @@ func monitor(ctx context.Context, args []string, out io.Writer) error {
 			}
 		}
 		fmt.Fprintf(out, "Database: %s\nUpdated: %s\nMode: %s\n", path, now.Format(time.RFC3339), cfg.BlockMode)
-		if config.UsesSoftBlock(cfg) {
+		if cfg.UsesSoftBlock {
 			checker := &challengeadmin.Client{SocketPath: o.ChallengeAdminSocket}
 			status, statusErr := checker.Status(ctx)
 			if statusErr != nil {
@@ -472,16 +473,61 @@ func printBlocks(out io.Writer, rows []storage.BlockRow, now time.Time) error {
 	return w.Flush()
 }
 
-func monitorConfig(o monitorOptions) (config.Config, error) {
+type monitorLogSource struct {
+	ID   string
+	Path string
+}
+
+type monitorConfigView struct {
+	DatabasePath  string
+	LogSources    []monitorLogSource
+	BlockMode     string
+	UsesSoftBlock bool
+}
+
+func monitorConfig(o monitorOptions) (monitorConfigView, error) {
 	logFile, err := monitorLogFileOverride(o.Config, envValue("LOGBAN_LOG_FILE", "ANTIDDOS_LOG_FILE"), "/etc/default/logban")
 	if err != nil {
-		return config.Config{}, err
+		return monitorConfigView{}, err
+	}
+	data, readErr := os.ReadFile(o.Config)
+	if readErr != nil {
+		return monitorConfigView{}, fmt.Errorf("read config %q: %w", o.Config, readErr)
+	}
+	if isYAML09Document(data) {
+		if logFile != "" {
+			return monitorConfigView{}, fmt.Errorf("--log-file overrides cannot be used with YAML 0.9; configure sources.<id>.path")
+		}
+		cfg, err := config.DecodeYAML09(strings.NewReader(string(data)))
+		if err != nil {
+			return monitorConfigView{}, err
+		}
+		view := monitorConfigView{DatabasePath: cfg.System.Database, BlockMode: "rule actions"}
+		for id, source := range cfg.Sources {
+			path := source.Path
+			if path == "" {
+				path = source.Type
+			}
+			view.LogSources = append(view.LogSources, monitorLogSource{ID: id, Path: path})
+		}
+		sort.Slice(view.LogSources, func(i, j int) bool { return view.LogSources[i].ID < view.LogSources[j].ID })
+		for _, rule := range cfg.Rules {
+			if cfg.Actions[rule.Action].Type == "challenge" {
+				view.UsesSoftBlock = true
+				break
+			}
+		}
+		return view, nil
 	}
 	cfg, err := config.LoadWithLogFile(o.Config, logFile)
 	if err != nil {
-		return config.Config{}, err
+		return monitorConfigView{}, err
 	}
-	return cfg, nil
+	view := monitorConfigView{DatabasePath: cfg.DatabasePath, BlockMode: cfg.BlockMode, UsesSoftBlock: config.UsesSoftBlock(cfg)}
+	for _, source := range cfg.LogSources {
+		view.LogSources = append(view.LogSources, monitorLogSource{ID: source.ID, Path: source.Path})
+	}
+	return view, nil
 }
 
 func monitorLogFileOverride(configFile, environmentValue, environmentFile string) (string, error) {
