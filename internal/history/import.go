@@ -65,6 +65,7 @@ type ImportProgress struct {
 	Stage      string `json:"stage"`
 	Files      int64  `json:"files"`
 	Lines      int64  `json:"lines"`
+	TotalLines int64  `json:"total_lines,omitempty"`
 	Parsed     int64  `json:"parsed"`
 	Processed  int64  `json:"processed"`
 	Detections int64  `json:"detections"`
@@ -335,6 +336,15 @@ func Import(ctx context.Context, options ImportOptions) (ImportResult, error) {
 			return fmt.Errorf("process sorted event: %w", err)
 		}
 		processed++
+		// Keep long replays responsive to cancellation and let live daemon work run.
+		if processed%1000 == 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			default:
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
 		if !options.From.IsZero() && event.Timestamp.Before(options.From) {
 			result.Warmup++
 			return nil
@@ -350,7 +360,7 @@ func Import(ctx context.Context, options ImportOptions) (ImportResult, error) {
 			}
 			result.Detections++
 		}
-		if options.Progress != nil && processed%1_000_000 == 0 {
+		if options.Progress != nil && processed%100_000 == 0 {
 			options.Progress(ImportProgress{Stage: "analyze", Files: result.Files, Lines: result.Lines, Parsed: result.Parsed, Processed: processed, Detections: result.Detections})
 		}
 		return nil

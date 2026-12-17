@@ -176,13 +176,35 @@ function initRules(samples, sourceList) {
         const history = iconButton('clock-history', availability.ready ? 'Пересчитать правило по архивам и снимку текущего лога.' : availability.reason, 'btn-outline-secondary');
         history.disabled = !availability.ready;
         history.addEventListener('click', async () => {
+          let activeJob = null;
+          let cancelled = false;
+          const cancel = iconButton('x-lg', 'Отменить пересчёт «' + rule.id + '»', 'btn-outline-danger');
+          cancel.hidden = true;
+          cancel.addEventListener('click', async () => {
+            if (!activeJob || cancel.disabled) return;
+            cancel.disabled = true;
+            try {
+              await requestAPI('history/jobs/' + encodeURIComponent(activeJob.id) + '/cancel', 'POST', {});
+              cancelled = true;
+              get('status').textContent = 'Отмена пересчёта «' + rule.id + '»…';
+            } catch (error) {
+              cancel.disabled = false;
+              get('status').textContent = error.message;
+            }
+          });
+          history.after(cancel);
           try {
             history.disabled = true;
-            let job = await requestAPI('history/rules/' + encodeURIComponent(rule.id) + '/rewrite', 'POST', {});
+            let job = activeJob = await requestAPI('history/rules/' + encodeURIComponent(rule.id) + '/rewrite', 'POST', {});
+            cancel.hidden = false;
             const status = get('status');
             while (job.state === 'queued' || job.state === 'running') {
-              status.textContent = 'Пересчёт «' + rule.id + '»: ' +
-                (job.progress.stage || 'ожидание') + ' · распознано ' + job.progress.parsed;
+              const stage = job.progress.stage || 'ожидание';
+              const done = Number(stage === 'analyze' ? job.progress.processed || 0 : job.progress.lines || 0);
+              const total = Number(stage === 'analyze' ? job.progress.parsed || 0 : job.progress.total_lines || 0);
+              const percent = total > 0 ? Math.min(99, Math.round(done * 100 / total)) : null;
+              status.textContent = cancelled ? 'Отмена пересчёта «' + rule.id + '»…' :
+                'Пересчёт «' + rule.id + '»: ' + stage + (percent == null ? '' : ' · ' + percent + '%') + ' · распознано ' + job.progress.parsed;
               await new Promise(resolve => setTimeout(resolve, 1000));
               const jobs = await requestAPI('history/jobs');
               job = jobs.find(current => current.id === job.id);
@@ -195,7 +217,7 @@ function initRules(samples, sourceList) {
               ' · строк: ' + result.lines + ' · распознано: ' + result.parsed +
               ' · некорректных: ' + result.malformed + ' · срабатываний: ' + result.detections;
           } catch (error) { get('status').textContent = error.message; }
-          finally { history.disabled = false; }
+          finally { history.disabled = false; cancel.remove(); }
         });
         const remove = iconButton('trash', 'Удалить ' + rule.id, 'btn-outline-danger');
         remove.addEventListener('click', () => {

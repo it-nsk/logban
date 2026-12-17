@@ -689,13 +689,18 @@ func (m *historyJobs) run(ctx context.Context, id string, configuration []config
 				// The bounded live snapshot can add data beyond the archive preview.
 				maxSortBytes, preflightBytes = 800<<30, preview.EstimatedBytes
 			}
+			lastProgressSave := time.Time{}
 			result, err = history.Import(ctx, history.ImportOptions{CurrentSnapshotPath: snapshotPath, CountMalformedOnly: snapshotPath != "", Config: cfg, SourceID: request.SourceID, Directory: request.Directory, AllowedRoots: m.archiveRoots(request.Directory), NameRegex: request.NameRegex, OutputPath: output, Order: request.Order, Location: location, SyslogYear: request.SyslogYear, MaxFiles: 1000, MaxInputBytes: 100 << 30, MaxExpandedBytes: 200 << 30, MaxLineBytes: 1 << 20, SortMemoryBytes: 256 << 20, MaxSortBytes: maxSortBytes, PreflightBytes: preflightBytes, TempDirectory: m.workDir, AllowMalformed: request.AllowMalformed, From: from, To: to, ComparisonRule: request.ComparisonRule, ParentImportID: request.ParentImportID, Progress: func(progress history.ImportProgress) {
 				m.mu.Lock()
 				if current := m.jobs[id]; current != nil {
+					progress.TotalLines = preview.Lines
 					current.Progress = progress
-					if err := m.persistLocked(); err != nil {
-						if cancel := m.cancel[id]; cancel != nil {
-							cancel()
+					if time.Since(lastProgressSave) >= time.Second {
+						lastProgressSave = time.Now()
+						if err := m.persistLocked(); err != nil {
+							if cancel := m.cancel[id]; cancel != nil {
+								cancel()
+							}
 						}
 					}
 				}
