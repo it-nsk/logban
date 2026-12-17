@@ -11,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/it-nsk/logban/internal/config"
 	"github.com/it-nsk/logban/internal/history"
+	requestmodel "github.com/it-nsk/logban/internal/request"
 	"github.com/it-nsk/logban/internal/webauth"
 )
 
@@ -19,6 +21,55 @@ func TestManagedHistoryRequiresCompleteBoundary(t *testing.T) {
 	if _, err := newHistoryJobs("/tmp/config.json", "", []string{"/tmp"}); err == nil {
 		t.Fatal("incomplete managed-history boundary accepted")
 	}
+}
+
+func TestAutomaticYAMLHistoryReplaysArchivesAndBoundedCurrentLog(t *testing.T) {
+	root := t.TempDir()
+	logs := filepath.Join(root, "logs")
+	output := filepath.Join(root, "results")
+	if err := os.Mkdir(logs, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	active := filepath.Join(logs, "access.log")
+	line1 := "2024-01-01T00:00:01Z 192.0.2.7 /hit\n"
+	line2 := "2024-01-01T00:00:02Z 192.0.2.7 /hit\n"
+	if err := os.WriteFile(filepath.Join(logs, "access.log.1"), []byte(line1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(active, []byte(line2), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, err := newHistoryJobs("", output, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.YAML09Config{
+		System: config.YAML09System{Database: filepath.Join(root, "live.sqlite"), Whitelist: []string{}},
+		Sources: map[string]config.YAML09Source{"web": {Type: "file", Path: active, Events: map[string]config.YAML09Event{
+			"access": {Match: `^(?P<timestamp>\S+) (?P<ip>\S+) (?P<path>\S+)$`, Parse: config.YAML09Parse{Timestamp: config.YAML09Timestamp{Type: "datetime", Format: time.RFC3339}, IP: "ip", Fields: map[string]requestmodel.FieldType{"path": requestmodel.FieldString}}},
+		}}},
+		Rules:   map[string]config.YAML09Rule{"detect": {Event: "web.access", Conditions: []config.YAML09Condition{{Field: "path", Operator: "equals", Value: "/hit"}}, Window: time.Minute, Threshold: 2, GroupBy: []string{"ip"}, Action: "observe"}},
+		Actions: map[string]config.YAML09Action{"observe": {Type: "void", DedupeFor: time.Minute}},
+	}
+	job, err := m.rewriteRuleYAML("detect", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		current, ok := m.get(job.ID)
+		if ok && current.State != "queued" && current.State != "running" {
+			if current.State != "published" || current.Result == nil {
+				t.Fatalf("YAML history job = %+v", current)
+			}
+			if current.Result.Files != 2 || current.Result.Parsed != 2 || current.Result.Detections != 1 {
+				t.Fatalf("YAML history result = %+v", current.Result)
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("YAML history job did not finish")
 }
 
 func TestManagedHistoryMarksUnfinishedJobInterruptedOnRestart(t *testing.T) {

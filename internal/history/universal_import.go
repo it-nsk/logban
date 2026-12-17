@@ -107,8 +107,39 @@ func ImportUniversal(ctx context.Context, options UniversalImportOptions) (Impor
 		MaxInputBytes: base.MaxInputBytes, MaxExpandedBytes: base.MaxExpandedBytes, MaxLineBytes: base.MaxLineBytes,
 	}
 	files, _, err := discover(preview)
+	var liveSnapshot *candidate
+	if base.CurrentSnapshotPath != "" {
+		if source.Type != "file" || filepath.Clean(base.CurrentSnapshotPath) != filepath.Clean(source.Path) {
+			return ImportResult{}, fmt.Errorf("current log snapshot must be the configured file source")
+		}
+		live, liveErr := openLiveSnapshot(base.CurrentSnapshotPath)
+		if liveErr != nil {
+			return ImportResult{}, liveErr
+		}
+		liveSnapshot = &live
+		defer live.liveSnapshot.Close()
+	}
 	if err != nil {
-		return ImportResult{}, err
+		if liveSnapshot == nil || !strings.Contains(err.Error(), "no regular files matched the filename regex") {
+			return ImportResult{}, err
+		}
+		files = nil
+	}
+	if liveSnapshot != nil {
+		if len(files) >= base.MaxFiles {
+			return ImportResult{}, fmt.Errorf("current log snapshot exceeds file limit of %d", base.MaxFiles)
+		}
+		var discoveredBytes int64
+		for _, file := range files {
+			if os.SameFile(file.info, liveSnapshot.info) {
+				return ImportResult{}, fmt.Errorf("current log %q is already matched by --name-regex; exclude it when using --snapshot-current", liveSnapshot.path)
+			}
+			discoveredBytes += file.size
+		}
+		if liveSnapshot.size > base.MaxInputBytes-discoveredBytes {
+			return ImportResult{}, fmt.Errorf("current log snapshot exceeds input size limit of %d bytes", base.MaxInputBytes)
+		}
+		files = append(files, *liveSnapshot)
 	}
 	var inputBytes int64
 	for _, file := range files {
@@ -307,23 +338,39 @@ func buildUniversalSortChunks(ctx context.Context, files []candidate, logParser 
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
 		}
-		opened, err := os.Open(file.path)
-		if err != nil {
-			return nil, nil, fmt.Errorf("open %q: %w", file.path, err)
+		var err error
+		opened := file.liveSnapshot
+		if opened == nil {
+			opened, err = os.Open(file.path)
+			if err != nil {
+				return nil, nil, fmt.Errorf("open %q: %w", file.path, err)
+			}
+		}
+		closeOpened := func() {
+			if file.liveSnapshot == nil {
+				_ = opened.Close()
+			}
 		}
 		openedInfo, err := opened.Stat()
-		if err != nil || !openedInfo.Mode().IsRegular() || !os.SameFile(file.info, openedInfo) || openedInfo.Size() != file.size || !openedInfo.ModTime().Equal(file.info.ModTime()) {
-			opened.Close()
+		if err != nil || !openedInfo.Mode().IsRegular() || !os.SameFile(file.info, openedInfo) || (file.liveSnapshot == nil && (openedInfo.Size() != file.size || !openedInfo.ModTime().Equal(file.info.ModTime()))) || (file.liveSnapshot != nil && openedInfo.Size() < file.size) {
+			closeOpened()
 			return nil, nil, fmt.Errorf("file %q changed after discovery", file.path)
 		}
+		var raw io.Reader = opened
+		if file.liveSnapshot != nil {
+			if _, err := opened.Seek(0, io.SeekStart); err != nil {
+				return nil, nil, fmt.Errorf("rewind current log snapshot %q: %w", file.path, err)
+			}
+			raw = io.LimitReader(opened, file.size)
+		}
 		hasher := sha256.New()
-		physical := io.TeeReader(opened, hasher)
+		physical := io.TeeReader(raw, hasher)
 		var source io.Reader = physical
 		var gz *gzip.Reader
 		if file.compressed {
 			gz, err = gzip.NewReader(physical)
 			if err != nil {
-				opened.Close()
+				closeOpened()
 				return nil, nil, fmt.Errorf("open gzip %q: %w", file.path, err)
 			}
 			source = gz
@@ -336,11 +383,11 @@ func buildUniversalSortChunks(ctx context.Context, files []candidate, logParser 
 			lineNumber++
 			result.Lines++
 			if err := historicalYield(ctx, result.Lines); err != nil {
-				opened.Close()
+				closeOpened()
 				return nil, nil, err
 			}
 			if err := ctx.Err(); err != nil {
-				opened.Close()
+				closeOpened()
 				return nil, nil, err
 			}
 			line := scanner.Text()
@@ -350,25 +397,25 @@ func buildUniversalSortChunks(ctx context.Context, files []candidate, logParser 
 				continue
 			}
 			if strictParsing && len(parsed.Errors) != 0 {
-				opened.Close()
+				closeOpened()
 				return nil, nil, fmt.Errorf("parse failure at %s:%d: %w", file.path, lineNumber, parsed.Errors[0])
 			}
 			if len(parsed.Events) == 0 {
 				result.Malformed++
 				if !options.CountMalformedOnly && result.Malformed > options.AllowMalformed {
-					opened.Close()
+					closeOpened()
 					return nil, nil, fmt.Errorf("malformed line allowance exceeded at %s:%d (%d > %d)", file.path, lineNumber, result.Malformed, options.AllowMalformed)
 				}
 				continue
 			}
 			lineMetrics, metricsErr := metrics.ResolveUniversalLineMetrics(parsed.Events)
 			if metricsErr != nil {
-				opened.Close()
+				closeOpened()
 				return nil, nil, fmt.Errorf("resolve line metrics at %s:%d: %w", file.path, lineNumber, metricsErr)
 			}
 			lineMetricsJSON, encodeErr := json.Marshal(lineMetrics)
 			if encodeErr != nil {
-				opened.Close()
+				closeOpened()
 				return nil, nil, fmt.Errorf("encode universal line metrics at %s:%d: %w", file.path, lineNumber, encodeErr)
 			}
 			sort.Slice(parsed.Events, func(i, j int) bool {
@@ -381,7 +428,7 @@ func buildUniversalSortChunks(ctx context.Context, files []candidate, logParser 
 			for index, event := range parsed.Events {
 				encoded, encodeErr := json.Marshal(event)
 				if encodeErr != nil {
-					opened.Close()
+					closeOpened()
 					return nil, nil, fmt.Errorf("encode universal sort event at %s:%d: %w", file.path, lineNumber, encodeErr)
 				}
 				record := universalSortRecord{
@@ -401,7 +448,7 @@ func buildUniversalSortChunks(ctx context.Context, files []candidate, logParser 
 			}
 			if memoryBytes >= options.SortMemoryBytes {
 				if err := flush(); err != nil {
-					opened.Close()
+					closeOpened()
 					return nil, nil, err
 				}
 			}
@@ -409,30 +456,34 @@ func buildUniversalSortChunks(ctx context.Context, files []candidate, logParser 
 		expanded := remainingExpanded + 1 - limited.N
 		remainingExpanded -= min(expanded, remainingExpanded)
 		if limited.N <= 0 {
-			opened.Close()
+			closeOpened()
 			return nil, nil, fmt.Errorf("expanded data exceeds limit of %d bytes", preview.MaxExpandedBytes)
 		}
 		if err := scanner.Err(); err != nil {
-			opened.Close()
+			closeOpened()
 			return nil, nil, fmt.Errorf("read %q: %w", file.path, err)
 		}
 		if gz != nil {
 			if err := gz.Close(); err != nil {
-				opened.Close()
+				closeOpened()
 				return nil, nil, fmt.Errorf("close gzip %q: %w", file.path, err)
 			}
 		}
-		if _, err := io.Copy(io.Discard, physical); err != nil {
-			opened.Close()
-			return nil, nil, fmt.Errorf("fingerprint %q: %w", file.path, err)
+		if file.liveSnapshot == nil {
+			if _, err := io.Copy(io.Discard, physical); err != nil {
+				closeOpened()
+				return nil, nil, fmt.Errorf("fingerprint %q: %w", file.path, err)
+			}
 		}
 		finalInfo, err := opened.Stat()
-		if err != nil || finalInfo.Size() != openedInfo.Size() || !finalInfo.ModTime().Equal(openedInfo.ModTime()) {
-			opened.Close()
+		if err != nil || (file.liveSnapshot == nil && (finalInfo.Size() != openedInfo.Size() || !finalInfo.ModTime().Equal(openedInfo.ModTime()))) || (file.liveSnapshot != nil && finalInfo.Size() < file.size) {
+			closeOpened()
 			return nil, nil, fmt.Errorf("file %q changed while it was being read", file.path)
 		}
-		if err := opened.Close(); err != nil {
-			return nil, nil, fmt.Errorf("close %q: %w", file.path, err)
+		if file.liveSnapshot == nil {
+			if err := opened.Close(); err != nil {
+				return nil, nil, fmt.Errorf("close %q: %w", file.path, err)
+			}
 		}
 		manifests = append(manifests, manifestFile{Path: file.path, Size: file.size, SHA256: hex.EncodeToString(hasher.Sum(nil))})
 	}
@@ -634,6 +685,9 @@ func finishUniversalImport(ctx context.Context, options ImportOptions, ruleEngin
 		}
 		return finishLine()
 	})
+	if options.Progress != nil && processErr == nil {
+		options.Progress(ImportProgress{Stage: "analyze", Files: result.Files, Lines: result.Lines, Parsed: result.Parsed, Processed: processed, Detections: result.Detections})
+	}
 	if processErr == nil && len(lineStates) != 0 {
 		processErr = fmt.Errorf("universal source-line sort ended with %d incomplete fan-out lines", len(lineStates))
 	}

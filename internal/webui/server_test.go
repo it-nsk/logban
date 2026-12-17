@@ -107,7 +107,10 @@ func TestSoftBlockCookieTTLAdminOnly(t *testing.T) {
 func (b *testBackend) Config(context.Context) (webcontrol.ConfigState, error) {
 	document, err := b.config.Read()
 	if err != nil {
-		return webcontrol.ConfigState{}, err
+		document, err = b.config.ReadYAML09()
+		if err != nil {
+			return webcontrol.ConfigState{}, err
+		}
 	}
 	restart := false
 	return webcontrol.ConfigState{Config: document, DaemonAvailable: true, RestartRequired: &restart}, nil
@@ -116,6 +119,9 @@ func (b *testBackend) ConfigPreview(context.Context) (configservice.YAMLPreview,
 	return configservice.YAMLPreview{Format: "yaml09", Revision: "preview-revision", Sources: []configservice.YAMLPreviewSource{}, Rules: []configservice.YAMLPreviewRule{}, Actions: []configservice.YAMLPreviewAction{}}, nil
 }
 func (b *testBackend) ReadYAMLDocument(context.Context) (configservice.YAMLDocument, error) {
+	if document, err := b.config.ReadYAMLDocument(); err == nil {
+		return document, nil
+	}
 	return configservice.YAMLDocument{Revision: "yaml-revision", Content: "system: {}\n"}, nil
 }
 func (b *testBackend) SaveYAMLDocument(_ context.Context, update configservice.YAMLDocumentUpdate) (configservice.YAMLPreview, error) {

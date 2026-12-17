@@ -106,6 +106,35 @@ func TestImportUniversalForcedSpillSortsAndPersistsHTTPDetection(t *testing.T) {
 	}
 }
 
+func TestImportUniversalIncludesBoundedCurrentLogSnapshot(t *testing.T) {
+	root := t.TempDir()
+	logs := filepath.Join(root, "logs")
+	if err := os.Mkdir(logs, 0700); err != nil {
+		t.Fatal(err)
+	}
+	active := filepath.Join(logs, "access.log")
+	if err := os.WriteFile(filepath.Join(logs, "access.log.1"), []byte("2024-01-01T00:00:01Z 192.0.2.7 /login\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(active, []byte("2024-01-01T00:00:02Z 192.0.2.7 /login\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := universalTestConfig(t, map[string]request.FieldType{"path": request.FieldString}, true, "path", "/login", "void")
+	source := cfg.Sources["auth"]
+	source.Path = active
+	cfg.Sources["auth"] = source
+	options := universalTestOptions(logs, filepath.Join(root, "result.sqlite"), cfg)
+	options.NameRegex = `^access\.log\.[0-9]+$`
+	options.ImportOptions.CurrentSnapshotPath = active
+	result, err := ImportUniversal(context.Background(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Files != 2 || result.Lines != 2 || result.Parsed != 2 {
+		t.Fatalf("current log snapshot was not included at its starting boundary: %+v", result)
+	}
+}
+
 func TestImportUniversalSecurityFieldsNoHTTPMetricsAndProvenance(t *testing.T) {
 	root := t.TempDir()
 	logs := filepath.Join(root, "logs")

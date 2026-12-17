@@ -15,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -25,19 +26,20 @@ import (
 )
 
 type HistoryJobRequest struct {
-	SourceID        string `json:"source_id"`
-	Directory       string `json:"directory"`
-	NameRegex       string `json:"name_regex"`
-	Order           string `json:"order"`
-	Timezone        string `json:"timezone,omitempty"`
-	SyslogYear      int    `json:"syslog_year,omitempty"`
-	From            string `json:"from,omitempty"`
-	To              string `json:"to,omitempty"`
-	AllowMalformed  int64  `json:"allow_malformed,omitempty"`
-	Publish         bool   `json:"publish,omitempty"`
-	ComparisonRule  string `json:"comparison_rule,omitempty"`
-	SnapshotCurrent bool   `json:"snapshot_current,omitempty"`
-	ParentImportID  string `json:"parent_import_id,omitempty"`
+	SourceID            string `json:"source_id"`
+	Directory           string `json:"directory"`
+	NameRegex           string `json:"name_regex"`
+	Order               string `json:"order"`
+	Timezone            string `json:"timezone,omitempty"`
+	SyslogYear          int    `json:"syslog_year,omitempty"`
+	From                string `json:"from,omitempty"`
+	To                  string `json:"to,omitempty"`
+	AllowMalformed      int64  `json:"allow_malformed,omitempty"`
+	Publish             bool   `json:"publish,omitempty"`
+	ComparisonRule      string `json:"comparison_rule,omitempty"`
+	SnapshotCurrent     bool   `json:"snapshot_current,omitempty"`
+	CurrentSnapshotPath string `json:"current_snapshot_path,omitempty"`
+	ParentImportID      string `json:"parent_import_id,omitempty"`
 }
 
 type HistoryJob struct {
@@ -303,6 +305,79 @@ func (m *historyJobs) rewriteStatus(documents ...configservice.Document) (Histor
 	}
 	return status, nil
 }
+
+func (m *historyJobs) rewriteStatusYAML(cfg config.YAML09Config) HistoryRewriteStatus {
+	status := HistoryRewriteStatus{Configured: true, Rules: make(map[string]HistoryRuleRewriteStatus, len(cfg.Rules))}
+	bySource := make(map[string]HistoryRuleRewriteStatus)
+	for ruleID, rule := range cfg.Rules {
+		sourceID, _, ok := strings.Cut(rule.Event, ".")
+		if !ok {
+			status.Rules[ruleID] = HistoryRuleRewriteStatus{Reason: "Правило не связано с источником YAML."}
+			continue
+		}
+		availability, exists := bySource[sourceID]
+		if !exists {
+			_, err := m.ruleArchiveRequestYAML(cfg, sourceID)
+			availability.Ready = err == nil
+			if err != nil {
+				availability.Reason = err.Error()
+			}
+			bySource[sourceID] = availability
+		}
+		status.Rules[ruleID] = availability
+	}
+	return status
+}
+
+func (m *historyJobs) ruleArchiveRequestYAML(cfg config.YAML09Config, sourceID string) (HistoryJobRequest, error) {
+	source, ok := cfg.Sources[sourceID]
+	if !ok || source.Type != "file" || source.Path == "" {
+		return HistoryJobRequest{}, fmt.Errorf("Для источника %q доступен пересчёт только из файлового источника.", sourceID)
+	}
+	directory := filepath.Dir(source.Path)
+	if err := history.ValidateAllowedDirectory(directory, m.archiveRoots(directory)); err != nil {
+		return HistoryJobRequest{}, fmt.Errorf("Каталог архивов источника %q недоступен: %w", sourceID, err)
+	}
+	if err := checkHistoryInput(source.Path); err != nil {
+		return HistoryJobRequest{}, fmt.Errorf("Не удалось открыть текущий лог источника %q: %w", sourceID, err)
+	}
+	pattern := regexp.MustCompile("^" + regexp.QuoteMeta(filepath.Base(source.Path)) + `\.[0-9]+(\.gz)?$`)
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return HistoryJobRequest{}, fmt.Errorf("Не удалось прочитать каталог архивов: %w", err)
+	}
+	found := false
+	for _, entry := range entries {
+		if pattern.MatchString(entry.Name()) {
+			if err := checkHistoryInput(filepath.Join(directory, entry.Name())); err != nil {
+				return HistoryJobRequest{}, fmt.Errorf("Архив %q недоступен: %w", entry.Name(), err)
+			}
+			found = true
+		}
+	}
+	if !found {
+		return HistoryJobRequest{}, fmt.Errorf("Для источника %q не найдены архивные ротации.", sourceID)
+	}
+	return HistoryJobRequest{SourceID: sourceID, Directory: directory, NameRegex: pattern.String(), SnapshotCurrent: true, CurrentSnapshotPath: source.Path}, nil
+}
+
+func (m *historyJobs) rewriteRuleYAML(ruleID string, cfg config.YAML09Config) (HistoryJob, error) {
+	rule, ok := cfg.Rules[ruleID]
+	if !ok {
+		return HistoryJob{}, fmt.Errorf("Правило %q отсутствует в YAML.", ruleID)
+	}
+	sourceID, _, ok := strings.Cut(rule.Event, ".")
+	if !ok {
+		return HistoryJob{}, fmt.Errorf("Правило %q не связано с источником YAML.", ruleID)
+	}
+	request, err := m.ruleArchiveRequestYAML(cfg, sourceID)
+	if err != nil {
+		return HistoryJob{}, err
+	}
+	request.ComparisonRule = ruleID
+	cfg.Rules = map[string]config.YAML09Rule{ruleID: rule}
+	return m.startYAML(request, cfg)
+}
 func (m *historyJobs) get(id string) (HistoryJob, bool) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -314,6 +389,14 @@ func (m *historyJobs) get(id string) (HistoryJob, bool) {
 }
 
 func (m *historyJobs) start(request HistoryJobRequest, configuration ...config.Config) (HistoryJob, error) {
+	return m.startJob(request, configuration, nil)
+}
+
+func (m *historyJobs) startYAML(request HistoryJobRequest, configuration config.YAML09Config) (HistoryJob, error) {
+	return m.startJob(request, nil, &configuration)
+}
+
+func (m *historyJobs) startJob(request HistoryJobRequest, configuration []config.Config, yamlConfiguration *config.YAML09Config) (HistoryJob, error) {
 	if request.SourceID == "" || request.Directory == "" || request.NameRegex == "" {
 		return HistoryJob{}, fmt.Errorf("source_id, directory, and name_regex are required")
 	}
@@ -329,8 +412,11 @@ func (m *historyJobs) start(request HistoryJobRequest, configuration ...config.C
 	if request.Publish {
 		return HistoryJob{}, fmt.Errorf("publish is a separate explicit action after import")
 	}
-	if m.auto && (len(configuration) != 1 || request.ComparisonRule == "" || !request.SnapshotCurrent) {
+	if m.auto && yamlConfiguration == nil && (len(configuration) != 1 || request.ComparisonRule == "" || !request.SnapshotCurrent) {
 		return HistoryJob{}, fmt.Errorf("use the rule recalculation endpoint for automatic history")
+	}
+	if m.auto && yamlConfiguration != nil && (request.ComparisonRule == "" || !request.SnapshotCurrent || request.CurrentSnapshotPath == "") {
+		return HistoryJob{}, fmt.Errorf("YAML automatic history requires a rule and bounded current-log snapshot")
 	}
 	if err := history.ValidateAllowedDirectory(request.Directory, m.archiveRoots(request.Directory)); err != nil {
 		return HistoryJob{}, err
@@ -356,7 +442,7 @@ func (m *historyJobs) start(request HistoryJobRequest, configuration ...config.C
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel[id] = cancel
-	go m.run(ctx, id, configuration)
+	go m.run(ctx, id, configuration, yamlConfiguration)
 	return *job, nil
 }
 
@@ -599,7 +685,82 @@ func (m *historyJobs) publishResult(ctx context.Context, name, importID string) 
 	}
 	return history.PublishToDatabase(ctx, resultPath, cfg.DatabasePath, importID)
 }
-func (m *historyJobs) run(ctx context.Context, id string, configuration []config.Config) {
+
+func (m *historyJobs) runYAML(ctx context.Context, id string, request HistoryJobRequest, output string, cfg config.YAML09Config) {
+	err := applyHistoryPriority(m.nice, m.ioPriority)
+	var location *time.Location
+	if err == nil && request.Timezone != "" {
+		location, err = time.LoadLocation(request.Timezone)
+	}
+	var result history.ImportResult
+	if err == nil {
+		lastProgressSave := time.Time{}
+		result, err = history.ImportUniversal(ctx, history.UniversalImportOptions{YAMLConfig: cfg, ImportOptions: history.ImportOptions{
+			SourceID: request.SourceID, Directory: request.Directory, OutputPath: output, AllowedRoots: m.archiveRoots(request.Directory),
+			NameRegex: request.NameRegex, Order: request.Order, Location: location, SyslogYear: request.SyslogYear,
+			MaxFiles: 1000, MaxInputBytes: 100 << 30, MaxExpandedBytes: 200 << 30, MaxLineBytes: 1 << 20,
+			SortMemoryBytes: 64 << 20, MaxSortBytes: 50 << 30, TempDirectory: m.workDir,
+			AllowMalformed: request.AllowMalformed, CurrentSnapshotPath: request.CurrentSnapshotPath,
+			Progress: func(progress history.ImportProgress) {
+				m.mu.Lock()
+				defer m.mu.Unlock()
+				if current := m.jobs[id]; current != nil {
+					current.Progress = progress
+					if time.Since(lastProgressSave) >= time.Second {
+						lastProgressSave = time.Now()
+						if persistErr := m.persistLocked(); persistErr != nil {
+							if cancel := m.cancel[id]; cancel != nil {
+								cancel()
+							}
+						}
+					}
+				}
+			},
+		}})
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	job := m.jobs[id]
+	if job == nil {
+		return
+	}
+	finished := time.Now().UTC()
+	job.FinishedAt = &finished
+	delete(m.cancel, id)
+	if err != nil {
+		if ctx.Err() != nil {
+			job.State = "cancelled"
+			job.Error = "cancelled"
+		} else {
+			job.State = "failed"
+			job.Error = err.Error()
+		}
+		_ = m.persistLocked()
+		return
+	}
+	job.State = "published"
+	job.Result = &result
+	job.LivePublished = false
+	replaced := make(map[string]*HistoryJob)
+	for oldID, old := range m.jobs {
+		if oldID != id && old.State == "published" && old.Request.SourceID == request.SourceID && old.Request.ComparisonRule == request.ComparisonRule {
+			replaced[oldID] = old
+			delete(m.jobs, oldID)
+		}
+	}
+	if err := m.persistLocked(); err != nil {
+		for oldID, old := range replaced {
+			m.jobs[oldID] = old
+		}
+		job.State, job.Error, job.Result = "failed", err.Error(), nil
+		return
+	}
+	for _, old := range replaced {
+		_ = os.Remove(old.OutputPath)
+	}
+}
+
+func (m *historyJobs) run(ctx context.Context, id string, configuration []config.Config, yamlConfiguration *config.YAML09Config) {
 	m.mu.Lock()
 	job := m.jobs[id]
 	now := time.Now().UTC()
@@ -620,6 +781,10 @@ func (m *historyJobs) run(ctx context.Context, id string, configuration []config
 		return
 	}
 	m.mu.Unlock()
+	if yamlConfiguration != nil {
+		m.runYAML(ctx, id, request, output, *yamlConfiguration)
+		return
+	}
 	err := applyHistoryPriority(m.nice, m.ioPriority)
 	var cfg config.Config
 	if len(configuration) != 0 {

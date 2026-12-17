@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/it-nsk/logban/internal/challengeadmin"
+	"github.com/it-nsk/logban/internal/config"
 	"github.com/it-nsk/logban/internal/configservice"
 	"github.com/it-nsk/logban/internal/storage"
 	"github.com/it-nsk/logban/internal/webauth"
@@ -302,6 +303,15 @@ func (s *Server) historyRewriteStatus(w http.ResponseWriter, r *http.Request, _ 
 		fail(w, http.StatusServiceUnavailable, "Не удалось прочитать сохранённую конфигурацию правил.")
 		return
 	}
+	if yamlRuntime(state.Config) {
+		cfg, err := s.readHistoryYAMLConfig(r.Context())
+		if err != nil {
+			fail(w, http.StatusServiceUnavailable, "Не удалось прочитать YAML-конфигурацию источников и правил.")
+			return
+		}
+		writeJSON(w, http.StatusOK, s.history.rewriteStatusYAML(cfg))
+		return
+	}
 	status, err := s.history.rewriteStatus(state.Config)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, err.Error())
@@ -498,6 +508,20 @@ func (s *Server) historyRewriteRule(w http.ResponseWriter, r *http.Request, _ we
 		fail(w, http.StatusServiceUnavailable, "Не удалось прочитать сохранённую конфигурацию правил.")
 		return
 	}
+	if yamlRuntime(state.Config) {
+		cfg, err := s.readHistoryYAMLConfig(r.Context())
+		if err != nil {
+			fail(w, http.StatusServiceUnavailable, "Не удалось прочитать YAML-конфигурацию источников и правил.")
+			return
+		}
+		job, err := s.history.rewriteRuleYAML(r.PathValue("id"), cfg)
+		if err != nil {
+			fail(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusAccepted, job)
+		return
+	}
 	job, err := s.history.rewriteRule(r.PathValue("id"), state.Config)
 	if err != nil {
 		fail(w, http.StatusConflict, err.Error())
@@ -505,6 +529,24 @@ func (s *Server) historyRewriteRule(w http.ResponseWriter, r *http.Request, _ we
 	}
 	writeJSON(w, http.StatusAccepted, job)
 }
+
+func yamlRuntime(document configservice.Document) bool {
+	for _, source := range document.Sources {
+		if source.Type != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) readHistoryYAMLConfig(ctx context.Context) (config.YAML09Config, error) {
+	document, err := s.backend.ReadYAMLDocument(ctx)
+	if err != nil {
+		return config.YAML09Config{}, err
+	}
+	return config.DecodeYAML09(strings.NewReader(document.Content))
+}
+
 func (s *Server) throttle(key string, limit int, now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
