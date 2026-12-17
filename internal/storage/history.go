@@ -650,7 +650,7 @@ func (store *Store) BeginHistoryBatch(ctx context.Context, importID string) (*Hi
 	return &HistoryBatch{tx: tx, importID: importID, detection: detection, universalDetection: universalDetection, detectionOrigin: detectionOrigin, traffic: traffic, source: source, newTraffic: newTraffic, newSource: newSource, trafficOrigin: trafficOrigin, responseTime: responseTime, newTrafficOrigin: newTrafficOrigin, newResponseTime: newResponseTime}, nil
 }
 
-func (batch *HistoryBatch) RecordDetection(ctx context.Context, detection engine.Detection, event request.LegacyEvent) error {
+func (batch *HistoryBatch) RecordLegacyDetection(ctx context.Context, detection engine.LegacyDetection, event request.LegacyEvent) error {
 	groupValues, err := json.Marshal([]string{detection.GroupValue})
 	if err != nil {
 		return fmt.Errorf("encode detection group values: %w", err)
@@ -674,7 +674,7 @@ func (batch *HistoryBatch) RecordDetection(ctx context.Context, detection engine
 	return nil
 }
 
-func (batch *HistoryBatch) RecordUniversalDetection(ctx context.Context, detection engine.UniversalDetection, event request.Event) error {
+func (batch *HistoryBatch) RecordDetection(ctx context.Context, detection engine.Detection, event request.Event) error {
 	if err := event.Validate(); err != nil {
 		return fmt.Errorf("validate universal history event: %w", err)
 	}

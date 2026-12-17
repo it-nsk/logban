@@ -80,7 +80,7 @@ func New(duration time.Duration) (*Policy, error) {
 
 // Evaluate applies the block eligibility and expiry policy to a detection.
 // active is the currently recorded block for the detected IP, if any.
-func (policy *Policy) Evaluate(detection engine.Detection, now time.Time, active *ActiveBlock) (Decision, error) {
+func (policy *Policy) Evaluate(detection engine.LegacyDetection, now time.Time, active *ActiveBlock) (Decision, error) {
 	if policy == nil {
 		return Decision{}, fmt.Errorf("block policy is not configured")
 	}

@@ -25,7 +25,7 @@ func TestJournalStarterRules(t *testing.T) {
 		if err != nil || r.Action != "dry_run" || !r.Enabled || r.Threshold != []int{5, 3, 15, 2}[i] || w != []time.Duration{time.Minute, time.Minute, 10 * time.Minute, 5 * time.Minute}[i] {
 			t.Fatal(r)
 		}
-		eng, err := engine.New([]engine.Rule{{ID: r.ID, Type: r.Type, LogSource: r.LogSource, PathRegex: r.PathRegex, Window: w, Threshold: r.Threshold, GroupBy: engine.GroupField(r.GroupBy)}})
+		eng, err := engine.NewLegacyEngine([]engine.LegacyRule{{ID: r.ID, Type: r.Type, LogSource: r.LogSource, PathRegex: r.PathRegex, Window: w, Threshold: r.Threshold, GroupBy: engine.GroupField(r.GroupBy)}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -40,7 +40,7 @@ func TestJournalStarterRules(t *testing.T) {
 }
 
 func TestJournalApplicationMethod(t *testing.T) {
-	eng, err := engine.New([]engine.Rule{{ID: "demo", Type: "rate", GroupBy: "ip",
+	eng, err := engine.NewLegacyEngine([]engine.LegacyRule{{ID: "demo", Type: "rate", GroupBy: "ip",
 		PathRegex: "^/app/denied$", Window: time.Minute, Threshold: 1}})
 	if err != nil {
 		t.Fatal(err)

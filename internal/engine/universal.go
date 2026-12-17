@@ -18,20 +18,20 @@ import (
 
 var universalIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
-// UniversalCondition is one typed predicate. Multiple conditions on a rule
+// Condition is one typed predicate. Multiple conditions on a rule
 // are combined with AND semantics.
-type UniversalCondition struct {
+type Condition struct {
 	Field    string
 	Operator string
 	Value    any
 }
 
-// UniversalRule is a source-independent rule for Event records.
+// Rule is a source-independent rule for Event records.
 // Event uses the source_id.event_id identity carried by Event.
-type UniversalRule struct {
+type Rule struct {
 	ID                     string
 	Event                  string
-	Conditions             []UniversalCondition
+	Conditions             []Condition
 	Window                 time.Duration
 	Threshold              int
 	GroupBy                []string
@@ -47,12 +47,12 @@ type UniversalRule struct {
 	RepeatBlockMaxDuration time.Duration
 }
 
-type UniversalOptions struct {
+type Options struct {
 	Whitelist []string
 	LiveClock bool
 }
 
-type UniversalDetection struct {
+type Detection struct {
 	RuleID                 string
 	RuleRevision           string
 	SourceID               string
@@ -73,16 +73,16 @@ type UniversalDetection struct {
 	Threshold              int
 }
 
-type UniversalEvaluation struct {
+type Evaluation struct {
 	RuleID    string
 	GroupIP   netip.Addr
 	Count     int
 	Violated  bool
-	Detection *UniversalDetection
+	Detection *Detection
 }
 
-type UniversalEngine struct {
-	rules           []compiledUniversalRule
+type Engine struct {
+	rules           []compiledRule
 	whitelist       []netip.Prefix
 	frontier        time.Time
 	hasFrontier     bool
@@ -91,7 +91,7 @@ type UniversalEngine struct {
 	hasCleanupClock bool
 }
 
-type compiledUniversalCondition struct {
+type compiledCondition struct {
 	field    string
 	operator string
 	value    any
@@ -99,7 +99,7 @@ type compiledUniversalCondition struct {
 	pattern  *regexp.Regexp
 }
 
-type compiledUniversalRule struct {
+type compiledRule struct {
 	id                     string
 	revision               string
 	sourceID               string
@@ -116,14 +116,14 @@ type compiledUniversalRule struct {
 	window                 time.Duration
 	threshold              int
 	uniqueBy               string
-	conditions             []compiledUniversalCondition
+	conditions             []compiledCondition
 	groups                 map[GroupKey]*timestampWindow
 	expiry                 expiryHeap
 }
 
-// NewUniversalEngine compiles rules for Event without changing the
+// NewEngine compiles rules for Event without changing the
 // legacy Engine API or its implicit HTTP method behavior.
-func NewUniversalEngine(rules []UniversalRule, options UniversalOptions) (*UniversalEngine, error) {
+func NewEngine(rules []Rule, options Options) (*Engine, error) {
 	if len(rules) == 0 {
 		return nil, fmt.Errorf("at least one universal rule is required")
 	}
@@ -131,7 +131,7 @@ func NewUniversalEngine(rules []UniversalRule, options UniversalOptions) (*Unive
 	if err != nil {
 		return nil, err
 	}
-	result := &UniversalEngine{whitelist: whitelist, rules: make([]compiledUniversalRule, 0, len(rules)), liveClock: options.LiveClock}
+	result := &Engine{whitelist: whitelist, rules: make([]compiledRule, 0, len(rules)), liveClock: options.LiveClock}
 	seen := make(map[string]bool, len(rules))
 	for index, rule := range rules {
 		if !validUniversalID(rule.ID) {
@@ -215,9 +215,9 @@ func NewUniversalEngine(rules []UniversalRule, options UniversalOptions) (*Unive
 		if len(rule.Conditions) == 0 {
 			return nil, fmt.Errorf("rule[%q] requires at least one condition", rule.ID)
 		}
-		conditions := make([]compiledUniversalCondition, 0, len(rule.Conditions))
+		conditions := make([]compiledCondition, 0, len(rule.Conditions))
 		for conditionIndex, condition := range rule.Conditions {
-			compiled, compileErr := compileUniversalCondition(condition)
+			compiled, compileErr := compileCondition(condition)
 			if compileErr != nil {
 				return nil, fmt.Errorf("rule[%q].conditions[%d]: %w", rule.ID, conditionIndex, compileErr)
 			}
@@ -228,7 +228,7 @@ func NewUniversalEngine(rules []UniversalRule, options UniversalOptions) (*Unive
 		if revisionErr != nil {
 			return nil, fmt.Errorf("rule[%q] revision: %w", rule.ID, revisionErr)
 		}
-		result.rules = append(result.rules, compiledUniversalRule{
+		result.rules = append(result.rules, compiledRule{
 			id: rule.ID, revision: revision, sourceID: parts[0], parserID: parts[1], action: rule.Action, actionType: rule.ActionType,
 			actionBackend: rule.ActionBackend, dedupeFor: rule.DedupeFor, blockTCPPorts: append([]uint16(nil), rule.BlockTCPPorts...), blockDuration: rule.BlockDuration, blockPermanent: rule.BlockPermanent,
 			repeatBlockMultiplier: repeatMultiplier, repeatBlockMaxDuration: rule.RepeatBlockMaxDuration,
@@ -241,50 +241,50 @@ func NewUniversalEngine(rules []UniversalRule, options UniversalOptions) (*Unive
 
 func validUniversalID(value string) bool { return universalIDPattern.MatchString(value) }
 
-func compileUniversalCondition(condition UniversalCondition) (compiledUniversalCondition, error) {
+func compileCondition(condition Condition) (compiledCondition, error) {
 	if condition.Field == "" {
-		return compiledUniversalCondition{}, fmt.Errorf("field is required")
+		return compiledCondition{}, fmt.Errorf("field is required")
 	}
-	compiled := compiledUniversalCondition{field: condition.Field, operator: condition.Operator}
+	compiled := compiledCondition{field: condition.Field, operator: condition.Operator}
 	switch condition.Operator {
 	case "exists":
 		if condition.Value != nil {
-			return compiledUniversalCondition{}, fmt.Errorf("exists does not accept a value")
+			return compiledCondition{}, fmt.Errorf("exists does not accept a value")
 		}
 	case "regex":
 		pattern, ok := condition.Value.(string)
 		if !ok {
-			return compiledUniversalCondition{}, fmt.Errorf("regex value must be a string")
+			return compiledCondition{}, fmt.Errorf("regex value must be a string")
 		}
 		var err error
 		compiled.pattern, err = regexp.Compile(pattern)
 		if err != nil {
-			return compiledUniversalCondition{}, fmt.Errorf("invalid regex %q: %w", pattern, err)
+			return compiledCondition{}, fmt.Errorf("invalid regex %q: %w", pattern, err)
 		}
 	case "equals":
 		if !validUniversalScalar(condition.Value) {
-			return compiledUniversalCondition{}, fmt.Errorf("equals value must be a supported scalar")
+			return compiledCondition{}, fmt.Errorf("equals value must be a supported scalar")
 		}
 		compiled.value = condition.Value
 	case "in":
 		values, ok := condition.Value.([]any)
 		if !ok || len(values) == 0 {
-			return compiledUniversalCondition{}, fmt.Errorf("in value must be a non-empty list")
+			return compiledCondition{}, fmt.Errorf("in value must be a non-empty list")
 		}
 		valueType := request.FieldType("")
 		for _, value := range values {
 			if !validUniversalScalar(value) {
-				return compiledUniversalCondition{}, fmt.Errorf("in values must be supported scalars")
+				return compiledCondition{}, fmt.Errorf("in values must be supported scalars")
 			}
 			currentType := universalFieldType(value)
 			if valueType != "" && currentType != valueType {
-				return compiledUniversalCondition{}, fmt.Errorf("in values must use one field type")
+				return compiledCondition{}, fmt.Errorf("in values must use one field type")
 			}
 			valueType = currentType
 		}
 		compiled.values = append([]any(nil), values...)
 	default:
-		return compiledUniversalCondition{}, fmt.Errorf("unsupported operator %q", condition.Operator)
+		return compiledCondition{}, fmt.Errorf("unsupported operator %q", condition.Operator)
 	}
 	return compiled, nil
 }
@@ -307,7 +307,7 @@ func validUniversalScalar(value any) bool {
 // Process evaluates one event. matched reports source/event and condition
 // matches, including whitelisted or no-IP records. Those records never enter
 // a group window and cannot produce a detection.
-func (engine *UniversalEngine) Process(event request.Event) ([]UniversalEvaluation, bool, error) {
+func (engine *Engine) Process(event request.Event) ([]Evaluation, bool, error) {
 	if engine == nil {
 		return nil, false, fmt.Errorf("universal engine is nil")
 	}
@@ -339,7 +339,7 @@ func (engine *UniversalEngine) Process(event request.Event) ([]UniversalEvaluati
 	}
 	engine.frontier, engine.hasFrontier = timestamp, true
 	engine.cleanup(timestamp)
-	evaluations := make([]UniversalEvaluation, 0, len(matchingRules))
+	evaluations := make([]Evaluation, 0, len(matchingRules))
 	for _, ruleIndex := range matchingRules {
 		rule := &engine.rules[ruleIndex]
 		if event.IP == nil {
@@ -373,9 +373,9 @@ func (engine *UniversalEngine) Process(event request.Event) ([]UniversalEvaluati
 			count = window.uniqueLen()
 		}
 		violated := count >= rule.threshold
-		evaluation := UniversalEvaluation{RuleID: rule.id, GroupIP: address, Count: count, Violated: violated}
+		evaluation := Evaluation{RuleID: rule.id, GroupIP: address, Count: count, Violated: violated}
 		if violated {
-			evaluation.Detection = &UniversalDetection{
+			evaluation.Detection = &Detection{
 				RuleID: rule.id, RuleRevision: rule.revision, SourceID: event.SourceID, ParserID: event.ParserID,
 				Action: rule.action, ActionType: rule.actionType, ActionBackend: rule.actionBackend, DedupeFor: rule.dedupeFor, BlockTCPPorts: append([]uint16(nil), rule.blockTCPPorts...),
 				BlockDuration: rule.blockDuration, BlockPermanent: rule.blockPermanent,
@@ -389,7 +389,7 @@ func (engine *UniversalEngine) Process(event request.Event) ([]UniversalEvaluati
 	return evaluations, matched, nil
 }
 
-func (rule *compiledUniversalRule) matches(event request.Event) bool {
+func (rule *compiledRule) matches(event request.Event) bool {
 	for _, condition := range rule.conditions {
 		field, present := universalField(event, condition.field)
 		if !condition.matches(field, present) {
@@ -399,7 +399,7 @@ func (rule *compiledUniversalRule) matches(event request.Event) bool {
 	return true
 }
 
-func (condition compiledUniversalCondition) matches(field request.TypedField, present bool) bool {
+func (condition compiledCondition) matches(field request.TypedField, present bool) bool {
 	switch condition.operator {
 	case "exists":
 		return present
@@ -463,7 +463,7 @@ func universalValuesEqual(left, right any) bool {
 	return left == right
 }
 
-func (engine *UniversalEngine) ignored(address netip.Addr) bool {
+func (engine *Engine) ignored(address netip.Addr) bool {
 	for _, prefix := range engine.whitelist {
 		if prefix.Contains(address) {
 			return true
@@ -472,7 +472,7 @@ func (engine *UniversalEngine) ignored(address netip.Addr) bool {
 	return false
 }
 
-func (engine *UniversalEngine) cleanup(frontier time.Time) {
+func (engine *Engine) cleanup(frontier time.Time) {
 	for ruleIndex := range engine.rules {
 		rule := &engine.rules[ruleIndex]
 		for rule.expiry.Len() > 0 && !rule.expiry[0].expiresAt.After(frontier) {
@@ -487,7 +487,7 @@ func (engine *UniversalEngine) cleanup(frontier time.Time) {
 
 // AdvanceWallClock expires idle group windows when live-clock cleanup is
 // enabled. It is a no-op for engines created without LiveClock.
-func (engine *UniversalEngine) AdvanceWallClock(now time.Time) {
+func (engine *Engine) AdvanceWallClock(now time.Time) {
 	if engine == nil || !engine.liveClock {
 		return
 	}
@@ -499,29 +499,29 @@ func (engine *UniversalEngine) AdvanceWallClock(now time.Time) {
 	engine.cleanup(now)
 }
 
-func universalRuleRevision(rule UniversalRule, sourceID, parserID string) (string, error) {
+func universalRuleRevision(rule Rule, sourceID, parserID string) (string, error) {
 	canonical := struct {
-		Version                  string               `json:"version"`
-		ID                       string               `json:"id"`
-		SourceID                 string               `json:"source_id"`
-		ParserID                 string               `json:"parser_id"`
-		Action                   string               `json:"action"`
-		ActionType               string               `json:"action_type"`
-		ActionBackend            string               `json:"action_backend"`
-		DedupeForNS              int64                `json:"dedupe_for_ns"`
-		BlockTCPPorts            []uint16             `json:"block_tcp_ports"`
-		Conditions               []UniversalCondition `json:"conditions"`
-		WindowNS                 int64                `json:"window_ns"`
-		Threshold                int                  `json:"threshold"`
-		GroupBy                  []string             `json:"group_by"`
-		UniqueBy                 string               `json:"unique_by,omitempty"`
-		BlockDurationNS          int64                `json:"block_duration_ns"`
-		BlockPermanent           bool                 `json:"block_permanent"`
-		RepeatBlockMultiplier    int                  `json:"repeat_block_multiplier"`
-		RepeatBlockMaxDurationNS int64                `json:"repeat_block_max_duration_ns"`
+		Version                  string      `json:"version"`
+		ID                       string      `json:"id"`
+		SourceID                 string      `json:"source_id"`
+		ParserID                 string      `json:"parser_id"`
+		Action                   string      `json:"action"`
+		ActionType               string      `json:"action_type"`
+		ActionBackend            string      `json:"action_backend"`
+		DedupeForNS              int64       `json:"dedupe_for_ns"`
+		BlockTCPPorts            []uint16    `json:"block_tcp_ports"`
+		Conditions               []Condition `json:"conditions"`
+		WindowNS                 int64       `json:"window_ns"`
+		Threshold                int         `json:"threshold"`
+		GroupBy                  []string    `json:"group_by"`
+		UniqueBy                 string      `json:"unique_by,omitempty"`
+		BlockDurationNS          int64       `json:"block_duration_ns"`
+		BlockPermanent           bool        `json:"block_permanent"`
+		RepeatBlockMultiplier    int         `json:"repeat_block_multiplier"`
+		RepeatBlockMaxDurationNS int64       `json:"repeat_block_max_duration_ns"`
 	}{
 		Version: "universal-rule-v1", ID: rule.ID, SourceID: sourceID, ParserID: parserID,
-		Action: rule.Action, ActionType: rule.ActionType, ActionBackend: rule.ActionBackend, DedupeForNS: int64(rule.DedupeFor), BlockTCPPorts: append([]uint16(nil), rule.BlockTCPPorts...), Conditions: append([]UniversalCondition(nil), rule.Conditions...),
+		Action: rule.Action, ActionType: rule.ActionType, ActionBackend: rule.ActionBackend, DedupeForNS: int64(rule.DedupeFor), BlockTCPPorts: append([]uint16(nil), rule.BlockTCPPorts...), Conditions: append([]Condition(nil), rule.Conditions...),
 		WindowNS: int64(rule.Window), Threshold: rule.Threshold, GroupBy: append([]string(nil), rule.GroupBy...), UniqueBy: rule.UniqueBy,
 		BlockDurationNS: int64(rule.BlockDuration), BlockPermanent: rule.BlockPermanent,
 		RepeatBlockMultiplier: rule.RepeatBlockMultiplier, RepeatBlockMaxDurationNS: int64(rule.RepeatBlockMaxDuration),
@@ -535,7 +535,7 @@ func universalRuleRevision(rule UniversalRule, sourceID, parserID string) (strin
 }
 
 // RuleRevisions returns sorted deterministic hashes for analysis config IDs.
-func (engine *UniversalEngine) RuleRevisions() []string {
+func (engine *Engine) RuleRevisions() []string {
 	if engine == nil {
 		return nil
 	}

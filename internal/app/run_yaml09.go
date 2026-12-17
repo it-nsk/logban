@@ -91,7 +91,7 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 		}
 		definitions[sourceID] = compiled
 	}
-	universalEngine, err := config09.BuildUniversalEngineWithOptions(engine.UniversalOptions{LiveClock: !opts.FromStart})
+	universalEngine, err := config09.BuildEngineWithOptions(engine.Options{LiveClock: !opts.FromStart})
 	if err != nil {
 		return fmt.Errorf("initialize YAML 0.9 engine: %w", err)
 	}
@@ -468,14 +468,14 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 					if detection == nil {
 						continue
 					}
-					detectionID, err := database.RecordUniversalDetectionID(ctx, *detection, universalEvent)
+					detectionID, err := database.RecordDetectionID(ctx, *detection, universalEvent)
 					if err != nil {
 						processingError = fmt.Errorf("persist YAML 0.9 detection: %w", err)
 						break
 					}
 					statistics.emittedDetections++
 					statistics.thresholdDetections++
-					logUniversalDetection(logger, analysisConfigID, *detection)
+					logDetection(logger, analysisConfigID, *detection)
 					switch detection.ActionType {
 					case "void":
 						inserted, err := database.RecordVoidDedupe(ctx, detection.GroupIP, detection.RuleID, time.Now(), detection.DedupeFor, detectionID)
@@ -493,7 +493,7 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 							logger.Error("persist YAML 0.9 challenge decision", "rule", detection.RuleID, "error", err)
 						}
 					case "firewall":
-						result, err := blockManager.ProcessUniversalDetection(ctx, *detection, time.Now(), detectionID)
+						result, err := blockManager.ProcessDetection(ctx, *detection, time.Now(), detectionID)
 						logBlockResult(logger, result, false)
 						if err != nil {
 							logger.Error("persist YAML 0.9 firewall action", "ip", result.IP, "error", err)
@@ -680,6 +680,6 @@ func logEvent(logger *slog.Logger, event request.Event) {
 	logger.Info("YAML 0.9 event parsed", "timestamp", event.Timestamp, "source", event.SourceID, "parser", event.ParserID, "ip", event.IP, "fields", event.Fields, "raw", event.Raw)
 }
 
-func logUniversalDetection(logger *slog.Logger, analysisConfigID string, detection engine.UniversalDetection) {
+func logDetection(logger *slog.Logger, analysisConfigID string, detection engine.Detection) {
 	logger.Warn("YAML 0.9 event pattern detected", "rule", detection.RuleID, "rule_revision", detection.RuleRevision, "analysis_config_id", analysisConfigID, "source", detection.SourceID, "parser", detection.ParserID, "group_ip", detection.GroupIP, "event_timestamp", detection.EventTimestamp, "count", detection.Count, "window", detection.Window, "threshold", detection.Threshold, "action", detection.Action, "action_type", detection.ActionType, "action_backend", detection.ActionBackend)
 }

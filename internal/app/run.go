@@ -73,7 +73,7 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) (runErr erro
 	if opts.FromStart {
 		cfg.StartPosition = string(reader.StartAtBeginning)
 	}
-	rulesBySource := make(map[string][]engine.Rule, len(cfg.LogSources))
+	rulesBySource := make(map[string][]engine.LegacyRule, len(cfg.LogSources))
 	journalSources := make(map[string]bool)
 	parsersBySource := make(map[string]parser.Parser, len(cfg.LogSources))
 	ruleSource := make(map[string]string, len(cfg.Engine.Rules))
@@ -86,7 +86,7 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) (runErr erro
 		if configuredRule.ExplicitlyDisabled {
 			continue
 		}
-		rule := engine.Rule{
+		rule := engine.LegacyRule{
 			ID: configuredRule.ID, Type: configuredRule.Type, Disabled: configuredRule.ExplicitlyDisabled, LogSource: configuredRule.LogSource, IgnoreIPs: configuredRule.IgnoreIPs,
 			PathRegex:  configuredRule.PathRegex,
 			QueryRegex: configuredRule.QueryRegex, Statuses: configuredRule.Statuses, UniqueBy: configuredRule.UniqueBy,
@@ -98,7 +98,7 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) (runErr erro
 		ruleActions[configuredRule.ID] = config.EffectiveRuleAction(cfg.BlockMode, configuredRule)
 	}
 	liveTail := cfg.StartPosition == string(reader.StartAtEnd)
-	ruleEngines := make(map[string]*engine.Engine, len(cfg.LogSources))
+	ruleEngines := make(map[string]*engine.LegacyEngine, len(cfg.LogSources))
 	softSources := make(map[string]bool)
 	softSiteBySource := make(map[string]string)
 	for _, site := range cfg.SoftBlock.Sites {
@@ -124,7 +124,7 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) (runErr erro
 		if len(rulesBySource[source.ID]) == 0 {
 			continue
 		}
-		ruleEngine, err := engine.NewWithOptions(rulesBySource[source.ID], engine.Options{
+		ruleEngine, err := engine.NewLegacyEngineWithOptions(rulesBySource[source.ID], engine.LegacyOptions{
 			LiveClock: liveTail, IgnoreIPs: cfg.Engine.IgnoreIPs,
 		})
 		if err != nil {
@@ -525,7 +525,7 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) (runErr erro
 		)
 	}()
 
-	processEvent := func(ruleEngine *engine.Engine, event request.LegacyEvent) (bool, error) {
+	processEvent := func(ruleEngine *engine.LegacyEngine, event request.LegacyEvent) (bool, error) {
 		if ruleEngine == nil {
 			return false, nil
 		}
@@ -561,13 +561,13 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) (runErr erro
 			if evaluation.Detection == nil {
 				continue
 			}
-			detectionID, err := database.RecordDetectionID(context.Background(), *evaluation.Detection, event)
+			detectionID, err := database.RecordLegacyDetectionID(context.Background(), *evaluation.Detection, event)
 			if err != nil {
 				return matched, fmt.Errorf("persist detection: %w", err)
 			}
 			statistics.emittedDetections++
 			statistics.thresholdDetections++
-			logDetection(logger, analysisConfigID, *evaluation.Detection)
+			logLegacyDetection(logger, analysisConfigID, *evaluation.Detection)
 			actionName := ruleActions[evaluation.Detection.RuleID]
 			if actionName == config.RuleActionSoftBlock {
 				detection := *evaluation.Detection
@@ -578,7 +578,7 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) (runErr erro
 					logger.Error("persist soft-block decision", "rule", detection.RuleID, "error", err)
 				}
 			} else if actionName == config.RuleActionNFTables || actionName == config.RuleActionIPTables || actionName == config.RuleActionCustom || strings.HasPrefix(actionName, "custom:") {
-				result, err := manager.ProcessDetection(ctx, *evaluation.Detection, time.Now(), detectionID)
+				result, err := manager.ProcessLegacyDetection(ctx, *evaluation.Detection, time.Now(), detectionID)
 				logBlockResult(logger, result, false)
 				if err != nil {
 					logger.Error("persist active block", "ip", result.IP, "error", err)
@@ -799,7 +799,7 @@ func logRequestEvent(logger *slog.Logger, event request.LegacyEvent) {
 	)
 }
 
-func logDetection(logger *slog.Logger, analysisConfigID string, detection engine.Detection) {
+func logLegacyDetection(logger *slog.Logger, analysisConfigID string, detection engine.LegacyDetection) {
 	logger.Warn(
 		"request pattern detected",
 		"rule", detection.RuleID,

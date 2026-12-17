@@ -49,9 +49,9 @@ func TestReconcileRestoresRemainingLeaseAndRemovesWhitelistedIPs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	ruleEngine, err := engine.NewWithOptions([]engine.Rule{{
+	ruleEngine, err := engine.NewLegacyEngineWithOptions([]engine.LegacyRule{{
 		ID: "homepage", PathRegex: "^/$", Window: 5 * time.Second, Threshold: 5, GroupBy: engine.GroupByIP,
-	}}, engine.Options{IgnoreIPs: []string{"198.51.100.0/24", "2001:db8::/32"}})
+	}}, engine.LegacyOptions{IgnoreIPs: []string{"198.51.100.0/24", "2001:db8::/32"}})
 	if err != nil {
 		t.Fatal(err)
 	}

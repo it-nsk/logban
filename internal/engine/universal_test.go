@@ -9,27 +9,27 @@ import (
 	"github.com/it-nsk/logban/internal/request"
 )
 
-func TestUniversalEngineRequiresDedupeForVoidAction(t *testing.T) {
-	rule := UniversalRule{
+func TestEngineRequiresDedupeForVoidAction(t *testing.T) {
+	rule := Rule{
 		ID: "observe", Event: "src.event", Window: time.Second, Threshold: 1,
 		GroupBy: []string{"ip"}, Action: "observe", ActionType: "void",
-		Conditions: []UniversalCondition{{Field: "kind", Operator: "exists"}},
+		Conditions: []Condition{{Field: "kind", Operator: "exists"}},
 	}
-	if _, err := NewUniversalEngine([]UniversalRule{rule}, UniversalOptions{}); err == nil {
+	if _, err := NewEngine([]Rule{rule}, Options{}); err == nil {
 		t.Fatal("void action without dedupe_for was accepted")
 	}
 	rule.DedupeFor = time.Minute
-	if _, err := NewUniversalEngine([]UniversalRule{rule}, UniversalOptions{}); err != nil {
+	if _, err := NewEngine([]Rule{rule}, Options{}); err != nil {
 		t.Fatalf("valid void dedupe_for was rejected: %v", err)
 	}
 }
 
-func TestUniversalEngineUniqueByCountsDistinctTypedValues(t *testing.T) {
-	instance, err := NewUniversalEngine([]UniversalRule{{
+func TestEngineUniqueByCountsDistinctTypedValues(t *testing.T) {
+	instance, err := NewEngine([]Rule{{
 		ID: "scan", Event: "netfilter.packet", Window: time.Minute, Threshold: 2,
 		GroupBy: []string{"ip"}, UniqueBy: "destination_port", Action: "observe", ActionType: "void", DedupeFor: time.Minute,
-		Conditions: []UniversalCondition{{Field: "destination_port", Operator: "exists"}},
-	}}, UniversalOptions{})
+		Conditions: []Condition{{Field: "destination_port", Operator: "exists"}},
+	}}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,17 +52,17 @@ func TestUniversalEngineUniqueByCountsDistinctTypedValues(t *testing.T) {
 	}
 }
 
-func TestUniversalEngineConditionsUseTypedANDAndEventIdentity(t *testing.T) {
-	instance, err := NewUniversalEngine([]UniversalRule{{
+func TestEngineConditionsUseTypedANDAndEventIdentity(t *testing.T) {
+	instance, err := NewEngine([]Rule{{
 		ID: "home", Event: "web.access", Window: time.Minute, Threshold: 2,
 		GroupBy: []string{"ip"}, Action: "challenge",
-		Conditions: []UniversalCondition{
+		Conditions: []Condition{
 			{Field: "method", Operator: "equals", Value: "GET"},
 			{Field: "path", Operator: "regex", Value: `^/$`},
 			{Field: "status", Operator: "in", Value: []any{int64(200), int64(201)}},
 			{Field: "user_agent", Operator: "exists"},
 		},
-	}}, UniversalOptions{})
+	}}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,15 +107,15 @@ func TestUniversalEngineConditionsUseTypedANDAndEventIdentity(t *testing.T) {
 	}
 }
 
-func TestUniversalEnginePreservesMissingEmptyZeroAndFalse(t *testing.T) {
-	instance, err := NewUniversalEngine([]UniversalRule{{
+func TestEnginePreservesMissingEmptyZeroAndFalse(t *testing.T) {
+	instance, err := NewEngine([]Rule{{
 		ID: "typed", Event: "src.event", Window: time.Minute, Threshold: 1, GroupBy: []string{"ip"}, Action: "observe",
-		Conditions: []UniversalCondition{
+		Conditions: []Condition{
 			{Field: "empty", Operator: "equals", Value: ""},
 			{Field: "zero", Operator: "equals", Value: int64(0)},
 			{Field: "false", Operator: "equals", Value: false},
 		},
-	}}, UniversalOptions{})
+	}}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,11 +130,11 @@ func TestUniversalEnginePreservesMissingEmptyZeroAndFalse(t *testing.T) {
 	}
 }
 
-func TestUniversalEngineWhitelistNoIPLateAndWindowBoundary(t *testing.T) {
-	instance, err := NewUniversalEngine([]UniversalRule{{
+func TestEngineWhitelistNoIPLateAndWindowBoundary(t *testing.T) {
+	instance, err := NewEngine([]Rule{{
 		ID: "source", Event: "src.event", Window: 5 * time.Second, Threshold: 2, Action: "observe",
-		GroupBy: []string{"ip"}, Conditions: []UniversalCondition{{Field: "kind", Operator: "exists"}},
-	}}, UniversalOptions{Whitelist: []string{"192.0.2.0/24"}})
+		GroupBy: []string{"ip"}, Conditions: []Condition{{Field: "kind", Operator: "exists"}},
+	}}, Options{Whitelist: []string{"192.0.2.0/24"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,10 +163,10 @@ func TestUniversalEngineWhitelistNoIPLateAndWindowBoundary(t *testing.T) {
 }
 
 func TestUniversalWhitelistDoesNotAdvanceWatermarkAndLiveClockExpires(t *testing.T) {
-	instance, err := NewUniversalEngine([]UniversalRule{{
+	instance, err := NewEngine([]Rule{{
 		ID: "source", Event: "src.event", Window: 5 * time.Second, Threshold: 2, Action: "observe",
-		GroupBy: []string{"ip"}, Conditions: []UniversalCondition{{Field: "kind", Operator: "exists"}},
-	}}, UniversalOptions{Whitelist: []string{"192.0.2.0/24"}, LiveClock: true})
+		GroupBy: []string{"ip"}, Conditions: []Condition{{Field: "kind", Operator: "exists"}},
+	}}, Options{Whitelist: []string{"192.0.2.0/24"}, LiveClock: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,11 +192,11 @@ func TestUniversalWhitelistDoesNotAdvanceWatermarkAndLiveClockExpires(t *testing
 	}
 }
 
-func TestUniversalEngineSkipsChallengeServiceAndAcceptsSecurityFields(t *testing.T) {
-	instance, err := NewUniversalEngine([]UniversalRule{{
+func TestEngineSkipsChallengeServiceAndAcceptsSecurityFields(t *testing.T) {
+	instance, err := NewEngine([]Rule{{
 		ID: "ssh", Event: "auth.ssh_failed", Window: time.Minute, Threshold: 1, Action: "observe",
-		GroupBy: []string{"ip"}, Conditions: []UniversalCondition{{Field: "reason", Operator: "equals", Value: "Failed password"}},
-	}}, UniversalOptions{})
+		GroupBy: []string{"ip"}, Conditions: []Condition{{Field: "reason", Operator: "equals", Value: "Failed password"}},
+	}}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,22 +229,22 @@ func TestUniversalEngineSkipsChallengeServiceAndAcceptsSecurityFields(t *testing
 	}
 }
 
-func TestUniversalEngineRejectsInvalidRulesAndEventTypes(t *testing.T) {
-	valid := UniversalRule{ID: "rule", Event: "src.event", Window: time.Second, Threshold: 1, GroupBy: []string{"ip"}, Action: "observe", Conditions: []UniversalCondition{{Field: "kind", Operator: "exists"}}}
-	for _, rule := range []UniversalRule{
+func TestEngineRejectsInvalidRulesAndEventTypes(t *testing.T) {
+	valid := Rule{ID: "rule", Event: "src.event", Window: time.Second, Threshold: 1, GroupBy: []string{"ip"}, Action: "observe", Conditions: []Condition{{Field: "kind", Operator: "exists"}}}
+	for _, rule := range []Rule{
 		{ID: "bad", Event: "src.event", Window: time.Second, Threshold: 1, GroupBy: []string{"method"}, Action: "observe", Conditions: valid.Conditions},
-		{ID: "bad", Event: "src.event", Window: time.Second, Threshold: 1, GroupBy: []string{"ip"}, Action: "observe", Conditions: []UniversalCondition{{Field: "kind", Operator: "regex", Value: 42}}},
-		{ID: "bad", Event: "src.event", Window: time.Second, Threshold: 1, GroupBy: []string{"ip"}, Action: "observe", Conditions: []UniversalCondition{{Field: "kind", Operator: "unknown"}}},
+		{ID: "bad", Event: "src.event", Window: time.Second, Threshold: 1, GroupBy: []string{"ip"}, Action: "observe", Conditions: []Condition{{Field: "kind", Operator: "regex", Value: 42}}},
+		{ID: "bad", Event: "src.event", Window: time.Second, Threshold: 1, GroupBy: []string{"ip"}, Action: "observe", Conditions: []Condition{{Field: "kind", Operator: "unknown"}}},
 		{ID: "bad", Event: "src.event", Window: time.Second, Threshold: 1, GroupBy: []string{"ip"}, Action: "InvalidAction", Conditions: valid.Conditions},
-		{ID: "bad", Event: "src.event", Window: time.Second, Threshold: 1, GroupBy: []string{"ip"}, Action: "observe", Conditions: []UniversalCondition{{Field: "value", Operator: "equals", Value: math.NaN()}}},
-		{ID: "bad", Event: "src.event", Window: time.Second, Threshold: 1, GroupBy: []string{"ip"}, Action: "observe", Conditions: []UniversalCondition{{Field: "value", Operator: "equals", Value: netip.Addr{}}}},
-		{ID: "bad", Event: "src.event", Window: time.Second, Threshold: 1, GroupBy: []string{"ip"}, Action: "observe", Conditions: []UniversalCondition{{Field: "value", Operator: "equals", Value: time.Time{}}}},
+		{ID: "bad", Event: "src.event", Window: time.Second, Threshold: 1, GroupBy: []string{"ip"}, Action: "observe", Conditions: []Condition{{Field: "value", Operator: "equals", Value: math.NaN()}}},
+		{ID: "bad", Event: "src.event", Window: time.Second, Threshold: 1, GroupBy: []string{"ip"}, Action: "observe", Conditions: []Condition{{Field: "value", Operator: "equals", Value: netip.Addr{}}}},
+		{ID: "bad", Event: "src.event", Window: time.Second, Threshold: 1, GroupBy: []string{"ip"}, Action: "observe", Conditions: []Condition{{Field: "value", Operator: "equals", Value: time.Time{}}}},
 	} {
-		if _, err := NewUniversalEngine([]UniversalRule{rule}, UniversalOptions{}); err == nil {
+		if _, err := NewEngine([]Rule{rule}, Options{}); err == nil {
 			t.Errorf("invalid rule was accepted: %+v", rule)
 		}
 	}
-	instance, err := NewUniversalEngine([]UniversalRule{valid}, UniversalOptions{})
+	instance, err := NewEngine([]Rule{valid}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,18 +256,18 @@ func TestUniversalEngineRejectsInvalidRulesAndEventTypes(t *testing.T) {
 	}
 }
 
-func TestUniversalEngineMatchesFloatIPAndDatetimeConditions(t *testing.T) {
+func TestEngineMatchesFloatIPAndDatetimeConditions(t *testing.T) {
 	observed := time.Date(2026, 12, 16, 10, 0, 0, 123456789, time.FixedZone("test", 3*60*60))
 	remoteIP := netip.MustParseAddr("2001:db8::22")
-	instance, err := NewUniversalEngine([]UniversalRule{{
+	instance, err := NewEngine([]Rule{{
 		ID: "typed", Event: "src.event", Window: time.Minute, Threshold: 1,
 		GroupBy: []string{"ip"}, Action: "observe",
-		Conditions: []UniversalCondition{
+		Conditions: []Condition{
 			{Field: "ratio", Operator: "in", Value: []any{float64(1.25), float64(1.5)}},
 			{Field: "remote_ip", Operator: "equals", Value: remoteIP},
 			{Field: "observed_at", Operator: "equals", Value: observed},
 		},
-	}}, UniversalOptions{})
+	}}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,16 +282,16 @@ func TestUniversalEngineMatchesFloatIPAndDatetimeConditions(t *testing.T) {
 	}
 }
 
-func TestUniversalRuleRevisionsAreDeterministicAndCoverRuleBehavior(t *testing.T) {
-	base := []UniversalRule{
-		{ID: "zeta", Event: "web.access", Window: time.Minute, Threshold: 3, GroupBy: []string{"ip"}, Action: "challenge", Conditions: []UniversalCondition{{Field: "method", Operator: "equals", Value: "GET"}}},
-		{ID: "alpha", Event: "auth.ssh", Window: time.Second, Threshold: 2, GroupBy: []string{"ip"}, Action: "observe", Conditions: []UniversalCondition{{Field: "reason", Operator: "exists"}}},
+func TestRuleRevisionsAreDeterministicAndCoverRuleBehavior(t *testing.T) {
+	base := []Rule{
+		{ID: "zeta", Event: "web.access", Window: time.Minute, Threshold: 3, GroupBy: []string{"ip"}, Action: "challenge", Conditions: []Condition{{Field: "method", Operator: "equals", Value: "GET"}}},
+		{ID: "alpha", Event: "auth.ssh", Window: time.Second, Threshold: 2, GroupBy: []string{"ip"}, Action: "observe", Conditions: []Condition{{Field: "reason", Operator: "exists"}}},
 	}
-	first, err := NewUniversalEngine(base, UniversalOptions{})
+	first, err := NewEngine(base, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	reversed, err := NewUniversalEngine([]UniversalRule{base[1], base[0]}, UniversalOptions{})
+	reversed, err := NewEngine([]Rule{base[1], base[0]}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,9 +299,9 @@ func TestUniversalRuleRevisionsAreDeterministicAndCoverRuleBehavior(t *testing.T
 	if len(firstRevisions) != 2 || firstRevisions[0] != reversedRevisions[0] || firstRevisions[1] != reversedRevisions[1] {
 		t.Fatalf("rule revisions depend on insertion order: %v vs %v", firstRevisions, reversedRevisions)
 	}
-	changed := append([]UniversalRule(nil), base...)
+	changed := append([]Rule(nil), base...)
 	changed[0].Action = "firewall"
-	changedEngine, err := NewUniversalEngine(changed, UniversalOptions{})
+	changedEngine, err := NewEngine(changed, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

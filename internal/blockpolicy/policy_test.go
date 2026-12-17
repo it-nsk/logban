@@ -31,7 +31,7 @@ func TestEvaluateAllowsExactIPOnly(t *testing.T) {
 		{name: "CIDR group", groupBy: engine.GroupByIP, groupValue: "192.0.2.0/24", wantAllow: false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			decision, err := policy.Evaluate(engine.Detection{GroupField: test.groupBy, GroupValue: test.groupValue}, now, nil)
+			decision, err := policy.Evaluate(engine.LegacyDetection{GroupField: test.groupBy, GroupValue: test.groupValue}, now, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -58,7 +58,7 @@ func TestEvaluateRejectsZonedIPsForLegacyAndTypedAPIs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacy, err := policy.Evaluate(engine.Detection{RuleID: "zone", GroupField: engine.GroupByIP, GroupValue: "fe80::1%eth0"}, now, nil)
+	legacy, err := policy.Evaluate(engine.LegacyDetection{RuleID: "zone", GroupField: engine.GroupByIP, GroupValue: "fe80::1%eth0"}, now, nil)
 	if err != nil || legacy.Outcome != OutcomeSkip || legacy.Reason != ReasonInvalidIP {
 		t.Fatalf("legacy zoned IP decision=%+v err=%v", legacy, err)
 	}
@@ -80,7 +80,7 @@ func TestEvaluateDoesNotExtendActiveBlock(t *testing.T) {
 	}
 	existingUntil := now.Add(2 * time.Minute)
 	active := &ActiveBlock{IP: netip.MustParseAddr("192.0.2.10"), ExpiresAt: existingUntil}
-	decision, err := policy.Evaluate(engine.Detection{GroupField: engine.GroupByIP, GroupValue: "192.0.2.10"}, now, active)
+	decision, err := policy.Evaluate(engine.LegacyDetection{GroupField: engine.GroupByIP, GroupValue: "192.0.2.10"}, now, active)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestEvaluateDoesNotReuseAnotherIPsExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	active := &ActiveBlock{IP: netip.MustParseAddr("192.0.2.11"), ExpiresAt: now.Add(2 * time.Minute)}
-	decision, err := policy.Evaluate(engine.Detection{GroupField: engine.GroupByIP, GroupValue: "192.0.2.10"}, now, active)
+	decision, err := policy.Evaluate(engine.LegacyDetection{GroupField: engine.GroupByIP, GroupValue: "192.0.2.10"}, now, active)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestEvaluateRejectsInvalidActiveBlockAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	active := &ActiveBlock{ExpiresAt: now.Add(time.Minute)}
-	if _, err := policy.Evaluate(engine.Detection{GroupField: engine.GroupByIP, GroupValue: "192.0.2.10"}, now, active); err == nil {
+	if _, err := policy.Evaluate(engine.LegacyDetection{GroupField: engine.GroupByIP, GroupValue: "192.0.2.10"}, now, active); err == nil {
 		t.Fatal("expected invalid active block address to fail")
 	}
 }
@@ -127,7 +127,7 @@ func TestEvaluateAllowsBlockAfterPreviousExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	active := &ActiveBlock{IP: netip.MustParseAddr("192.0.2.10"), ExpiresAt: now}
-	decision, err := policy.Evaluate(engine.Detection{GroupField: engine.GroupByIP, GroupValue: "192.0.2.10"}, now, active)
+	decision, err := policy.Evaluate(engine.LegacyDetection{GroupField: engine.GroupByIP, GroupValue: "192.0.2.10"}, now, active)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -331,18 +331,18 @@ func (manager *Manager) RemoveWhitelisted(ctx context.Context, isWhitelisted fun
 }
 
 // Process applies the policy to a detection and performs/persists an eligible block.
-func (manager *Manager) Process(ctx context.Context, detection engine.Detection, now time.Time) (action.Result, error) {
+func (manager *Manager) Process(ctx context.Context, detection engine.LegacyDetection, now time.Time) (action.Result, error) {
 	return manager.process(ctx, detection, now, 0)
 }
 
 // ProcessDetection links a successfully applied action to its stored detection.
-func (manager *Manager) ProcessDetection(ctx context.Context, detection engine.Detection, now time.Time, detectionID int64) (action.Result, error) {
+func (manager *Manager) ProcessLegacyDetection(ctx context.Context, detection engine.LegacyDetection, now time.Time, detectionID int64) (action.Result, error) {
 	return manager.process(ctx, detection, now, detectionID)
 }
 
-// ProcessUniversalDetection accepts the typed firewall action output directly.
+// ProcessDetection accepts the typed firewall action output directly.
 // Only fields consumed by block policy are adapted; HTTP metadata is not used.
-func (manager *Manager) ProcessUniversalDetection(ctx context.Context, detection engine.UniversalDetection, now time.Time, detectionID int64) (action.Result, error) {
+func (manager *Manager) ProcessDetection(ctx context.Context, detection engine.Detection, now time.Time, detectionID int64) (action.Result, error) {
 	if detection.ActionType != "firewall" {
 		err := fmt.Errorf("universal detection action type %q is not firewall", detection.ActionType)
 		return action.Result{Status: action.StatusFailed, IP: detection.GroupIP, Err: err}, err
@@ -353,7 +353,7 @@ func (manager *Manager) ProcessUniversalDetection(ctx context.Context, detection
 	return manager.processIP(ctx, detection.RuleID, true, detection.GroupIP, now, detectionID)
 }
 
-func (manager *Manager) process(ctx context.Context, detection engine.Detection, now time.Time, detectionID int64) (action.Result, error) {
+func (manager *Manager) process(ctx context.Context, detection engine.LegacyDetection, now time.Time, detectionID int64) (action.Result, error) {
 	address := netip.Addr{}
 	if detection.GroupField == engine.GroupByIP {
 		address, _ = netip.ParseAddr(detection.GroupValue)
@@ -435,7 +435,7 @@ func (manager *Manager) processIP(ctx context.Context, ruleID string, groupByIP 
 // Observe records a policy-eligible threshold crossing without touching the
 // firewall.  It gives dry-run rules the same auditable lifecycle as real
 // blocks while keeping the two actions unambiguously separate.
-func (manager *Manager) Observe(ctx context.Context, detection engine.Detection, now time.Time) (action.Result, error) {
+func (manager *Manager) Observe(ctx context.Context, detection engine.LegacyDetection, now time.Time) (action.Result, error) {
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
 	if detection.GroupField == engine.GroupByIP && manager.whitelist != nil {

@@ -726,13 +726,13 @@ func (store *Store) WriteTrafficSamples(ctx context.Context, samples []metrics.S
 	return nil
 }
 
-func (store *Store) RecordDetection(ctx context.Context, detection engine.Detection, event request.LegacyEvent) error {
-	_, err := store.RecordDetectionID(ctx, detection, event)
+func (store *Store) RecordLegacyDetection(ctx context.Context, detection engine.LegacyDetection, event request.LegacyEvent) error {
+	_, err := store.RecordLegacyDetectionID(ctx, detection, event)
 	return err
 }
 
 // RecordDetectionID persists a live detection and returns its immutable ID.
-func (store *Store) RecordDetectionID(ctx context.Context, detection engine.Detection, event request.LegacyEvent) (int64, error) {
+func (store *Store) RecordLegacyDetectionID(ctx context.Context, detection engine.LegacyDetection, event request.LegacyEvent) (int64, error) {
 	groupValues, err := json.Marshal([]string{detection.GroupValue})
 	if err != nil {
 		return 0, fmt.Errorf("encode detection group values: %w", err)
@@ -775,9 +775,9 @@ func (store *Store) RecordDetectionID(ctx context.Context, detection engine.Dete
 	return id, nil
 }
 
-// RecordUniversalDetectionID persists a source-independent detection. Legacy
+// RecordDetectionID persists a source-independent detection. Legacy
 // HTTP columns stay empty; typed parsed fields are stored in fields_json.
-func (store *Store) RecordUniversalDetectionID(ctx context.Context, detection engine.UniversalDetection, event request.Event) (int64, error) {
+func (store *Store) RecordDetectionID(ctx context.Context, detection engine.Detection, event request.Event) (int64, error) {
 	if err := event.Validate(); err != nil {
 		return 0, fmt.Errorf("validate universal detection event: %w", err)
 	}

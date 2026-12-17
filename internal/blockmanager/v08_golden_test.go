@@ -34,7 +34,7 @@ func TestV08GoldenActionDurationDuplicateAndHistory(t *testing.T) {
 	ctx := context.Background()
 	base := time.Date(2026, 12, 16, 10, 6, 0, 0, time.UTC)
 	ip := netip.MustParseAddr("198.51.100.60")
-	detection := engine.Detection{RuleID: "login", GroupField: engine.GroupByIP, GroupValue: ip.String()}
+	detection := engine.LegacyDetection{RuleID: "login", GroupField: engine.GroupByIP, GroupValue: ip.String()}
 
 	first, err := manager.Process(ctx, detection, base)
 	if err != nil {

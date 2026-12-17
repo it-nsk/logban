@@ -82,7 +82,7 @@ func TestProcessDoesNotExtendRepeatedDetection(t *testing.T) {
 	manager.SetRepeatRules(map[string]RepeatRule{"homepage": {Multiplier: 2, Maximum: 4 * time.Minute}})
 	ip := netip.MustParseAddr("192.0.2.10")
 	now := time.Date(2026, 10, 12, 12, 0, 0, 0, time.UTC)
-	detection := engine.Detection{RuleID: "homepage", GroupField: engine.GroupByIP, GroupValue: ip.String()}
+	detection := engine.LegacyDetection{RuleID: "homepage", GroupField: engine.GroupByIP, GroupValue: ip.String()}
 	first, err := manager.Process(context.Background(), detection, now)
 	if err != nil {
 		t.Fatal(err)
@@ -133,7 +133,7 @@ func TestProcessUsesRuleDurationAndPermanentLease(t *testing.T) {
 	manager, _ := newTestManager(t, blockAction)
 	manager.SetRuleDurations(map[string]time.Duration{"short": 24 * time.Hour}, map[string]bool{"forever": true})
 	now := time.Date(2026, 10, 12, 12, 0, 0, 0, time.UTC)
-	for _, detection := range []engine.Detection{
+	for _, detection := range []engine.LegacyDetection{
 		{RuleID: "short", GroupField: engine.GroupByIP, GroupValue: "192.0.2.10"},
 		{RuleID: "forever", GroupField: engine.GroupByIP, GroupValue: "192.0.2.11"},
 	} {
@@ -149,7 +149,7 @@ func TestProcessUsesRuleDurationAndPermanentLease(t *testing.T) {
 	}
 }
 
-func TestProcessUniversalDetectionUsesTypedFirewallIPAndConfiguredScope(t *testing.T) {
+func TestProcessDetectionUsesTypedFirewallIPAndConfiguredScope(t *testing.T) {
 	blockAction := &testAction{}
 	manager, store := newTestManager(t, blockAction)
 	manager.SetRuleDurations(map[string]time.Duration{"login-fail": 2 * time.Minute}, nil)
@@ -158,8 +158,8 @@ func TestProcessUniversalDetectionUsesTypedFirewallIPAndConfiguredScope(t *testi
 	manager.SetWhitelist(func(ip netip.Addr, rule string) bool { return ip == ignored && rule == "login-fail" })
 	now := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
 	ip := netip.MustParseAddr("::ffff:192.0.2.44")
-	detection := engine.UniversalDetection{RuleID: "login-fail", SourceID: "ssh", ParserID: "ssh-auth", ActionType: "firewall", ActionBackend: "nftables", GroupIP: ip, EventTimestamp: now}
-	result, err := manager.ProcessUniversalDetection(context.Background(), detection, now, 42)
+	detection := engine.Detection{RuleID: "login-fail", SourceID: "ssh", ParserID: "ssh-auth", ActionType: "firewall", ActionBackend: "nftables", GroupIP: ip, EventTimestamp: now}
+	result, err := manager.ProcessDetection(context.Background(), detection, now, 42)
 	if err != nil || result.Status != action.StatusApplied || result.IP != netip.MustParseAddr("192.0.2.44") || result.ExpiresAt != now.Add(2*time.Minute) {
 		t.Fatalf("universal firewall result=%+v err=%v", result, err)
 	}
@@ -171,17 +171,17 @@ func TestProcessUniversalDetectionUsesTypedFirewallIPAndConfiguredScope(t *testi
 		t.Fatalf("persisted lease=%+v err=%v", leases, err)
 	}
 	detection.ActionType = "challenge"
-	if _, err := manager.ProcessUniversalDetection(context.Background(), detection, now, 43); err == nil {
+	if _, err := manager.ProcessDetection(context.Background(), detection, now, 43); err == nil {
 		t.Fatal("challenge detection was accepted by firewall manager")
 	}
 	detection.ActionType = "firewall"
 	detection.GroupIP = ignored
-	ignoredResult, err := manager.ProcessUniversalDetection(context.Background(), detection, now, 44)
+	ignoredResult, err := manager.ProcessDetection(context.Background(), detection, now, 44)
 	if err != nil || ignoredResult.Status != action.StatusSkipped || len(blockAction.apply) != 1 {
 		t.Fatalf("whitelisted detection result=%+v err=%v", ignoredResult, err)
 	}
 	detection.GroupIP = netip.MustParseAddr("fe80::1%eth0")
-	zonedResult, err := manager.ProcessUniversalDetection(context.Background(), detection, now, 45)
+	zonedResult, err := manager.ProcessDetection(context.Background(), detection, now, 45)
 	if err != nil || zonedResult.Status != action.StatusSkipped || zonedResult.Reason != string(blockpolicy.ReasonInvalidIP) || len(blockAction.apply) != 1 {
 		t.Fatalf("zoned universal detection result=%+v err=%v", zonedResult, err)
 	}
@@ -193,7 +193,7 @@ func TestProcessProgressiveDurationPersistsAndResets(t *testing.T) {
 	manager.SetRepeatRules(map[string]RepeatRule{"homepage": {Multiplier: 2, Maximum: 4 * time.Minute}})
 	ip := "192.0.2.10"
 	now := time.Date(2026, 10, 12, 12, 0, 0, 0, time.UTC)
-	detection := engine.Detection{RuleID: "homepage", GroupField: engine.GroupByIP, GroupValue: ip}
+	detection := engine.LegacyDetection{RuleID: "homepage", GroupField: engine.GroupByIP, GroupValue: ip}
 	for _, offset := range []time.Duration{0, time.Minute, 3 * time.Minute} {
 		if _, err := manager.Process(context.Background(), detection, now.Add(offset)); err != nil {
 			t.Fatal(err)
@@ -222,7 +222,7 @@ func TestProcessProgressiveDurationPersistsAndResets(t *testing.T) {
 func TestProcessSkipsNonIPGrouping(t *testing.T) {
 	blockAction := &testAction{}
 	manager, _ := newTestManager(t, blockAction)
-	result, err := manager.Process(context.Background(), engine.Detection{RuleID: "ua", GroupField: engine.GroupByUserAgent, GroupValue: "curl"}, time.Now())
+	result, err := manager.Process(context.Background(), engine.LegacyDetection{RuleID: "ua", GroupField: engine.GroupByUserAgent, GroupValue: "curl"}, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -453,7 +453,7 @@ func TestNewWhitelistPreventsDetectionBeforeRestart(t *testing.T) {
 	manager, _ := newTestManager(t, backend)
 	ip := netip.MustParseAddr("192.0.2.44")
 	manager.SetWhitelist(func(got netip.Addr, rule string) bool { return got == ip && rule == "homepage" })
-	result, err := manager.Process(context.Background(), engine.Detection{RuleID: "homepage", GroupField: engine.GroupByIP, GroupValue: ip.String()}, time.Now())
+	result, err := manager.Process(context.Background(), engine.LegacyDetection{RuleID: "homepage", GroupField: engine.GroupByIP, GroupValue: ip.String()}, time.Now())
 	if err != nil || result.Status != action.StatusSkipped || len(backend.apply) != 0 {
 		t.Fatalf("result=%+v applies=%+v err=%v", result, backend.apply, err)
 	}

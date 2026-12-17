@@ -186,7 +186,7 @@ func Import(ctx context.Context, options ImportOptions) (ImportResult, error) {
 	if err != nil {
 		return ImportResult{}, fmt.Errorf("configure historical parser: %w", err)
 	}
-	ruleEngine, err := engine.NewWithOptions(rules, engine.Options{IgnoreIPs: options.Config.Engine.IgnoreIPs})
+	ruleEngine, err := engine.NewLegacyEngineWithOptions(rules, engine.LegacyOptions{IgnoreIPs: options.Config.Engine.IgnoreIPs})
 	if err != nil {
 		return ImportResult{}, fmt.Errorf("initialize historical engine: %w", err)
 	}
@@ -366,7 +366,7 @@ func Import(ctx context.Context, options ImportOptions) (ImportResult, error) {
 			if evaluation.Detection == nil {
 				continue
 			}
-			if err := batch.RecordDetection(ctx, *evaluation.Detection, event); err != nil {
+			if err := batch.RecordLegacyDetection(ctx, *evaluation.Detection, event); err != nil {
 				return err
 			}
 			result.Detections++
@@ -476,7 +476,7 @@ func openLiveSnapshot(path string) (candidate, error) {
 	return candidate{path: path, name: filepath.Base(path), size: openedInfo.Size(), info: openedInfo, liveSnapshot: opened}, nil
 }
 
-func maximumRuleWindow(rules []engine.Rule) time.Duration {
+func maximumRuleWindow(rules []engine.LegacyRule) time.Duration {
 	var maximum time.Duration
 	for _, rule := range rules {
 		if rule.Window > maximum {
@@ -486,7 +486,7 @@ func maximumRuleWindow(rules []engine.Rule) time.Duration {
 	return maximum
 }
 
-func snapshotRules(rules []engine.Rule) []manifestRule {
+func snapshotRules(rules []engine.LegacyRule) []manifestRule {
 	result := make([]manifestRule, 0, len(rules))
 	for _, rule := range rules {
 		statuses := append([]int(nil), rule.Statuses...)
@@ -508,7 +508,7 @@ func canonicalStrings(values []string) []string {
 	return result
 }
 
-func importSourceAndRules(cfg config.Config, sourceID string) (config.LogSourceConfig, []engine.Rule, error) {
+func importSourceAndRules(cfg config.Config, sourceID string) (config.LogSourceConfig, []engine.LegacyRule, error) {
 	var source config.LogSourceConfig
 	for _, candidate := range cfg.LogSources {
 		if candidate.ID == sourceID {
@@ -519,12 +519,12 @@ func importSourceAndRules(cfg config.Config, sourceID string) (config.LogSourceC
 	if source.ID == "" {
 		return source, nil, fmt.Errorf("unknown log source %q", sourceID)
 	}
-	rules := make([]engine.Rule, 0)
+	rules := make([]engine.LegacyRule, 0)
 	for _, configured := range cfg.Engine.Rules {
 		if configured.LogSource != sourceID || configured.ExplicitlyDisabled {
 			continue
 		}
-		rules = append(rules, engine.Rule{
+		rules = append(rules, engine.LegacyRule{
 			ID: configured.ID, Type: configured.Type, LogSource: configured.LogSource, PathRegex: configured.PathRegex,
 			QueryRegex: configured.QueryRegex, Statuses: configured.Statuses, Methods: configured.Methods, UniqueBy: configured.UniqueBy,
 			Window: configured.Window, Threshold: configured.Threshold, GroupBy: engine.GroupField(configured.GroupBy), IgnoreIPs: configured.IgnoreIPs,

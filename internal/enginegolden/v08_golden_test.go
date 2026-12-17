@@ -10,7 +10,7 @@ import (
 )
 
 func TestV08GoldenSlidingWindowThresholdAndBoundary(t *testing.T) {
-	instance, err := engine.New([]engine.Rule{{
+	instance, err := engine.NewLegacyEngine([]engine.LegacyRule{{
 		ID: "homepage", PathRegex: `^/$`, Window: 5 * time.Second,
 		Threshold: 3, GroupBy: engine.GroupByIP,
 	}})
@@ -48,8 +48,8 @@ func TestV08GoldenSlidingWindowThresholdAndBoundary(t *testing.T) {
 }
 
 func TestV08GoldenGETDefaultAndExplicitMethods(t *testing.T) {
-	baseRule := engine.Rule{ID: "login", PathRegex: `^/login$`, Window: time.Minute, Threshold: 1, GroupBy: engine.GroupByIP}
-	legacy, err := engine.New([]engine.Rule{baseRule})
+	baseRule := engine.LegacyRule{ID: "login", PathRegex: `^/login$`, Window: time.Minute, Threshold: 1, GroupBy: engine.GroupByIP}
+	legacy, err := engine.NewLegacyEngine([]engine.LegacyRule{baseRule})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestV08GoldenGETDefaultAndExplicitMethods(t *testing.T) {
 		t.Fatalf("POST under legacy default: evaluations=%+v err=%v", evaluations, err)
 	}
 	baseRule.Methods = []string{"POST"}
-	explicit, err := engine.New([]engine.Rule{baseRule})
+	explicit, err := engine.NewLegacyEngine([]engine.LegacyRule{baseRule})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestV08GoldenGETDefaultAndExplicitMethods(t *testing.T) {
 }
 
 func TestV08GoldenRuleWhitelistDoesNotAffectOtherRule(t *testing.T) {
-	instance, err := engine.New([]engine.Rule{
+	instance, err := engine.NewLegacyEngine([]engine.LegacyRule{
 		{ID: "trusted", PathRegex: `^/$`, Window: 5 * time.Second, Threshold: 2, GroupBy: engine.GroupByIP, IgnoreIPs: []string{"198.51.100.0/24"}},
 		{ID: "all", PathRegex: `^/$`, Window: 5 * time.Second, Threshold: 2, GroupBy: engine.GroupByIP},
 	})
@@ -96,7 +96,7 @@ func TestV08GoldenRuleWhitelistDoesNotAffectOtherRule(t *testing.T) {
 }
 
 func TestV08GoldenResponseOriginAndLateEvents(t *testing.T) {
-	instance, err := engine.New([]engine.Rule{{ID: "http", PathRegex: `^/$`, Window: time.Minute, Threshold: 1, GroupBy: engine.GroupByIP}})
+	instance, err := engine.NewLegacyEngine([]engine.LegacyRule{{ID: "http", PathRegex: `^/$`, Window: time.Minute, Threshold: 1, GroupBy: engine.GroupByIP}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestV08GoldenResponseOriginAndLateEvents(t *testing.T) {
 }
 
 func TestV08GoldenGroupingAndQueryFilters(t *testing.T) {
-	instance, err := engine.New([]engine.Rule{{
+	instance, err := engine.NewLegacyEngine([]engine.LegacyRule{{
 		ID: "query", PathRegex: `^/search$`, QueryRegex: `(?i)union(?:%20|\+)select`,
 		Statuses: []int{403}, Window: time.Minute, Threshold: 2, GroupBy: engine.GroupByUserAgent,
 	}})

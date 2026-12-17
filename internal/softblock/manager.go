@@ -180,7 +180,7 @@ func (manager *Manager) bumpRevisionLocked() {
 	manager.changed = make(chan struct{})
 }
 
-func (manager *Manager) Process(ctx context.Context, detection engine.Detection, now time.Time) (Outcome, error) {
+func (manager *Manager) Process(ctx context.Context, detection engine.LegacyDetection, now time.Time) (Outcome, error) {
 	if detection.GroupField != engine.GroupByIP || detection.SiteID == "" {
 		return OutcomeSkipped, nil
 	}
@@ -191,7 +191,7 @@ func (manager *Manager) Process(ctx context.Context, detection engine.Detection,
 	return manager.process(ctx, detection.RuleID, detection.LogSource, detection.SiteID, address, now)
 }
 
-func (manager *Manager) ProcessUniversal(ctx context.Context, detection engine.UniversalDetection, now time.Time) (Outcome, error) {
+func (manager *Manager) ProcessUniversal(ctx context.Context, detection engine.Detection, now time.Time) (Outcome, error) {
 	if detection.ActionType != "challenge" {
 		return OutcomeSkipped, nil
 	}

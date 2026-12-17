@@ -43,11 +43,11 @@ func TestReplayUniversalSnapshotMultiSourceForcedSpill(t *testing.T) {
 	if err := os.WriteFile(b, []byte("2024-01-01T00:00:01Z 192.0.2.2 /hit\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	var got []engine.UniversalDetection
+	var got []engine.Detection
 	result, err := ReplayUniversalSnapshot(context.Background(), UniversalSnapshotOptions{
 		YAMLConfig: snapshotConfig("file"), SourceFiles: map[string][]string{"alpha": {a}, "beta": {b}},
 		AllowedRoots: []string{root}, Location: time.UTC, SortMemoryBytes: 1, MaxSortBytes: 1 << 20,
-		Consume: func(_ context.Context, detection engine.UniversalDetection) error {
+		Consume: func(_ context.Context, detection engine.Detection) error {
 			got = append(got, detection)
 			return nil
 		},
@@ -69,7 +69,7 @@ func TestReplayUniversalSnapshotFailsClosedForIncompleteInputs(t *testing.T) {
 	if err := os.WriteFile(valid, []byte("2024-01-01T00:00:01Z 192.0.2.1 /hit\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	consume := func(context.Context, engine.UniversalDetection) error { return nil }
+	consume := func(context.Context, engine.Detection) error { return nil }
 	tests := []struct {
 		name  string
 		cfg   config.YAML09Config

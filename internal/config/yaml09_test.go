@@ -88,7 +88,7 @@ func TestYAML09UniqueByRequiresTypedSourceFieldAndBuildsEngine(t *testing.T) {
 	if got := cfg.Rules["site-soft"].UniqueBy; got != "destination_port" {
 		t.Fatalf("UniqueBy = %q", got)
 	}
-	if _, err := cfg.BuildUniversalEngine(); err != nil {
+	if _, err := cfg.BuildEngine(); err != nil {
 		t.Fatalf("build universal engine: %v", err)
 	}
 	bad := strings.Replace(doc, "unique_by: destination_port", "unique_by: missing_field", 1)
@@ -131,7 +131,7 @@ func TestDecodeYAML09SampleShape(t *testing.T) {
 	}
 }
 
-func TestYAML09FirewallPoliciesReachUniversalDetection(t *testing.T) {
+func TestYAML09FirewallPoliciesReachDetection(t *testing.T) {
 	doc := strings.Replace(validYAML09Sample, "system:\n", "system:\n  block_duration: 20m\n  block_tcp_ports: [80, 443]\n", 1)
 	doc = strings.Replace(doc, "    threshold: 8\n", "    threshold: 1\n", 1)
 	doc = strings.Replace(doc, "    action: challenge_1\n", "    action: firewall_iptables\n    block_duration: 1s\n    repeat_block_multiplier: 3\n    repeat_block_max_duration: 24h\n", 1)
@@ -146,7 +146,7 @@ func TestYAML09FirewallPoliciesReachUniversalDetection(t *testing.T) {
 	if rule.BlockDuration != time.Second || rule.BlockPermanent || rule.RepeatBlockMultiplier != 3 || rule.RepeatBlockMaxDuration != 24*time.Hour {
 		t.Fatalf("parsed firewall rule policy = %+v", rule)
 	}
-	instance, err := cfg.BuildUniversalEngine()
+	instance, err := cfg.BuildEngine()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func TestYAML09FirewallPolicyDefaultsAndPermanentNftables(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			instance, err := cfg.BuildUniversalEngine()
+			instance, err := cfg.BuildEngine()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -198,14 +198,14 @@ func TestYAML09FirewallPolicyDefaultsAndPermanentNftables(t *testing.T) {
 	}
 }
 
-func TestYAML09VoidDedupeForReachesUniversalDetection(t *testing.T) {
+func TestYAML09VoidDedupeForReachesDetection(t *testing.T) {
 	doc := strings.Replace(validYAML09Sample, "    threshold: 8\n", "    threshold: 1\n", 1)
 	doc = strings.Replace(doc, "    action: challenge_1\n", "    action: observe\n", 1)
 	cfg, err := DecodeYAML09(strings.NewReader(doc))
 	if err != nil {
 		t.Fatal(err)
 	}
-	instance, err := cfg.BuildUniversalEngine()
+	instance, err := cfg.BuildEngine()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func TestYAML09VoidDedupeForMinimumMatchesStoragePrecision(t *testing.T) {
 	}
 }
 
-func TestYAML09BuildUniversalEngineCanEnableIdleWindowExpiry(t *testing.T) {
+func TestYAML09BuildEngineCanEnableIdleWindowExpiry(t *testing.T) {
 	cfg, err := DecodeYAML09(strings.NewReader(validYAML09Sample))
 	if err != nil {
 		t.Fatal(err)
@@ -248,7 +248,7 @@ func TestYAML09BuildUniversalEngineCanEnableIdleWindowExpiry(t *testing.T) {
 		rule.Threshold = 2
 		return rule
 	}()
-	instance, err := cfg.BuildUniversalEngineWithOptions(engine.UniversalOptions{LiveClock: true})
+	instance, err := cfg.BuildEngineWithOptions(engine.Options{LiveClock: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -413,7 +413,7 @@ func TestYAML09ConfigParserAndEngineIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	universalEngine, err := config.BuildUniversalEngine()
+	universalEngine, err := config.BuildEngine()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -421,10 +421,10 @@ func TestYAML09ConfigParserAndEngineIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacyEngine, err := engine.NewWithOptions([]engine.Rule{{
+	legacyEngine, err := engine.NewLegacyEngineWithOptions([]engine.LegacyRule{{
 		ID: "site-soft", LogSource: "nginx_access_log1", PathRegex: `^/$`,
 		Window: rule.Window, Threshold: rule.Threshold, GroupBy: engine.GroupByIP,
-	}}, engine.Options{IgnoreIPs: append([]string(nil), config.System.Whitelist...)})
+	}}, engine.LegacyOptions{IgnoreIPs: append([]string(nil), config.System.Whitelist...)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -433,7 +433,7 @@ func TestYAML09ConfigParserAndEngineIntegration(t *testing.T) {
 		matched   bool
 		count     int
 		detected  bool
-		universal *engine.UniversalDetection
+		universal *engine.Detection
 	}
 	processLine := func(at time.Time, path string) (outcome, outcome) {
 		t.Helper()

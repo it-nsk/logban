@@ -96,7 +96,7 @@ func ImportUniversal(ctx context.Context, options UniversalImportOptions) (Impor
 	if err != nil {
 		return ImportResult{}, fmt.Errorf("configure YAML 0.9 parser: %w", err)
 	}
-	ruleEngine, err := options.YAMLConfig.BuildUniversalEngine()
+	ruleEngine, err := options.YAMLConfig.BuildEngine()
 	if err != nil {
 		return ImportResult{}, fmt.Errorf("initialize YAML 0.9 engine: %w", err)
 	}
@@ -177,7 +177,7 @@ func ImportUniversal(ctx context.Context, options UniversalImportOptions) (Impor
 	if result.Parsed == 0 {
 		return ImportResult{}, fmt.Errorf("no supported events were parsed; refusing to publish an empty history database")
 	}
-	maxWindow := maxUniversalRuleWindow(options.YAMLConfig)
+	maxWindow := maxRuleWindow(options.YAMLConfig)
 	if result.From.IsZero() {
 		result.From = result.FirstEvent
 		result.To = result.LastEvent.Add(time.Nanosecond)
@@ -274,7 +274,7 @@ func validateUniversalImportOptions(options ImportOptions, configuredDatabase st
 	return validateOptions(PreviewOptions{Directory: options.Directory, AllowedRoots: options.AllowedRoots, NameRegex: options.NameRegex, Order: options.Order, FilenameTimeRegex: options.FilenameTimeRegex, FilenameTimeLayout: options.FilenameTimeLayout, MaxFiles: options.MaxFiles, MaxInputBytes: options.MaxInputBytes, MaxExpandedBytes: options.MaxExpandedBytes, MaxLineBytes: options.MaxLineBytes})
 }
 
-func maxUniversalRuleWindow(cfg config.YAML09Config) time.Duration {
+func maxRuleWindow(cfg config.YAML09Config) time.Duration {
 	var maximum time.Duration
 	for _, rule := range cfg.Rules {
 		if rule.Window > maximum {
@@ -584,7 +584,7 @@ func mergeUniversalChunks(ctx context.Context, paths []string, consume func(univ
 	return nil
 }
 
-func finishUniversalImport(ctx context.Context, options ImportOptions, ruleEngine *engine.UniversalEngine, result ImportResult, chunks []string, manifestDocument []byte, analysisConfigID string) (ImportResult, error) {
+func finishUniversalImport(ctx context.Context, options ImportOptions, ruleEngine *engine.Engine, result ImportResult, chunks []string, manifestDocument []byte, analysisConfigID string) (ImportResult, error) {
 	stagingPath, err := newStagingPath(options.OutputPath)
 	if err != nil {
 		return ImportResult{}, err
@@ -675,7 +675,7 @@ func finishUniversalImport(ctx context.Context, options ImportOptions, ruleEngin
 			if evaluation.Detection == nil {
 				continue
 			}
-			if err := batch.RecordUniversalDetection(ctx, *evaluation.Detection, event); err != nil {
+			if err := batch.RecordDetection(ctx, *evaluation.Detection, event); err != nil {
 				return err
 			}
 			result.Detections++

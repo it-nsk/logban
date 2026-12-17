@@ -33,7 +33,7 @@ func TestProcessUsesSiteRuleIPKeyAndDoesNotExtend(t *testing.T) {
 	if err := manager.Restore(context.Background(), cfg, now, nil); err != nil {
 		t.Fatal(err)
 	}
-	detection := engine.Detection{SiteID: "main", RuleID: "r", LogSource: "web", GroupField: engine.GroupByIP, GroupValue: "::ffff:192.0.2.5"}
+	detection := engine.LegacyDetection{SiteID: "main", RuleID: "r", LogSource: "web", GroupField: engine.GroupByIP, GroupValue: "::ffff:192.0.2.5"}
 	first, err := manager.Process(context.Background(), detection, now)
 	if err != nil || first != OutcomeCreated {
 		t.Fatalf("first=%s err=%v", first, err)
@@ -78,7 +78,7 @@ func TestProcessUniversalUsesSourceSiteRuleAndTypedIP(t *testing.T) {
 	if err := manager.Restore(context.Background(), cfg, now, nil); err != nil {
 		t.Fatal(err)
 	}
-	detection := engine.UniversalDetection{RuleID: "captcha-rule", SourceID: "nginx", ParserID: "access", ActionType: "challenge", GroupIP: netip.MustParseAddr("::ffff:192.0.2.55")}
+	detection := engine.Detection{RuleID: "captcha-rule", SourceID: "nginx", ParserID: "access", ActionType: "challenge", GroupIP: netip.MustParseAddr("::ffff:192.0.2.55")}
 	first, err := manager.ProcessUniversal(context.Background(), detection, now)
 	if err != nil || first != OutcomeCreated {
 		t.Fatalf("first universal challenge=%s err=%v", first, err)
@@ -134,7 +134,7 @@ func TestManagerFeedSnapshotPublishesSettingsAndDecisionsConsistently(t *testing
 	if err := manager.SetConfigRevision("cfg-42"); err != nil {
 		t.Fatal(err)
 	}
-	d := engine.Detection{SiteID: "main", RuleID: "r", LogSource: "web", GroupField: engine.GroupByIP, GroupValue: "192.0.2.10"}
+	d := engine.LegacyDetection{SiteID: "main", RuleID: "r", LogSource: "web", GroupField: engine.GroupByIP, GroupValue: "192.0.2.10"}
 	if outcome, err := manager.Process(context.Background(), d, now); err != nil || outcome != OutcomeCreated {
 		t.Fatalf("process=%s %v", outcome, err)
 	}
@@ -175,7 +175,7 @@ func TestHybridManagerAcceptsOnlySoftBlockRules(t *testing.T) {
 	if err := manager.Restore(context.Background(), cfg, now, nil); err != nil {
 		t.Fatal(err)
 	}
-	soft := engine.Detection{SiteID: "main", RuleID: "captcha", LogSource: "web", GroupField: engine.GroupByIP, GroupValue: "192.0.2.10"}
+	soft := engine.LegacyDetection{SiteID: "main", RuleID: "captcha", LogSource: "web", GroupField: engine.GroupByIP, GroupValue: "192.0.2.10"}
 	if outcome, err := manager.Process(context.Background(), soft, now); err != nil || outcome != OutcomeCreated {
 		t.Fatalf("soft outcome=%s err=%v", outcome, err)
 	}
@@ -203,7 +203,7 @@ func TestRevokeScopesBySiteRuleAndIP(t *testing.T) {
 	if err := manager.Restore(context.Background(), cfg, now, nil); err != nil {
 		t.Fatal(err)
 	}
-	for _, d := range []engine.Detection{{SiteID: "main", RuleID: "a", LogSource: "web", GroupField: engine.GroupByIP, GroupValue: "192.0.2.1"}, {SiteID: "main", RuleID: "b", LogSource: "web", GroupField: engine.GroupByIP, GroupValue: "192.0.2.1"}, {SiteID: "other", RuleID: "c", LogSource: "web2", GroupField: engine.GroupByIP, GroupValue: "192.0.2.1"}} {
+	for _, d := range []engine.LegacyDetection{{SiteID: "main", RuleID: "a", LogSource: "web", GroupField: engine.GroupByIP, GroupValue: "192.0.2.1"}, {SiteID: "main", RuleID: "b", LogSource: "web", GroupField: engine.GroupByIP, GroupValue: "192.0.2.1"}, {SiteID: "other", RuleID: "c", LogSource: "web2", GroupField: engine.GroupByIP, GroupValue: "192.0.2.1"}} {
 		if _, err := manager.Process(context.Background(), d, now); err != nil {
 			t.Fatal(err)
 		}
@@ -271,7 +271,7 @@ func TestProcessDatabaseErrorDoesNotPublishInMemoryDecision(t *testing.T) {
 	if err := manager.Restore(context.Background(), cfg, now, nil); err != nil {
 		t.Fatal(err)
 	}
-	d := engine.Detection{SiteID: "main", RuleID: "r", LogSource: "web", GroupField: engine.GroupByIP, GroupValue: "192.0.2.8"}
+	d := engine.LegacyDetection{SiteID: "main", RuleID: "r", LogSource: "web", GroupField: engine.GroupByIP, GroupValue: "192.0.2.8"}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if outcome, err := manager.Process(ctx, d, now); err == nil || outcome != OutcomeFailed {

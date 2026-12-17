@@ -397,7 +397,7 @@ func NewUniversalHistoricalLeaseProjector(cfg config.YAML09Config, now time.Time
 
 // Add adds one detection in event-time order. Invalid or scoped addresses and
 // void actions are ignored like their live action paths.
-func (projector *UniversalHistoricalLeaseProjector) Add(detection engine.UniversalDetection) error {
+func (projector *UniversalHistoricalLeaseProjector) Add(detection engine.Detection) error {
 	if detection.EventTimestamp.IsZero() {
 		return fmt.Errorf("detection[%d] has no event timestamp", projector.count)
 	}
@@ -503,7 +503,7 @@ func (projector *UniversalHistoricalLeaseProjector) Projection() HistoricalLease
 
 // ProjectUniversalHistoricalLeases is the slice convenience wrapper around
 // the bounded streaming projector.
-func ProjectUniversalHistoricalLeases(detections []engine.UniversalDetection, cfg config.YAML09Config, now time.Time) (HistoricalLeaseProjection, error) {
+func ProjectUniversalHistoricalLeases(detections []engine.Detection, cfg config.YAML09Config, now time.Time) (HistoricalLeaseProjection, error) {
 	projector, err := NewUniversalHistoricalLeaseProjector(cfg, now)
 	if err != nil {
 		return HistoricalLeaseProjection{}, err
@@ -628,7 +628,7 @@ func PlanUniversalRewriteLeases(desired []HistoricalFirewallLease, current []sto
 // complete or partial universal replay. Desired IPs are the union across every
 // firewall rule, so one rule cannot release an IP still required by another.
 // This function is pure: it never changes firewall or challenge storage.
-func PlanUniversalRewrite(detections []engine.UniversalDetection, current []storage.BlockRow, complete, releaseMissing bool) (UniversalRewritePlan, error) {
+func PlanUniversalRewrite(detections []engine.Detection, current []storage.BlockRow, complete, releaseMissing bool) (UniversalRewritePlan, error) {
 	plan := UniversalRewritePlan{
 		Complete: complete, ReleaseMissing: releaseMissing,
 		DesiredFirewallIPs: []string{}, AddFirewallIPs: []string{},

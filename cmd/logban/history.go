@@ -907,7 +907,7 @@ func buildUniversalRewriteArtifact(ctx context.Context, cfg config.YAML09Config,
 	if err != nil {
 		return history.UniversalRewritePlanArtifact{}, fmt.Errorf("initialize historical lease projection: %w", err)
 	}
-	snapshot, err := history.ReplayUniversalSnapshot(ctx, history.UniversalSnapshotOptions{YAMLConfig: cfg, SourceFiles: manifest, TempDirectory: tempDirectory, MaxFiles: 1000, MaxInputBytes: 100 << 30, MaxExpandedBytes: 200 << 30, MaxLineBytes: 1 << 20, SortMemoryBytes: 256 << 20, MaxSortBytes: 50 << 30, Consume: func(_ context.Context, d engine.UniversalDetection) error { return projector.Add(d) }})
+	snapshot, err := history.ReplayUniversalSnapshot(ctx, history.UniversalSnapshotOptions{YAMLConfig: cfg, SourceFiles: manifest, TempDirectory: tempDirectory, MaxFiles: 1000, MaxInputBytes: 100 << 30, MaxExpandedBytes: 200 << 30, MaxLineBytes: 1 << 20, SortMemoryBytes: 256 << 20, MaxSortBytes: 50 << 30, Consume: func(_ context.Context, d engine.Detection) error { return projector.Add(d) }})
 	if err != nil {
 		return history.UniversalRewritePlanArtifact{}, fmt.Errorf("rewrite snapshot incomplete; no plan produced: %w", err)
 	}

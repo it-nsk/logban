@@ -27,12 +27,12 @@ func TestDashboardReturnsDetectionReasonAndExactRequest(t *testing.T) {
 		Path: "/where2buy", RawQuery: "region=1%20UNION%20SELECT%20NULL", Protocol: "HTTP/2.0",
 		Status: 200, UserAgent: "scanner", RawLine: `203.0.113.10 - - [date] "GET /where2buy?region=1%20UNION%20SELECT%20NULL HTTP/2.0" 200`,
 	}
-	detection := engine.Detection{
+	detection := engine.LegacyDetection{
 		RuleID: "web-sqli", LogSource: "web", GroupField: engine.GroupByIP, GroupValue: event.IP.String(),
 		EventTimestamp: when, Count: 1, Window: time.Second, Threshold: 1, DryRun: true,
 		Reason: "Query совпал с сигнатурой: UNION%20SELECT",
 	}
-	if err := store.RecordDetection(context.Background(), detection, event); err != nil {
+	if err := store.RecordLegacyDetection(context.Background(), detection, event); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Close(); err != nil {
@@ -130,12 +130,12 @@ func TestRecordUniversalSecurityDetectionPersistsTypedFieldsWithoutHTTPValues(t 
 			"port":   {Type: request.FieldInt, Value: int64(50221)},
 		},
 	}
-	detection := engine.UniversalDetection{
+	detection := engine.Detection{
 		RuleID: "ssh-fail", RuleRevision: "revision", SourceID: "auth", ParserID: "ssh_failed",
 		Action: "observe", ActionType: "void", GroupIP: address, EventTimestamp: when,
 		Count: 3, Window: time.Minute, Threshold: 3,
 	}
-	id, err := store.RecordUniversalDetectionID(context.Background(), detection, event)
+	id, err := store.RecordDetectionID(context.Background(), detection, event)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,12 +202,12 @@ func TestUniversalHistoryBatchPublishAndRewriteKeepFieldsAndProvenance(t *testin
 			"reason": {Type: request.FieldString, Value: reason},
 			"port":   {Type: request.FieldInt, Value: int64(50221)},
 		}
-		detection := engine.UniversalDetection{
+		detection := engine.Detection{
 			RuleID: "ssh-fail", RuleRevision: "rev", SourceID: "auth", ParserID: "ssh_failed",
 			Action: "observe", ActionType: "void", GroupIP: address, EventTimestamp: when,
 			Count: 2, Window: time.Minute, Threshold: 2,
 		}
-		if err := batch.RecordUniversalDetection(ctx, detection, resultEvent); err != nil {
+		if err := batch.RecordDetection(ctx, detection, resultEvent); err != nil {
 			batch.Rollback()
 			resultStore.Close()
 			t.Fatal(err)

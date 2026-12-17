@@ -32,7 +32,7 @@ type UniversalSnapshotOptions struct {
 	SortMemoryBytes  int64
 	MaxSortBytes     int64
 	TempDirectory    string
-	Consume          func(context.Context, engine.UniversalDetection) error
+	Consume          func(context.Context, engine.Detection) error
 }
 
 // UniversalSnapshotResult reports whether every declared input was read and
@@ -122,7 +122,7 @@ func ReplayUniversalSnapshot(ctx context.Context, options UniversalSnapshotOptio
 		}
 		parsers[sourceID] = compiled
 	}
-	ruleEngine, err := options.YAMLConfig.BuildUniversalEngine()
+	ruleEngine, err := options.YAMLConfig.BuildEngine()
 	if err != nil {
 		return result, fmt.Errorf("initialize universal engine: %w", err)
 	}

@@ -26,12 +26,12 @@ func TestV08GoldenDetectionAndActionHistory(t *testing.T) {
 		Protocol: "HTTP/1.1", Status: 403, UserAgent: "v08-golden-agent",
 		RawLine: `198.51.100.50 - - [16/Dec/2026:10:05:06 +0000] "GET /search?q=union%20select HTTP/1.1" 403 91 "-" "v08-golden-agent"`,
 	}
-	detection := engine.Detection{
+	detection := engine.LegacyDetection{
 		RuleID: "search-signature", LogSource: "web", GroupField: engine.GroupByIP,
 		GroupValue: ip.String(), EventTimestamp: when, Count: 4, Window: 10 * time.Second,
 		Threshold: 4, Reason: "query signature matched",
 	}
-	detectionID, err := store.RecordDetectionID(ctx, detection, event)
+	detectionID, err := store.RecordLegacyDetectionID(ctx, detection, event)
 	if err != nil {
 		t.Fatal(err)
 	}

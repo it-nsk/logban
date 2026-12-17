@@ -23,7 +23,7 @@ const (
 	ipv4MappedPrefixBits = 96
 )
 
-type Rule struct {
+type LegacyRule struct {
 	ID         string
 	Type       string
 	Disabled   bool
@@ -39,7 +39,7 @@ type Rule struct {
 	IgnoreIPs  []string
 }
 
-type Detection struct {
+type LegacyDetection struct {
 	SiteID         string
 	RuleID         string
 	LogSource      string
@@ -55,18 +55,18 @@ type Detection struct {
 	Reason         string
 }
 
-type Evaluation struct {
+type LegacyEvaluation struct {
 	RuleID     string
 	GroupField GroupField
 	GroupValue string
 	GroupKey   GroupKey
 	Count      int
 	Violated   bool
-	Detection  *Detection
+	Detection  *LegacyDetection
 }
 
-type Engine struct {
-	rules           []compiledRule
+type LegacyEngine struct {
+	rules           []compiledLegacyRule
 	ignoreIPs       []netip.Prefix
 	frontier        time.Time
 	hasFrontier     bool
@@ -75,12 +75,12 @@ type Engine struct {
 	hasCleanupClock bool
 }
 
-type Options struct {
+type LegacyOptions struct {
 	LiveClock bool
 	IgnoreIPs []string
 }
 
-type compiledRule struct {
+type compiledLegacyRule struct {
 	id         string
 	ruleType   string
 	disabled   bool
@@ -106,13 +106,15 @@ type compiledGrouping struct {
 	mapRebuilds int
 }
 
-func New(rules []Rule) (*Engine, error) { return NewWithOptions(rules, Options{}) }
+func NewLegacyEngine(rules []LegacyRule) (*LegacyEngine, error) {
+	return NewLegacyEngineWithOptions(rules, LegacyOptions{})
+}
 
-func NewWithOptions(rules []Rule, options Options) (*Engine, error) {
+func NewLegacyEngineWithOptions(rules []LegacyRule, options LegacyOptions) (*LegacyEngine, error) {
 	if len(rules) == 0 {
 		return nil, fmt.Errorf("at least one rule is required")
 	}
-	result := &Engine{rules: make([]compiledRule, 0, len(rules)), liveClock: options.LiveClock}
+	result := &LegacyEngine{rules: make([]compiledLegacyRule, 0, len(rules)), liveClock: options.LiveClock}
 	globalIgnoreIPs, err := parsePrefixes(options.IgnoreIPs, "ignore_ips")
 	if err != nil {
 		return nil, err
@@ -163,19 +165,19 @@ func parsePrefixes(values []string, field string) ([]netip.Prefix, error) {
 	return prefixes, nil
 }
 
-func compileRule(rule Rule) (compiledRule, error) {
+func compileRule(rule LegacyRule) (compiledLegacyRule, error) {
 	if err := validID(rule.ID); err != nil {
-		return compiledRule{}, fmt.Errorf("id: %w", err)
+		return compiledLegacyRule{}, fmt.Errorf("id: %w", err)
 	}
 	pathRegex, err := regexp.Compile(rule.PathRegex)
 	if err != nil {
-		return compiledRule{}, fmt.Errorf("path regex: %w", err)
+		return compiledLegacyRule{}, fmt.Errorf("path regex: %w", err)
 	}
 	var queryRegex *regexp.Regexp
 	if rule.QueryRegex != "" {
 		queryRegex, err = regexp.Compile(rule.QueryRegex)
 		if err != nil {
-			return compiledRule{}, fmt.Errorf("query regex: %w", err)
+			return compiledLegacyRule{}, fmt.Errorf("query regex: %w", err)
 		}
 	}
 	statuses := make(map[int]struct{}, len(rule.Statuses))
@@ -187,20 +189,20 @@ func compileRule(rule Rule) (compiledRule, error) {
 		methods[strings.ToUpper(method)] = struct{}{}
 	}
 	if rule.Window <= 0 {
-		return compiledRule{}, fmt.Errorf("window must be positive")
+		return compiledLegacyRule{}, fmt.Errorf("window must be positive")
 	}
 	if rule.Threshold < 1 {
-		return compiledRule{}, fmt.Errorf("threshold must be at least 1")
+		return compiledLegacyRule{}, fmt.Errorf("threshold must be at least 1")
 	}
 	key, err := compileKeyBuilder(rule.GroupBy)
 	if err != nil {
-		return compiledRule{}, err
+		return compiledLegacyRule{}, err
 	}
 	revision, err := ruleRevision(rule)
 	if err != nil {
-		return compiledRule{}, err
+		return compiledLegacyRule{}, err
 	}
-	return compiledRule{
+	return compiledLegacyRule{
 		id: rule.ID, ruleType: rule.Type, disabled: rule.Disabled, logSource: rule.LogSource, revision: revision, pathRegex: pathRegex, queryRegex: queryRegex, statuses: statuses, methods: methods, uniqueBy: rule.UniqueBy, window: rule.Window,
 		threshold: rule.Threshold,
 		grouping:  compiledGrouping{field: rule.GroupBy, key: key, groups: make(map[GroupKey]*timestampWindow)},
@@ -208,7 +210,7 @@ func compileRule(rule Rule) (compiledRule, error) {
 }
 
 // Process and AdvanceWallClock must be called by the same owner goroutine.
-func (engine *Engine) Process(event request.LegacyEvent) ([]Evaluation, error) {
+func (engine *LegacyEngine) Process(event request.LegacyEvent) ([]LegacyEvaluation, error) {
 	evaluations, _, err := engine.ProcessWithMatch(event)
 	return evaluations, err
 }
@@ -216,7 +218,7 @@ func (engine *Engine) Process(event request.LegacyEvent) ([]Evaluation, error) {
 // ProcessWithMatch evaluates each rule once and reports whether any rule's
 // request selector matched. The match result includes rule-whitelisted events,
 // which remain visible to traffic statistics but do not enter that rule's window.
-func (engine *Engine) ProcessWithMatch(event request.LegacyEvent) ([]Evaluation, bool, error) {
+func (engine *LegacyEngine) ProcessWithMatch(event request.LegacyEvent) ([]LegacyEvaluation, bool, error) {
 	if event.ResponseOrigin == "challenge" || event.ResponseOrigin == "service" {
 		return nil, false, nil
 	}
@@ -231,7 +233,7 @@ func (engine *Engine) ProcessWithMatch(event request.LegacyEvent) ([]Evaluation,
 	engine.hasFrontier = true
 	engine.cleanup(timestamp)
 
-	evaluations := make([]Evaluation, 0, len(engine.rules))
+	evaluations := make([]LegacyEvaluation, 0, len(engine.rules))
 	matched := false
 	for ruleIndex := range engine.rules {
 		rule := &engine.rules[ruleIndex]
@@ -269,12 +271,12 @@ func (engine *Engine) ProcessWithMatch(event request.LegacyEvent) ([]Evaluation,
 			count = window.uniqueLen()
 		}
 		violated := count >= rule.threshold
-		evaluation := Evaluation{
+		evaluation := LegacyEvaluation{
 			RuleID: rule.id, GroupField: grouping.field, GroupValue: value,
 			GroupKey: key, Count: count, Violated: violated,
 		}
 		if violated {
-			evaluation.Detection = &Detection{
+			evaluation.Detection = &LegacyDetection{
 				RuleID: rule.id, LogSource: rule.logSource, RuleRevision: rule.revision, GroupField: grouping.field,
 				GroupValue: value, GroupKey: key, EventTimestamp: event.Timestamp,
 				Count: count, Window: rule.window, Threshold: rule.threshold, DryRun: true,
@@ -286,7 +288,7 @@ func (engine *Engine) ProcessWithMatch(event request.LegacyEvent) ([]Evaluation,
 	return evaluations, matched, nil
 }
 
-func (rule *compiledRule) detectionReason(event request.LegacyEvent) string {
+func (rule *compiledLegacyRule) detectionReason(event request.LegacyEvent) string {
 	switch rule.ruleType {
 	case "signature":
 		if rule.queryRegex != nil {
@@ -326,13 +328,13 @@ func (rule *compiledRule) detectionReason(event request.LegacyEvent) string {
 	}
 }
 
-func (engine *Engine) IsIgnored(event request.LegacyEvent) bool {
+func (engine *LegacyEngine) IsIgnored(event request.LegacyEvent) bool {
 	return engine.IsIgnoredIP(event.IP)
 }
 
 // IsIgnoredIP reports whether an address is in the engine's global whitelist.
 // It avoids manufacturing a request.LegacyEvent for callers that only have an IP.
-func (engine *Engine) IsIgnoredIP(address netip.Addr) bool {
+func (engine *LegacyEngine) IsIgnoredIP(address netip.Addr) bool {
 	if !address.IsValid() {
 		return false
 	}
@@ -347,7 +349,7 @@ func (engine *Engine) IsIgnoredIP(address netip.Addr) bool {
 
 // IsIgnoredForRule reports whether an address is excluded globally or by the
 // whitelist of the named rule. It is also used when restoring stored leases.
-func (engine *Engine) IsIgnoredForRule(address netip.Addr, ruleID string) bool {
+func (engine *LegacyEngine) IsIgnoredForRule(address netip.Addr, ruleID string) bool {
 	if engine.IsIgnoredIP(address) {
 		return true
 	}
@@ -360,7 +362,7 @@ func (engine *Engine) IsIgnoredForRule(address netip.Addr, ruleID string) bool {
 	return false
 }
 
-func (rule *compiledRule) ignores(address netip.Addr) bool {
+func (rule *compiledLegacyRule) ignores(address netip.Addr) bool {
 	if !address.IsValid() {
 		return false
 	}
@@ -373,7 +375,7 @@ func (rule *compiledRule) ignores(address netip.Addr) bool {
 	return false
 }
 
-func (engine *Engine) Matches(event request.LegacyEvent) bool {
+func (engine *LegacyEngine) Matches(event request.LegacyEvent) bool {
 	for index := range engine.rules {
 		if engine.rules[index].matches(event) {
 			return true
@@ -382,7 +384,7 @@ func (engine *Engine) Matches(event request.LegacyEvent) bool {
 	return false
 }
 
-func (rule *compiledRule) matches(event request.LegacyEvent) bool {
+func (rule *compiledLegacyRule) matches(event request.LegacyEvent) bool {
 	if rule.disabled {
 		return false
 	}
@@ -414,13 +416,13 @@ func (rule *compiledRule) matches(event request.LegacyEvent) bool {
 	return true
 }
 
-func (engine *Engine) Cleanup() {
+func (engine *LegacyEngine) Cleanup() {
 	if engine.hasFrontier {
 		engine.cleanup(engine.frontier)
 	}
 }
 
-func (engine *Engine) AdvanceWallClock(now time.Time) {
+func (engine *LegacyEngine) AdvanceWallClock(now time.Time) {
 	if !engine.liveClock {
 		return
 	}
@@ -433,12 +435,12 @@ func (engine *Engine) AdvanceWallClock(now time.Time) {
 	engine.cleanup(now)
 }
 
-func (engine *Engine) IsLate(timestamp time.Time) bool {
+func (engine *LegacyEngine) IsLate(timestamp time.Time) bool {
 	timestamp = timestamp.UTC()
 	return engine.hasFrontier && timestamp.Before(engine.frontier)
 }
 
-func (engine *Engine) RuleRevisions() []string {
+func (engine *LegacyEngine) RuleRevisions() []string {
 	revisions := make([]string, len(engine.rules))
 	for index := range engine.rules {
 		revisions[index] = engine.rules[index].revision
@@ -446,7 +448,7 @@ func (engine *Engine) RuleRevisions() []string {
 	return revisions
 }
 
-func (engine *Engine) cleanup(frontier time.Time) {
+func (engine *LegacyEngine) cleanup(frontier time.Time) {
 	for ruleIndex := range engine.rules {
 		grouping := &engine.rules[ruleIndex].grouping
 		for grouping.expiry.Len() > 0 && !grouping.expiry[0].expiresAt.After(frontier) {
@@ -529,7 +531,7 @@ func AnalysisConfigID(ruleRevisions []string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func ruleRevision(rule Rule) (string, error) {
+func ruleRevision(rule LegacyRule) (string, error) {
 	canonical := struct {
 		Version    string     `json:"version"`
 		ID         string     `json:"id"`

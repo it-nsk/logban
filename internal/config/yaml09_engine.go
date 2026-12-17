@@ -8,15 +8,15 @@ import (
 	"github.com/it-nsk/logban/internal/engine"
 )
 
-// BuildUniversalEngine converts a validated YAML 0.9 config into the
+// BuildEngine converts a validated YAML 0.9 config into the
 // standalone universal rule engine. It does not install or run the engine.
-func (config *YAML09Config) BuildUniversalEngine() (*engine.UniversalEngine, error) {
-	return config.BuildUniversalEngineWithOptions(engine.UniversalOptions{})
+func (config *YAML09Config) BuildEngine() (*engine.Engine, error) {
+	return config.BuildEngineWithOptions(engine.Options{})
 }
 
-// BuildUniversalEngineWithOptions compiles the validated rules with runtime
+// BuildEngineWithOptions compiles the validated rules with runtime
 // clock options while keeping the YAML whitelist authoritative.
-func (config *YAML09Config) BuildUniversalEngineWithOptions(options engine.UniversalOptions) (*engine.UniversalEngine, error) {
+func (config *YAML09Config) BuildEngineWithOptions(options engine.Options) (*engine.Engine, error) {
 	if config == nil {
 		return nil, fmt.Errorf("YAML 0.9 config is nil")
 	}
@@ -25,16 +25,16 @@ func (config *YAML09Config) BuildUniversalEngineWithOptions(options engine.Unive
 		ruleIDs = append(ruleIDs, ruleID)
 	}
 	sort.Strings(ruleIDs)
-	rules := make([]engine.UniversalRule, 0, len(ruleIDs))
+	rules := make([]engine.Rule, 0, len(ruleIDs))
 	for _, ruleID := range ruleIDs {
 		configured := config.Rules[ruleID]
-		conditions := make([]engine.UniversalCondition, 0, len(configured.Conditions))
+		conditions := make([]engine.Condition, 0, len(configured.Conditions))
 		for _, condition := range configured.Conditions {
 			value := condition.Value
 			if values, ok := value.([]any); ok {
 				value = append([]any(nil), values...)
 			}
-			conditions = append(conditions, engine.UniversalCondition{
+			conditions = append(conditions, engine.Condition{
 				Field: condition.Field, Operator: condition.Operator, Value: value,
 			})
 		}
@@ -52,7 +52,7 @@ func (config *YAML09Config) BuildUniversalEngineWithOptions(options engine.Unive
 		if action.Type == "firewall" {
 			blockTCPPorts = append([]uint16(nil), config.System.BlockTCPPorts...)
 		}
-		rules = append(rules, engine.UniversalRule{
+		rules = append(rules, engine.Rule{
 			ID: ruleID, Event: configured.Event, Conditions: conditions,
 			Window: configured.Window, Threshold: configured.Threshold,
 			GroupBy: append([]string(nil), configured.GroupBy...), UniqueBy: configured.UniqueBy, Action: configured.Action,
@@ -62,5 +62,5 @@ func (config *YAML09Config) BuildUniversalEngineWithOptions(options engine.Unive
 		})
 	}
 	options.Whitelist = append(append([]string(nil), config.System.Whitelist...), options.Whitelist...)
-	return engine.NewUniversalEngine(rules, options)
+	return engine.NewEngine(rules, options)
 }
