@@ -702,7 +702,7 @@ func preflightWorkspace(directory string, sortLimit int64) error {
 	return nil
 }
 
-func newSortRecord(event request.Event, fileOrdinal int, lineNumber int64) sortRecord {
+func newSortRecord(event request.LegacyEvent, fileOrdinal int, lineNumber int64) sortRecord {
 	zoneName, zoneOffset := event.Timestamp.Zone()
 	record := sortRecord{
 		TimestampUnixNano: event.Timestamp.UnixNano(), ZoneName: zoneName, ZoneOffset: zoneOffset,
@@ -721,13 +721,13 @@ func newSortRecord(event request.Event, fileOrdinal int, lineNumber int64) sortR
 	return record
 }
 
-func (record sortRecord) event() (request.Event, error) {
+func (record sortRecord) event() (request.LegacyEvent, error) {
 	ip, err := netip.ParseAddr(record.IP)
 	if err != nil {
-		return request.Event{}, fmt.Errorf("decode sorted IP: %w", err)
+		return request.LegacyEvent{}, fmt.Errorf("decode sorted IP: %w", err)
 	}
 	timestamp := time.Unix(0, record.TimestampUnixNano).In(time.FixedZone(record.ZoneName, record.ZoneOffset))
-	event := request.Event{
+	event := request.LegacyEvent{
 		Timestamp: timestamp, IP: ip, Method: record.Method, Path: record.Path, RawQuery: record.RawQuery,
 		Query: url.Values{}, Protocol: record.Protocol, Status: record.Status, ResponseOrigin: record.ResponseOrigin,
 		UserAgent: record.UserAgent, RawLine: record.RawLine,

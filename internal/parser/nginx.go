@@ -17,47 +17,47 @@ const nginxTimeLayout = "02/Jan/2006:15:04:05 -0700"
 // ParseNginx parses the combined-format fields used by the configured website.
 // Quoted fields after User-Agent are accepted because the real log contains
 // both the base format and variants extended with request time and host.
-func ParseNginx(line string) (request.Event, error) {
+func ParseNginx(line string) (request.LegacyEvent, error) {
 	fields := fieldScanner{line: line}
 
 	ipText, err := fields.bare("client IP")
 	if err != nil {
-		return request.Event{}, err
+		return request.LegacyEvent{}, err
 	}
 	if _, err := fields.bare("remote identity"); err != nil {
-		return request.Event{}, err
+		return request.LegacyEvent{}, err
 	}
 	if _, err := fields.bare("remote user"); err != nil {
-		return request.Event{}, err
+		return request.LegacyEvent{}, err
 	}
 	timestampText, err := fields.delimited('[', ']', "timestamp")
 	if err != nil {
-		return request.Event{}, err
+		return request.LegacyEvent{}, err
 	}
 	requestText, err := fields.quoted("request")
 	if err != nil {
-		return request.Event{}, err
+		return request.LegacyEvent{}, err
 	}
 	statusText, err := fields.bare("status")
 	if err != nil {
-		return request.Event{}, err
+		return request.LegacyEvent{}, err
 	}
 	bytesText, err := fields.bare("response bytes")
 	if err != nil {
-		return request.Event{}, err
+		return request.LegacyEvent{}, err
 	}
 	if _, err := fields.quoted("referer"); err != nil {
-		return request.Event{}, err
+		return request.LegacyEvent{}, err
 	}
 	userAgent, err := fields.quoted("User-Agent")
 	if err != nil {
-		return request.Event{}, err
+		return request.LegacyEvent{}, err
 	}
 	var responseTimeMillis *int64
 	for !fields.done() {
 		value, err := fields.nextField("extension field")
 		if err != nil {
-			return request.Event{}, err
+			return request.LegacyEvent{}, err
 		}
 		if responseTimeMillis == nil {
 			if seconds, err := strconv.ParseFloat(strings.Trim(value, `"`), 64); err == nil && seconds >= 0 {
@@ -69,20 +69,20 @@ func ParseNginx(line string) (request.Event, error) {
 
 	ip, err := netip.ParseAddr(ipText)
 	if err != nil {
-		return request.Event{}, fmt.Errorf("parse client IP %q: %w", ipText, err)
+		return request.LegacyEvent{}, fmt.Errorf("parse client IP %q: %w", ipText, err)
 	}
 	timestamp, err := time.Parse(nginxTimeLayout, timestampText)
 	if err != nil {
-		return request.Event{}, fmt.Errorf("parse timestamp %q: %w", timestampText, err)
+		return request.LegacyEvent{}, fmt.Errorf("parse timestamp %q: %w", timestampText, err)
 	}
 
 	requestParts := strings.Fields(requestText)
 	if len(requestParts) != 3 {
-		return request.Event{}, fmt.Errorf("parse request %q: expected method, target, and protocol", requestText)
+		return request.LegacyEvent{}, fmt.Errorf("parse request %q: expected method, target, and protocol", requestText)
 	}
 	requestURL, err := url.ParseRequestURI(requestParts[1])
 	if err != nil {
-		return request.Event{}, fmt.Errorf("parse request target %q: %w", requestParts[1], err)
+		return request.LegacyEvent{}, fmt.Errorf("parse request target %q: %w", requestParts[1], err)
 	}
 	// Query keeps all safely decoded pairs. RawQuery remains available when a
 	// malformed pair is skipped, so an unusual query never discards the event.
@@ -90,15 +90,15 @@ func ParseNginx(line string) (request.Event, error) {
 
 	status, err := strconv.Atoi(statusText)
 	if err != nil || status < 100 || status > 999 {
-		return request.Event{}, fmt.Errorf("parse status %q: expected a three-digit HTTP status", statusText)
+		return request.LegacyEvent{}, fmt.Errorf("parse status %q: expected a three-digit HTTP status", statusText)
 	}
 
 	responseBytes, err := parseOptionalBytes(bytesText)
 	if err != nil {
-		return request.Event{}, err
+		return request.LegacyEvent{}, err
 	}
 
-	return request.Event{
+	return request.LegacyEvent{
 		Timestamp:          timestamp,
 		IP:                 ip,
 		Method:             requestParts[0],

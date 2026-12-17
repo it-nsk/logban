@@ -145,8 +145,8 @@ func TestV08GoldenGroupingAndQueryFilters(t *testing.T) {
 	}
 }
 
-func goldenEvent(timestamp time.Time, ip, method, path, rawQuery string) request.Event {
-	return request.Event{
+func goldenEvent(timestamp time.Time, ip, method, path, rawQuery string) request.LegacyEvent {
+	return request.LegacyEvent{
 		Timestamp: timestamp, IP: netip.MustParseAddr(ip), Method: method,
 		Path: path, RawQuery: rawQuery, Status: 200, UserAgent: "golden-agent",
 	}

@@ -85,7 +85,7 @@ func TestUniversalMetricsParityAndSecurityWithoutHTTPAggregates(t *testing.T) {
 	base := time.Unix(1_700_000_014, 0).UTC()
 	bytes, responseTime := int64(731), int64(125)
 	legacyCollector := NewCollector()
-	legacyCollector.Add("web", request.Event{Timestamp: base, ResponseBytes: &bytes, ResponseTimeMillis: &responseTime}, true)
+	legacyCollector.Add("web", request.LegacyEvent{Timestamp: base, ResponseBytes: &bytes, ResponseTimeMillis: &responseTime}, true)
 
 	universalCollector := NewCollector()
 	httpEvent := request.UniversalEvent{
@@ -176,8 +176,8 @@ func TestUniversalLineMetricsDeduplicatesFieldsAndSkipsConflicts(t *testing.T) {
 	}
 }
 
-func metricEvent(timestamp time.Time, responseBytes, responseTime int64) request.Event {
-	event := request.Event{Timestamp: timestamp}
+func metricEvent(timestamp time.Time, responseBytes, responseTime int64) request.LegacyEvent {
+	event := request.LegacyEvent{Timestamp: timestamp}
 	if responseBytes >= 0 {
 		event.ResponseBytes = &responseBytes
 	}

@@ -14,7 +14,7 @@ func TestFromLegacyPreservesIdentityRawAndHTTPAnalytics(t *testing.T) {
 	ip := netip.MustParseAddr("2001:db8::70")
 	bytes := int64(2048)
 	responseTime := int64(37)
-	legacy := Event{
+	legacy := LegacyEvent{
 		Timestamp: when, IP: ip, Method: "POST", Path: "/api/items", RawQuery: "limit=2&tag=a%2Fb",
 		RawLine:  `2001:db8::70 - - [16/Dec/2026:10:07:08 +0000] "POST /api/items?limit=2&tag=a%2Fb HTTP/2.0" 202 2048`,
 		Protocol: "HTTP/2.0", Status: 202, UserAgent: "golden-client/2.0", ResponseOrigin: "application",
@@ -56,7 +56,7 @@ func TestFromLegacyPreservesIdentityRawAndHTTPAnalytics(t *testing.T) {
 
 func TestFromLegacyKeepsIPAndResponseMetricsOptional(t *testing.T) {
 	when := time.Date(2026, 12, 16, 10, 8, 0, 0, time.UTC)
-	event, err := FromLegacy("ssh", "syslog_sshd", Event{
+	event, err := FromLegacy("ssh", "syslog_sshd", LegacyEvent{
 		Timestamp: when, Method: "SSH", Path: "/ssh/failed", Status: 401,
 		RawLine: "Dec 16 10:08:00 host sshd: Failed password",
 	})
@@ -95,23 +95,23 @@ func TestFromLegacyOmitsSyntheticHTTPFieldsForSecurityAndJournal(t *testing.T) {
 	when := time.Date(2026, 12, 16, 10, 8, 30, 0, time.UTC)
 	cases := []struct {
 		name  string
-		event Event
+		event LegacyEvent
 	}{
 		{
 			name:  "ssh",
-			event: Event{Method: "SSH", Path: "/ssh/failed", Protocol: "-", Status: 401, UserAgent: "ssh failure", ResponseOrigin: "service"},
+			event: LegacyEvent{Method: "SSH", Path: "/ssh/failed", Protocol: "-", Status: 401, UserAgent: "ssh failure", ResponseOrigin: "service"},
 		},
 		{
 			name:  "netfilter",
-			event: Event{Method: "NETFILTER", Path: "/port/tcp/22", Protocol: "tcp", Status: 403, UserAgent: "kernel record"},
+			event: LegacyEvent{Method: "NETFILTER", Path: "/port/tcp/22", Protocol: "tcp", Status: 403, UserAgent: "kernel record"},
 		},
 		{
 			name:  "nginx error",
-			event: Event{Method: "NGINX_ERROR", Path: "/nginx/error", Protocol: "-", Status: 500, UserAgent: "nginx error record"},
+			event: LegacyEvent{Method: "NGINX_ERROR", Path: "/nginx/error", Protocol: "-", Status: 500, UserAgent: "nginx error record"},
 		},
 		{
 			name:  "journal marker",
-			event: Event{FromJournal: true, Method: "APP", Path: "/app/denied", Protocol: "-", Status: 401, UserAgent: "journal record"},
+			event: LegacyEvent{FromJournal: true, Method: "APP", Path: "/app/denied", Protocol: "-", Status: 401, UserAgent: "journal record"},
 		},
 	}
 	ip := netip.MustParseAddr("198.51.100.81")

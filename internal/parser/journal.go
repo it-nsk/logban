@@ -61,7 +61,7 @@ func NewJournal(extra []JournalPattern) (Parser, error) {
 	return result, nil
 }
 
-func (p journalParser) Parse(line string) (request.Event, error) {
+func (p journalParser) Parse(line string) (request.LegacyEvent, error) {
 	var record struct {
 		Timestamp string `json:"__REALTIME_TIMESTAMP"`
 		Message   string `json:"MESSAGE"`
@@ -72,7 +72,7 @@ func (p journalParser) Parse(line string) (request.Event, error) {
 	// Binary, multi-valued and multiline messages cannot be single log records.
 	if json.Unmarshal([]byte(line), &record) != nil || record.Message == "" ||
 		strings.ContainsAny(record.Message, "\r\n\x00") || record.Unit == "logban.service" {
-		return request.Event{}, ErrIgnored
+		return request.LegacyEvent{}, ErrIgnored
 	}
 	for _, m := range p {
 		f := m.filter
@@ -87,11 +87,11 @@ func (p journalParser) Parse(line string) (request.Event, error) {
 		ip, err := netip.ParseAddr(match[m.ip])
 		us, timeErr := strconv.ParseInt(record.Timestamp, 10, 64)
 		if err != nil || timeErr != nil || us <= 0 {
-			return request.Event{}, fmt.Errorf("invalid journal event timestamp or IP")
+			return request.LegacyEvent{}, fmt.Errorf("invalid journal event timestamp or IP")
 		}
 		// First match wins. Retain only the matching message, never all journal fields.
-		return request.Event{Timestamp: time.UnixMicro(us).UTC(), IP: ip, Path: m.path,
+		return request.LegacyEvent{Timestamp: time.UnixMicro(us).UTC(), IP: ip, Path: m.path,
 			Method: f.Method, Status: f.Status, Protocol: "-", RawLine: record.Message, FromJournal: true}, nil
 	}
-	return request.Event{}, ErrIgnored
+	return request.LegacyEvent{}, ErrIgnored
 }

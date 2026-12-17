@@ -208,7 +208,7 @@ func compileRule(rule Rule) (compiledRule, error) {
 }
 
 // Process and AdvanceWallClock must be called by the same owner goroutine.
-func (engine *Engine) Process(event request.Event) ([]Evaluation, error) {
+func (engine *Engine) Process(event request.LegacyEvent) ([]Evaluation, error) {
 	evaluations, _, err := engine.ProcessWithMatch(event)
 	return evaluations, err
 }
@@ -216,7 +216,7 @@ func (engine *Engine) Process(event request.Event) ([]Evaluation, error) {
 // ProcessWithMatch evaluates each rule once and reports whether any rule's
 // request selector matched. The match result includes rule-whitelisted events,
 // which remain visible to traffic statistics but do not enter that rule's window.
-func (engine *Engine) ProcessWithMatch(event request.Event) ([]Evaluation, bool, error) {
+func (engine *Engine) ProcessWithMatch(event request.LegacyEvent) ([]Evaluation, bool, error) {
 	if event.ResponseOrigin == "challenge" || event.ResponseOrigin == "service" {
 		return nil, false, nil
 	}
@@ -286,7 +286,7 @@ func (engine *Engine) ProcessWithMatch(event request.Event) ([]Evaluation, bool,
 	return evaluations, matched, nil
 }
 
-func (rule *compiledRule) detectionReason(event request.Event) string {
+func (rule *compiledRule) detectionReason(event request.LegacyEvent) string {
 	switch rule.ruleType {
 	case "signature":
 		if rule.queryRegex != nil {
@@ -326,12 +326,12 @@ func (rule *compiledRule) detectionReason(event request.Event) string {
 	}
 }
 
-func (engine *Engine) IsIgnored(event request.Event) bool {
+func (engine *Engine) IsIgnored(event request.LegacyEvent) bool {
 	return engine.IsIgnoredIP(event.IP)
 }
 
 // IsIgnoredIP reports whether an address is in the engine's global whitelist.
-// It avoids manufacturing a request.Event for callers that only have an IP.
+// It avoids manufacturing a request.LegacyEvent for callers that only have an IP.
 func (engine *Engine) IsIgnoredIP(address netip.Addr) bool {
 	if !address.IsValid() {
 		return false
@@ -373,7 +373,7 @@ func (rule *compiledRule) ignores(address netip.Addr) bool {
 	return false
 }
 
-func (engine *Engine) Matches(event request.Event) bool {
+func (engine *Engine) Matches(event request.LegacyEvent) bool {
 	for index := range engine.rules {
 		if engine.rules[index].matches(event) {
 			return true
@@ -382,7 +382,7 @@ func (engine *Engine) Matches(event request.Event) bool {
 	return false
 }
 
-func (rule *compiledRule) matches(event request.Event) bool {
+func (rule *compiledRule) matches(event request.LegacyEvent) bool {
 	if rule.disabled {
 		return false
 	}

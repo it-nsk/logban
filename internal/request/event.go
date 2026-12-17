@@ -8,8 +8,8 @@ import (
 	"time"
 )
 
-// Event is one legacy normalized record observed by the 0.8 parser pipeline.
-type Event struct {
+// LegacyEvent is one legacy normalized record observed by the 0.8 parser pipeline.
+type LegacyEvent struct {
 	// Journal events may use an application-defined method outside the HTTP vocabulary.
 	FromJournal bool `json:"-"`
 	Timestamp   time.Time

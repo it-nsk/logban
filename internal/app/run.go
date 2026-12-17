@@ -525,7 +525,7 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) (runErr erro
 		)
 	}()
 
-	processEvent := func(ruleEngine *engine.Engine, event request.Event) (bool, error) {
+	processEvent := func(ruleEngine *engine.Engine, event request.LegacyEvent) (bool, error) {
 		if ruleEngine == nil {
 			return false, nil
 		}
@@ -780,7 +780,7 @@ type runStatistics struct {
 	incomplete                bool
 }
 
-func logRequestEvent(logger *slog.Logger, event request.Event) {
+func logRequestEvent(logger *slog.Logger, event request.LegacyEvent) {
 	responseBytes := any("-")
 	if event.ResponseBytes != nil {
 		responseBytes = *event.ResponseBytes

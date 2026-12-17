@@ -26,11 +26,11 @@ var (
 
 type nginxErrorParser struct{ location *time.Location }
 
-func (parser nginxErrorParser) Parse(line string) (request.Event, error) {
+func (parser nginxErrorParser) Parse(line string) (request.LegacyEvent, error) {
 	timeMatch := nginxErrorTimeRE.FindStringSubmatch(line)
 	ipMatch := nginxErrorIPRE.FindStringSubmatch(line)
 	if timeMatch == nil || ipMatch == nil {
-		return request.Event{}, fmt.Errorf("parse nginx error: expected timestamp and client IP")
+		return request.LegacyEvent{}, fmt.Errorf("parse nginx error: expected timestamp and client IP")
 	}
 	location := parser.location
 	if location == nil {
@@ -38,18 +38,18 @@ func (parser nginxErrorParser) Parse(line string) (request.Event, error) {
 	}
 	timestamp, err := time.ParseInLocation("2006/01/02 15:04:05", timeMatch[1], location)
 	if err != nil {
-		return request.Event{}, fmt.Errorf("parse nginx error timestamp: %w", err)
+		return request.LegacyEvent{}, fmt.Errorf("parse nginx error timestamp: %w", err)
 	}
 	ip, err := netip.ParseAddr(ipMatch[1])
 	if err != nil {
-		return request.Event{}, fmt.Errorf("parse nginx error IP %q: %w", ipMatch[1], err)
+		return request.LegacyEvent{}, fmt.Errorf("parse nginx error IP %q: %w", ipMatch[1], err)
 	}
 	path := "/nginx/error"
 	lower := strings.ToLower(line)
 	if strings.Contains(lower, "password mismatch") || strings.Contains(lower, "authentication failed") || strings.Contains(lower, "auth failed") {
 		path = "/auth/basic/failure"
 	}
-	return request.Event{Timestamp: timestamp, IP: ip, Method: "NGINX_ERROR", Path: path, Protocol: "-", Status: 500, UserAgent: line}, nil
+	return request.LegacyEvent{Timestamp: timestamp, IP: ip, Method: "NGINX_ERROR", Path: path, Protocol: "-", Status: 500, UserAgent: line}, nil
 }
 
 type syslogSSHDParser struct {
@@ -85,10 +85,10 @@ func IsOpenSSHSyslogRecord(line string) bool {
 	return ok && HasSyslogTimestamp(line)
 }
 
-func (parser syslogSSHDParser) Parse(line string) (request.Event, error) {
+func (parser syslogSSHDParser) Parse(line string) (request.LegacyEvent, error) {
 	message, ok := openSSHSyslogMessage(line)
 	if !ok {
-		return request.Event{}, fmt.Errorf("%w: expected an OpenSSH syslog record", ErrIgnored)
+		return request.LegacyEvent{}, fmt.Errorf("%w: expected an OpenSSH syslog record", ErrIgnored)
 	}
 	lower := strings.ToLower(message)
 	ipMatch := sshIPRE.FindStringSubmatch(message)
@@ -105,22 +105,22 @@ func (parser syslogSSHDParser) Parse(line string) (request.Event, error) {
 	case strings.Contains(lower, "failed password"), strings.Contains(lower, "failed publickey"), strings.Contains(lower, "authentication failure"):
 		path = "/ssh/failed"
 	case strings.Contains(lower, "invalid user"):
-		return request.Event{}, fmt.Errorf("%w: duplicate SSH invalid-user record without remote address", ErrIgnored)
+		return request.LegacyEvent{}, fmt.Errorf("%w: duplicate SSH invalid-user record without remote address", ErrIgnored)
 	default:
-		return request.Event{}, fmt.Errorf("%w: non-failed SSH authentication record", ErrIgnored)
+		return request.LegacyEvent{}, fmt.Errorf("%w: non-failed SSH authentication record", ErrIgnored)
 	}
 	if ipMatch == nil {
-		return request.Event{}, fmt.Errorf("parse ssh auth: expected syslog timestamp and remote IP")
+		return request.LegacyEvent{}, fmt.Errorf("parse ssh auth: expected syslog timestamp and remote IP")
 	}
 	timestamp, err := parseSecuritySyslogTimestamp(line, parser.location, parser.year)
 	if err != nil {
-		return request.Event{}, fmt.Errorf("parse ssh auth timestamp: %w", err)
+		return request.LegacyEvent{}, fmt.Errorf("parse ssh auth timestamp: %w", err)
 	}
 	ip, err := netip.ParseAddr(ipMatch[1])
 	if err != nil {
-		return request.Event{}, fmt.Errorf("parse ssh auth IP %q: %w", ipMatch[1], err)
+		return request.LegacyEvent{}, fmt.Errorf("parse ssh auth IP %q: %w", ipMatch[1], err)
 	}
-	return request.Event{Timestamp: timestamp, IP: ip, Method: "SSH", Path: path, Protocol: "-", Status: 401, UserAgent: line}, nil
+	return request.LegacyEvent{Timestamp: timestamp, IP: ip, Method: "SSH", Path: path, Protocol: "-", Status: 401, UserAgent: line}, nil
 }
 
 type netfilterLogParser struct {
@@ -128,27 +128,27 @@ type netfilterLogParser struct {
 	year     int
 }
 
-func (parser netfilterLogParser) Parse(line string) (request.Event, error) {
+func (parser netfilterLogParser) Parse(line string) (request.LegacyEvent, error) {
 	ipMatch, portMatch, protoMatch := netfilterIPRE.FindStringSubmatch(line), netfilterPortRE.FindStringSubmatch(line), netfilterProtoRE.FindStringSubmatch(line)
 	if ipMatch == nil && portMatch == nil && protoMatch == nil {
-		return request.Event{}, fmt.Errorf("%w: non-netfilter kernel record", ErrIgnored)
+		return request.LegacyEvent{}, fmt.Errorf("%w: non-netfilter kernel record", ErrIgnored)
 	}
 	if ipMatch == nil || portMatch == nil || protoMatch == nil {
-		return request.Event{}, fmt.Errorf("parse netfilter log: expected SRC, DPT, and PROTO")
+		return request.LegacyEvent{}, fmt.Errorf("parse netfilter log: expected SRC, DPT, and PROTO")
 	}
 	ip, err := netip.ParseAddr(ipMatch[1])
 	if err != nil {
-		return request.Event{}, fmt.Errorf("parse netfilter source IP %q: %w", ipMatch[1], err)
+		return request.LegacyEvent{}, fmt.Errorf("parse netfilter source IP %q: %w", ipMatch[1], err)
 	}
 	if _, err := strconv.Atoi(portMatch[1]); err != nil {
-		return request.Event{}, fmt.Errorf("parse netfilter destination port %q: %w", portMatch[1], err)
+		return request.LegacyEvent{}, fmt.Errorf("parse netfilter destination port %q: %w", portMatch[1], err)
 	}
 	timestamp, err := parseSecuritySyslogTimestamp(line, parser.location, parser.year)
 	if err != nil {
-		return request.Event{}, err
+		return request.LegacyEvent{}, err
 	}
 	proto := strings.ToLower(protoMatch[1])
-	return request.Event{Timestamp: timestamp, IP: ip, Method: "NETFILTER", Path: "/port/" + proto + "/" + portMatch[1], Protocol: proto, Status: 403, UserAgent: line}, nil
+	return request.LegacyEvent{Timestamp: timestamp, IP: ip, Method: "NETFILTER", Path: "/port/" + proto + "/" + portMatch[1], Protocol: proto, Status: 403, UserAgent: line}, nil
 }
 
 func parseSecuritySyslogTimestamp(line string, location *time.Location, year int) (time.Time, error) {

@@ -21,7 +21,7 @@ func TestV08GoldenDetectionAndActionHistory(t *testing.T) {
 	ctx := context.Background()
 	when := time.Date(2026, 12, 16, 10, 5, 6, 123456789, time.UTC)
 	ip := netip.MustParseAddr("198.51.100.50")
-	event := request.Event{
+	event := request.LegacyEvent{
 		Timestamp: when, IP: ip, Method: "GET", Path: "/search", RawQuery: "q=union%20select",
 		Protocol: "HTTP/1.1", Status: 403, UserAgent: "v08-golden-agent",
 		RawLine: `198.51.100.50 - - [16/Dec/2026:10:05:06 +0000] "GET /search?q=union%20select HTTP/1.1" 403 91 "-" "v08-golden-agent"`,

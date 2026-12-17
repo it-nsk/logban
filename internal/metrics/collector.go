@@ -43,7 +43,7 @@ func NewCollector() *Collector {
 	return &Collector{samples: make(map[sampleKey]Sample)}
 }
 
-func (collector *Collector) Add(sourceID string, event request.Event, matched bool) {
+func (collector *Collector) Add(sourceID string, event request.LegacyEvent, matched bool) {
 	collector.add(sourceID, event.Timestamp, event.ResponseBytes, event.ResponseTimeMillis, matched)
 }
 

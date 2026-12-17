@@ -726,13 +726,13 @@ func (store *Store) WriteTrafficSamples(ctx context.Context, samples []metrics.S
 	return nil
 }
 
-func (store *Store) RecordDetection(ctx context.Context, detection engine.Detection, event request.Event) error {
+func (store *Store) RecordDetection(ctx context.Context, detection engine.Detection, event request.LegacyEvent) error {
 	_, err := store.RecordDetectionID(ctx, detection, event)
 	return err
 }
 
 // RecordDetectionID persists a live detection and returns its immutable ID.
-func (store *Store) RecordDetectionID(ctx context.Context, detection engine.Detection, event request.Event) (int64, error) {
+func (store *Store) RecordDetectionID(ctx context.Context, detection engine.Detection, event request.LegacyEvent) (int64, error) {
 	groupValues, err := json.Marshal([]string{detection.GroupValue})
 	if err != nil {
 		return 0, fmt.Errorf("encode detection group values: %w", err)

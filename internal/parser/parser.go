@@ -25,7 +25,7 @@ const (
 // Parser converts one source line into one normalized HTTP request event.
 // Parser instances are compiled once during startup and reused for every line.
 type Parser interface {
-	Parse(string) (request.Event, error)
+	Parse(string) (request.LegacyEvent, error)
 }
 
 // ErrIgnored marks a valid source line which is outside a parser's event
@@ -38,7 +38,7 @@ func IsIgnored(err error) bool { return errors.Is(err, ErrIgnored) }
 
 type nginxCombinedParser struct{}
 
-func (nginxCombinedParser) Parse(line string) (request.Event, error) { return ParseNginx(line) }
+func (nginxCombinedParser) Parse(line string) (request.LegacyEvent, error) { return ParseNginx(line) }
 
 // New constructs a parser for one log source. logFormat may be the complete
 // Nginx log_format directive or its quoted format string(s).
@@ -235,10 +235,10 @@ func newCustomNginxParser(directive string) (Parser, error) {
 	return &customNginxParser{linePattern: compiled, fields: fields, fieldGroups: fieldGroups}, nil
 }
 
-func (parser *customNginxParser) Parse(line string) (request.Event, error) {
+func (parser *customNginxParser) Parse(line string) (request.LegacyEvent, error) {
 	match := parser.linePattern.FindStringSubmatch(line)
 	if match == nil {
-		return request.Event{}, fmt.Errorf("line does not match configured Nginx log_format")
+		return request.LegacyEvent{}, fmt.Errorf("line does not match configured Nginx log_format")
 	}
 	values := make(map[string]string, len(parser.fields))
 	for field, group := range parser.fieldGroups {
@@ -248,28 +248,28 @@ func (parser *customNginxParser) Parse(line string) (request.Event, error) {
 	}
 	event, err := eventFromFields(values)
 	if err != nil {
-		return request.Event{}, err
+		return request.LegacyEvent{}, err
 	}
 	if parser.requireOrigin && event.ResponseOrigin != "application" && event.ResponseOrigin != "challenge" && event.ResponseOrigin != "service" {
-		return request.Event{}, fmt.Errorf("invalid or missing response-origin variable %q", event.ResponseOrigin)
+		return request.LegacyEvent{}, fmt.Errorf("invalid or missing response-origin variable %q", event.ResponseOrigin)
 	}
 	return event, nil
 }
 
-func eventFromFields(values map[string]string) (request.Event, error) {
+func eventFromFields(values map[string]string) (request.LegacyEvent, error) {
 	address, err := netip.ParseAddr(values["ip"])
 	if err != nil {
-		return request.Event{}, fmt.Errorf("parse client IP %q: %w", values["ip"], err)
+		return request.LegacyEvent{}, fmt.Errorf("parse client IP %q: %w", values["ip"], err)
 	}
 	timestamp, err := parseNginxTimestamp(values)
 	if err != nil {
-		return request.Event{}, err
+		return request.LegacyEvent{}, err
 	}
 	method, target, protocol := values["method"], "", ""
 	if requestLine := values["request"]; requestLine != "" {
 		parts := strings.Fields(requestLine)
 		if len(parts) != 3 {
-			return request.Event{}, fmt.Errorf("parse request %q: expected method, target, and protocol", requestLine)
+			return request.LegacyEvent{}, fmt.Errorf("parse request %q: expected method, target, and protocol", requestLine)
 		}
 		method, target, protocol = parts[0], parts[1], parts[2]
 	} else {
@@ -280,11 +280,11 @@ func eventFromFields(values map[string]string) (request.Event, error) {
 	}
 	requestURL, err := url.ParseRequestURI(target)
 	if err != nil {
-		return request.Event{}, fmt.Errorf("parse request target %q: %w", target, err)
+		return request.LegacyEvent{}, fmt.Errorf("parse request target %q: %w", target, err)
 	}
 	status, err := strconv.Atoi(values["status"])
 	if err != nil || status < 100 || status > 999 {
-		return request.Event{}, fmt.Errorf("parse status %q: expected a three-digit HTTP status", values["status"])
+		return request.LegacyEvent{}, fmt.Errorf("parse status %q: expected a three-digit HTTP status", values["status"])
 	}
 	var responseBytes *int64
 	bytesField := values["body_bytes_sent"]
@@ -294,7 +294,7 @@ func eventFromFields(values map[string]string) (request.Event, error) {
 	if bytesField != "" {
 		responseBytes, err = parseOptionalBytes(bytesField)
 		if err != nil {
-			return request.Event{}, err
+			return request.LegacyEvent{}, err
 		}
 	}
 	var responseTimeMillis *int64
@@ -307,7 +307,7 @@ func eventFromFields(values map[string]string) (request.Event, error) {
 	if protocol == "" {
 		protocol = "-"
 	}
-	return request.Event{
+	return request.LegacyEvent{
 		Timestamp: timestamp, IP: address, Method: method, Path: requestURL.EscapedPath(),
 		RawQuery: requestURL.RawQuery, Query: requestURL.Query(), Protocol: protocol,
 		Status: status, ResponseBytes: responseBytes, ResponseTimeMillis: responseTimeMillis,

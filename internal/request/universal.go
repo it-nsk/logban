@@ -220,7 +220,7 @@ func (event *UniversalEvent) UnmarshalJSON(data []byte) error {
 // FromLegacy adapts a parsed 0.8 record to the source-independent 0.9 model.
 // An invalid zero-value legacy IP means that no address was supplied; a
 // present but invalid IP in a UniversalEvent is rejected by Validate.
-func FromLegacy(sourceID, parserID string, legacy Event) (UniversalEvent, error) {
+func FromLegacy(sourceID, parserID string, legacy LegacyEvent) (UniversalEvent, error) {
 	result := UniversalEvent{
 		Timestamp: legacy.Timestamp,
 		SourceID:  sourceID,
@@ -254,7 +254,7 @@ func FromLegacy(sourceID, parserID string, legacy Event) (UniversalEvent, error)
 	return result, nil
 }
 
-func legacyHTTPEvent(legacy Event) bool {
+func legacyHTTPEvent(legacy LegacyEvent) bool {
 	if legacy.FromJournal {
 		return false
 	}

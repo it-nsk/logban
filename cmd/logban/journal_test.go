@@ -45,7 +45,7 @@ func TestJournalApplicationMethod(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	event := request.Event{Path: "/app/denied", Method: "APP"}
+	event := request.LegacyEvent{Path: "/app/denied", Method: "APP"}
 	if eng.Matches(event) {
 		t.Fatal("unexpected method accepted for HTTP source")
 	}

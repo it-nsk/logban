@@ -22,7 +22,7 @@ func TestDashboardReturnsDetectionReasonAndExactRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	when := time.Now().Truncate(time.Second)
-	event := request.Event{
+	event := request.LegacyEvent{
 		Timestamp: when, IP: netip.MustParseAddr("203.0.113.10"), Method: "GET",
 		Path: "/where2buy", RawQuery: "region=1%20UNION%20SELECT%20NULL", Protocol: "HTTP/2.0",
 		Status: 200, UserAgent: "scanner", RawLine: `203.0.113.10 - - [date] "GET /where2buy?region=1%20UNION%20SELECT%20NULL HTTP/2.0" 200`,
