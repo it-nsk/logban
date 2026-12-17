@@ -78,6 +78,34 @@ func (s *Service) state() (ConfigState, error) {
 func (s *Service) handler() http.Handler {
 	mux := http.NewServeMux()
 	if s.YAML {
+		mux.HandleFunc("GET /v1/config/yaml", func(w http.ResponseWriter, r *http.Request) {
+			document, err := s.Config.ReadYAMLDocument()
+			if err != nil {
+				writeError(w, http.StatusBadRequest, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, document)
+		})
+		mux.HandleFunc("PUT /v1/config/yaml", func(w http.ResponseWriter, r *http.Request) {
+			var update configservice.YAMLDocumentUpdate
+			if err := decodeBody(w, r, &update); err != nil {
+				writeError(w, http.StatusBadRequest, err)
+				return
+			}
+			preview, err := s.Config.SaveYAMLDocument(update)
+			if err != nil {
+				status := http.StatusBadRequest
+				if errors.Is(err, configservice.ErrConflict) {
+					status = http.StatusConflict
+				}
+				writeError(w, status, err)
+				return
+			}
+			if preview.Revision != s.Status.ConfigRevision && s.ApplyConfig != nil {
+				defer s.ApplyConfig()
+			}
+			writeJSON(w, http.StatusOK, preview)
+		})
 		mux.HandleFunc("PUT /v1/config/rules/{id}", func(w http.ResponseWriter, r *http.Request) {
 			var update configservice.YAML09RuleUpdate
 			if err := decodeBody(w, r, &update); err != nil {
@@ -457,6 +485,18 @@ func (c *Client) Config(ctx context.Context) (ConfigState, error) {
 func (c *Client) ConfigPreview(ctx context.Context) (configservice.YAMLPreview, error) {
 	var result configservice.YAMLPreview
 	err := c.request(ctx, http.MethodGet, "/v1/config/preview", nil, &result)
+	return result, err
+}
+
+func (c *Client) ReadYAMLDocument(ctx context.Context) (configservice.YAMLDocument, error) {
+	var result configservice.YAMLDocument
+	err := c.request(ctx, http.MethodGet, "/v1/config/yaml", nil, &result)
+	return result, err
+}
+
+func (c *Client) SaveYAMLDocument(ctx context.Context, update configservice.YAMLDocumentUpdate) (configservice.YAMLPreview, error) {
+	var result configservice.YAMLPreview
+	err := c.request(ctx, http.MethodPut, "/v1/config/yaml", update, &result)
 	return result, err
 }
 

@@ -22,6 +22,56 @@ type YAMLPreview struct {
 	SoftBlockSites   []string            `json:"soft_block_sites"`
 }
 
+type YAMLDocument struct {
+	Revision string `json:"revision"`
+	Content  string `json:"content"`
+}
+
+type YAMLDocumentUpdate struct {
+	Revision string `json:"revision"`
+	Content  string `json:"content"`
+}
+
+func (s *Service) ReadYAMLDocument() (YAMLDocument, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	data, _, err := s.read()
+	if err != nil {
+		return YAMLDocument{}, err
+	}
+	if _, err := config.DecodeYAML09(bytes.NewReader(data)); err != nil {
+		return YAMLDocument{}, fmt.Errorf("invalid YAML 0.9 configuration: %w", err)
+	}
+	return YAMLDocument{Revision: revision(data), Content: string(data)}, nil
+}
+
+func (s *Service) SaveYAMLDocument(update YAMLDocumentUpdate) (YAMLPreview, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	lock, err := acquireYAMLConfigLock(s.Path)
+	if err != nil {
+		return YAMLPreview{}, err
+	}
+	defer releaseYAMLConfigLock(lock)
+	current, info, err := s.read()
+	if err != nil {
+		return YAMLPreview{}, err
+	}
+	if revision(current) != update.Revision {
+		return YAMLPreview{}, ErrConflict
+	}
+	if len(update.Content) == 0 || len(update.Content) > 1<<20 {
+		return YAMLPreview{}, fmt.Errorf("YAML configuration must be between 1 byte and 1 MiB")
+	}
+	if _, err := config.DecodeYAML09(bytes.NewBufferString(update.Content)); err != nil {
+		return YAMLPreview{}, fmt.Errorf("invalid YAML 0.9 configuration: %w", err)
+	}
+	if err := s.writeYAML([]byte(update.Content), info, update.Revision); err != nil {
+		return YAMLPreview{}, err
+	}
+	return previewFromYAML([]byte(update.Content))
+}
+
 type YAMLPreviewSource struct {
 	ID            string   `json:"id"`
 	Type          string   `json:"type"`

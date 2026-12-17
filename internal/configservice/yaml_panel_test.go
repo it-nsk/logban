@@ -273,6 +273,34 @@ actions:
 	t.Fatalf("updated rule source missing: %+v", updated.Rules)
 }
 
+func TestYAMLDocumentReadSaveValidatesAndChecksRevision(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(yamlEditFixture), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := &Service{Path: path}
+	doc, err := s.ReadYAMLDocument()
+	if err != nil || doc.Content != yamlEditFixture || doc.Revision == "" {
+		t.Fatalf("ReadYAMLDocument = %+v, %v", doc, err)
+	}
+	updated := strings.Replace(doc.Content, "threshold: 2", "threshold: 4", 1)
+	preview, err := s.SaveYAMLDocument(YAMLDocumentUpdate{Revision: doc.Revision, Content: updated})
+	if err != nil || preview.Revision == doc.Revision {
+		t.Fatalf("SaveYAMLDocument = %+v, %v", preview, err)
+	}
+	if _, err := s.SaveYAMLDocument(YAMLDocumentUpdate{Revision: doc.Revision, Content: updated}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale YAML revision error = %v", err)
+	}
+	invalid := strings.Replace(updated, "threshold: 4", "threshold: 0", 1)
+	if _, err := s.SaveYAMLDocument(YAMLDocumentUpdate{Revision: preview.Revision, Content: invalid}); err == nil {
+		t.Fatal("invalid YAML document was saved")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || string(after) != updated {
+		t.Fatalf("invalid document changed config: %v", err)
+	}
+}
+
 func TestSaveYAML09PanelRejectsUnsupportedMutationWithoutWriting(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(path, []byte(yamlEditFixture), 0600); err != nil {

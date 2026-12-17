@@ -273,6 +273,7 @@
         </section>
         <section id="rules" class="container-fluid p-3" hidden aria-labelledby="rules-title">
           <div class="d-flex align-items-center justify-content-end flex-wrap gap-2 mb-3">
+            <button type="button" class="btn btn-outline-secondary" id="yaml-edit" hidden><i class="bi bi-code-slash me-1" aria-hidden="true"></i>Изменить YAML</button>
             <button type="button" class="btn btn-primary" id="rule-add" hidden><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Добавить правило</button>
           </div>
           <div class="card">
@@ -589,6 +590,26 @@
           <div class="modal-footer">
             <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Отмена</button>
             <button type="submit" class="btn btn-primary" id="rule-save">Сохранить</button>
+          </div>
+        </form>
+      </div>
+    </div>
+    <div class="modal" id="yaml-modal" tabindex="-1" aria-labelledby="yaml-title" aria-hidden="true">
+      <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable modal-fullscreen-sm-down">
+        <form class="modal-content" id="yaml-form">
+          <div class="modal-header">
+            <h2 class="modal-title fs-5" id="yaml-title">Конфигурация YAML 0.9</h2>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Закрыть"></button>
+          </div>
+          <div class="modal-body">
+            <label class="form-label" for="yaml-content">Источники, события, правила и действия</label>
+            <textarea class="form-control font-monospace" id="yaml-content" rows="24" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+            <div class="form-text">Изменения проверяются по схеме YAML 0.9 перед сохранением. При конфликте версии загрузите конфигурацию заново.</div>
+            <div id="yaml-error" class="alert alert-danger mt-3 mb-0" role="alert" hidden></div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Отмена</button>
+            <button type="submit" id="yaml-save" class="btn btn-primary">Проверить и сохранить</button>
           </div>
         </form>
       </div>

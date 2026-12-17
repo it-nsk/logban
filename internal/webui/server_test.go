@@ -115,6 +115,15 @@ func (b *testBackend) Config(context.Context) (webcontrol.ConfigState, error) {
 func (b *testBackend) ConfigPreview(context.Context) (configservice.YAMLPreview, error) {
 	return configservice.YAMLPreview{Format: "yaml09", Revision: "preview-revision", Sources: []configservice.YAMLPreviewSource{}, Rules: []configservice.YAMLPreviewRule{}, Actions: []configservice.YAMLPreviewAction{}}, nil
 }
+func (b *testBackend) ReadYAMLDocument(context.Context) (configservice.YAMLDocument, error) {
+	return configservice.YAMLDocument{Revision: "yaml-revision", Content: "system: {}\n"}, nil
+}
+func (b *testBackend) SaveYAMLDocument(_ context.Context, update configservice.YAMLDocumentUpdate) (configservice.YAMLPreview, error) {
+	if update.Revision != "yaml-revision" {
+		return configservice.YAMLPreview{}, &webcontrol.RemoteError{Status: http.StatusConflict, Message: "stale YAML revision"}
+	}
+	return configservice.YAMLPreview{Format: "yaml09", Revision: "yaml-updated"}, nil
+}
 func (b *testBackend) SaveYAML09Rule(_ context.Context, ruleID string, _ configservice.YAML09RuleUpdate) (configservice.YAMLPreview, error) {
 	if ruleID == "home" {
 		return configservice.YAMLPreview{Format: "yaml09", Revision: "updated-revision"}, nil

@@ -16,6 +16,59 @@ function initRules(samples, sourceList) {
     form.dispatchEvent(new Event('submit', {cancelable: true}));
   });
   const modal = bootstrap.Modal.getOrCreateInstance(get('modal'));
+  const yamlButton = document.getElementById('yaml-edit');
+  const yamlModal = bootstrap.Modal.getOrCreateInstance(document.getElementById('yaml-modal'));
+  const yamlForm = document.getElementById('yaml-form');
+  let yamlRevision = '';
+  let yamlSaving = false;
+  async function checkYAMLAvailability() {
+    yamlButton.hidden = true;
+    if (!editable) return;
+    try {
+      await requestAPI('config/yaml');
+      yamlButton.hidden = false;
+    } catch { /* JSON 0.8 configurations do not expose the YAML editor. */ }
+  }
+  yamlButton.addEventListener('click', async () => {
+    yamlButton.disabled = true;
+    try {
+      const yamlDoc = await requestAPI('config/yaml');
+      yamlRevision = yamlDoc.revision;
+      document.getElementById('yaml-content').value = yamlDoc.content;
+      document.getElementById('yaml-error').hidden = true;
+      yamlModal.show();
+    } catch (error) {
+      document.getElementById('status').textContent = error.message;
+    } finally { yamlButton.disabled = false; }
+  });
+  yamlForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (yamlSaving) return;
+    yamlSaving = true;
+    const save = document.getElementById('yaml-save');
+    const feedback = document.getElementById('yaml-error');
+    save.disabled = true;
+    feedback.hidden = true;
+    try {
+      const preview = await requestAPI('config/yaml', 'PUT', {
+        revision: yamlRevision,
+        content: document.getElementById('yaml-content').value
+      });
+      configState = await requestAPI('config');
+      yamlRevision = preview.revision;
+      document.dispatchEvent(new Event('logban-config'));
+      void showConfigApplyStatus(configState);
+      yamlModal.hide();
+      document.getElementById('status').textContent = 'YAML 0.9 сохранён и проверен. Источники: ' + preview.sources.length + ', правила: ' + preview.rules.length + ', действия: ' + preview.actions.length + '.';
+    } catch (error) {
+      feedback.textContent = error.status === 409 ? 'Конфигурация изменилась в другом окне. Закройте редактор и загрузите актуальный YAML.' : error.message;
+      feedback.hidden = false;
+    } finally {
+      yamlSaving = false;
+      save.disabled = false;
+    }
+  });
+  checkYAMLAvailability();
   const pager = createTablePager(get, render);
   const defaults = {
     id: '', enabled: true, source: '', path: '^/', query: '', statuses: '',
@@ -649,6 +702,7 @@ function initRules(samples, sourceList) {
   document.addEventListener('logban-session', event => {
     editable = event.detail.role === 'admin';
     render();
+    checkYAMLAvailability();
   });
   document.addEventListener('logban-actions', () => {
     updateActionOptions(get('action').value);
