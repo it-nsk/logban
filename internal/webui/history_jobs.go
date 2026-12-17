@@ -696,7 +696,7 @@ func (m *historyJobs) runYAML(ctx context.Context, id string, request HistoryJob
 	var result history.ImportResult
 	if err == nil {
 		lastProgressSave := time.Time{}
-		result, err = history.ImportEvent(ctx, history.EventImportOptions{YAMLConfig: cfg, ImportOptions: history.ImportOptions{
+		result, err = history.Import(ctx, history.ImportOptions{YAMLConfig: cfg, LegacyImportOptions: history.LegacyImportOptions{
 			SourceID: request.SourceID, Directory: request.Directory, OutputPath: output, AllowedRoots: m.archiveRoots(request.Directory),
 			NameRegex: request.NameRegex, Order: request.Order, Location: location, SyslogYear: request.SyslogYear,
 			MaxFiles: 1000, MaxInputBytes: 100 << 30, MaxExpandedBytes: 200 << 30, MaxLineBytes: 1 << 20,
@@ -856,7 +856,7 @@ func (m *historyJobs) run(ctx context.Context, id string, configuration []config
 				maxSortBytes, preflightBytes = 800<<30, preview.EstimatedBytes
 			}
 			lastProgressSave := time.Time{}
-			result, err = history.Import(ctx, history.ImportOptions{CurrentSnapshotPath: snapshotPath, CountMalformedOnly: snapshotPath != "", Config: cfg, SourceID: request.SourceID, Directory: request.Directory, AllowedRoots: m.archiveRoots(request.Directory), NameRegex: request.NameRegex, OutputPath: output, Order: request.Order, Location: location, SyslogYear: request.SyslogYear, MaxFiles: 1000, MaxInputBytes: 100 << 30, MaxExpandedBytes: 200 << 30, MaxLineBytes: 1 << 20, SortMemoryBytes: 64 << 20, MaxSortBytes: maxSortBytes, PreflightBytes: preflightBytes, TempDirectory: m.workDir, AllowMalformed: request.AllowMalformed, From: from, To: to, ComparisonRule: request.ComparisonRule, ParentImportID: request.ParentImportID, Progress: func(progress history.ImportProgress) {
+			result, err = history.ImportLegacy(ctx, history.LegacyImportOptions{CurrentSnapshotPath: snapshotPath, CountMalformedOnly: snapshotPath != "", Config: cfg, SourceID: request.SourceID, Directory: request.Directory, AllowedRoots: m.archiveRoots(request.Directory), NameRegex: request.NameRegex, OutputPath: output, Order: request.Order, Location: location, SyslogYear: request.SyslogYear, MaxFiles: 1000, MaxInputBytes: 100 << 30, MaxExpandedBytes: 200 << 30, MaxLineBytes: 1 << 20, SortMemoryBytes: 64 << 20, MaxSortBytes: maxSortBytes, PreflightBytes: preflightBytes, TempDirectory: m.workDir, AllowMalformed: request.AllowMalformed, From: from, To: to, ComparisonRule: request.ComparisonRule, ParentImportID: request.ParentImportID, Progress: func(progress history.ImportProgress) {
 				m.mu.Lock()
 				if current := m.jobs[id]; current != nil {
 					progress.TotalLines = preview.Lines

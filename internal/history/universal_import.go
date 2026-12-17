@@ -26,11 +26,11 @@ import (
 	"github.com/it-nsk/logban/internal/storage"
 )
 
-// EventImportOptions configures an isolated history replay using the YAML
+// ImportOptions configures an isolated history replay using the YAML
 // 0.9 event and rule model. The embedded options carry archive/resource bounds;
 // their legacy Config field is ignored.
-type EventImportOptions struct {
-	ImportOptions
+type ImportOptions struct {
+	LegacyImportOptions
 	YAMLConfig config.Config
 }
 
@@ -83,9 +83,9 @@ func (items *universalMergeHeap) Pop() any {
 // ImportEvent runs YAML 0.9 replay into a new isolated SQLite result.
 // It shares discovery, limits, and atomic publication rules with Import while
 // keeping Event payloads in a JSON codec for the external sort.
-func ImportEvent(ctx context.Context, options EventImportOptions) (ImportResult, error) {
-	base := options.ImportOptions
-	if err := validateEventImportOptions(base, options.YAMLConfig.System.Database); err != nil {
+func Import(ctx context.Context, options ImportOptions) (ImportResult, error) {
+	base := options.LegacyImportOptions
+	if err := validateImportOptions(base, options.YAMLConfig.System.Database); err != nil {
 		return ImportResult{}, err
 	}
 	source, ok := options.YAMLConfig.Sources[base.SourceID]
@@ -250,7 +250,7 @@ func ImportEvent(ctx context.Context, options EventImportOptions) (ImportResult,
 	return finishEventImport(ctx, base, ruleEngine, result, chunks, manifestDocument, analysisConfigID)
 }
 
-func validateEventImportOptions(options ImportOptions, configuredDatabase string) error {
+func validateImportOptions(options LegacyImportOptions, configuredDatabase string) error {
 	if options.SourceID == "" {
 		return fmt.Errorf("source ID must not be empty")
 	}
@@ -303,7 +303,7 @@ func universalRuleJSON(rule config.YAMLRule) string {
 	return string(data)
 }
 
-func buildEventSortChunks(ctx context.Context, files []candidate, logParser *parser.YAMLSourceParser, sourceParsers map[string]*parser.YAMLSourceParser, strictParsing bool, preview PreviewOptions, options ImportOptions, directory string, result *ImportResult) ([]string, []manifestFile, error) {
+func buildEventSortChunks(ctx context.Context, files []candidate, logParser *parser.YAMLSourceParser, sourceParsers map[string]*parser.YAMLSourceParser, strictParsing bool, preview PreviewOptions, options LegacyImportOptions, directory string, result *ImportResult) ([]string, []manifestFile, error) {
 	var records []universalSortRecord
 	var memoryBytes, diskBytes int64
 	var chunks []string
@@ -584,7 +584,7 @@ func mergeEventChunks(ctx context.Context, paths []string, consume func(universa
 	return nil
 }
 
-func finishEventImport(ctx context.Context, options ImportOptions, ruleEngine *engine.Engine, result ImportResult, chunks []string, manifestDocument []byte, analysisConfigID string) (ImportResult, error) {
+func finishEventImport(ctx context.Context, options LegacyImportOptions, ruleEngine *engine.Engine, result ImportResult, chunks []string, manifestDocument []byte, analysisConfigID string) (ImportResult, error) {
 	stagingPath, err := newStagingPath(options.OutputPath)
 	if err != nil {
 		return ImportResult{}, err

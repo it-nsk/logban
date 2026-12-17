@@ -217,7 +217,7 @@ func historyRunEvent(
 	sort.Strings(ruleIDs)
 	fmt.Fprintf(out, "Historical analysis: source=%s files=%s/%s rules=%s target=%s\n", sourceID, directory, nameRegex, strings.Join(ruleIDs, ","), cfg.System.Database)
 	fmt.Fprintln(out, "Enforcement is disabled: no real blocks, soft-block decisions, or notifications will be created.")
-	options := history.ImportOptions{
+	options := history.LegacyImportOptions{
 		SourceID: sourceID, Directory: directory, NameRegex: nameRegex, OutputPath: resultPath,
 		Order: order, Location: location, SyslogYear: syslogYear, MaxFiles: maxFiles,
 		MaxInputBytes: maxInputBytes, MaxExpandedBytes: maxExpandedBytes, MaxLineBytes: maxLineBytes,
@@ -231,7 +231,7 @@ func historyRunEvent(
 			}
 		},
 	}
-	result, err := history.ImportEvent(ctx, history.EventImportOptions{ImportOptions: options, YAMLConfig: cfg})
+	result, err := history.Import(ctx, history.ImportOptions{LegacyImportOptions: options, YAMLConfig: cfg})
 	if err != nil {
 		return err
 	}
@@ -965,7 +965,7 @@ func historyImportCommand(ctx context.Context, args []string, out io.Writer) err
 		}
 	}
 	fmt.Fprintf(out, "Historical import started: source=%s output=%s; actions and live database are disabled.\n", sourceID, outputPath)
-	importOptions := history.ImportOptions{
+	importOptions := history.LegacyImportOptions{
 		Config: cfg, SourceID: sourceID, Directory: directory, NameRegex: nameRegex, OutputPath: outputPath,
 		Order: order, Location: location, SyslogYear: syslogYear, MaxFiles: maxFiles,
 		MaxInputBytes: maxInputBytes, MaxExpandedBytes: maxExpandedBytes, MaxLineBytes: maxLineBytes,
@@ -980,7 +980,7 @@ func historyImportCommand(ctx context.Context, args []string, out io.Writer) err
 			}
 		},
 	}
-	result, err := history.ImportEvent(ctx, history.EventImportOptions{ImportOptions: importOptions, YAMLConfig: *yamlConfig})
+	result, err := history.Import(ctx, history.ImportOptions{LegacyImportOptions: importOptions, YAMLConfig: *yamlConfig})
 	if err != nil {
 		return err
 	}

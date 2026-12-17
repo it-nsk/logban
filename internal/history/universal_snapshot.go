@@ -182,7 +182,7 @@ func ReplayEventSnapshot(ctx context.Context, options EventSnapshotOptions) (res
 		return result, fmt.Errorf("create snapshot sort directory: %w", err)
 	}
 	defer os.RemoveAll(sortDir)
-	base := ImportOptions{Location: options.Location, SyslogYear: options.SyslogYear, SortMemoryBytes: options.SortMemoryBytes, MaxSortBytes: options.MaxSortBytes}
+	base := LegacyImportOptions{Location: options.Location, SyslogYear: options.SyslogYear, SortMemoryBytes: options.SortMemoryBytes, MaxSortBytes: options.MaxSortBytes}
 	preview := PreviewOptions{MaxLineBytes: options.MaxLineBytes, MaxExpandedBytes: options.MaxExpandedBytes}
 	counts := ImportResult{Files: int64(len(files))}
 	chunks, manifests, err := buildEventSortChunks(ctx, files, nil, parsers, true, preview, base, sortDir, &counts)

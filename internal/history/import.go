@@ -31,7 +31,7 @@ import (
 
 const importAlgorithmVersion = "history-import-v4-response-time-published"
 
-type ImportOptions struct {
+type LegacyImportOptions struct {
 	Config              config.LegacyConfig
 	SourceID            string
 	Directory           string
@@ -174,8 +174,8 @@ type sortRecord struct {
 	LineNumber         int64
 }
 
-func Import(ctx context.Context, options ImportOptions) (ImportResult, error) {
-	if err := validateImportOptions(options); err != nil {
+func ImportLegacy(ctx context.Context, options LegacyImportOptions) (ImportResult, error) {
+	if err := validateLegacyImportOptions(options); err != nil {
 		return ImportResult{}, err
 	}
 	source, rules, err := importSourceAndRules(options.Config, options.SourceID)
@@ -415,7 +415,7 @@ func Import(ctx context.Context, options ImportOptions) (ImportResult, error) {
 	return result, nil
 }
 
-func validateImportOptions(options ImportOptions) error {
+func validateLegacyImportOptions(options LegacyImportOptions) error {
 	if options.SourceID == "" {
 		return fmt.Errorf("source ID must not be empty")
 	}
@@ -536,7 +536,7 @@ func importSourceAndRules(cfg config.LegacyConfig, sourceID string) (config.LogS
 	return source, rules, nil
 }
 
-func buildSortChunks(ctx context.Context, files []candidate, logParser parser.Parser, preview PreviewOptions, options ImportOptions, directory string, result *ImportResult) ([]string, []manifestFile, error) {
+func buildSortChunks(ctx context.Context, files []candidate, logParser parser.Parser, preview PreviewOptions, options LegacyImportOptions, directory string, result *ImportResult) ([]string, []manifestFile, error) {
 	var records []sortRecord
 	var memoryBytes, diskBytes int64
 	var chunks []string

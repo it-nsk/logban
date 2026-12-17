@@ -26,7 +26,7 @@ func TestOneLineResponseTimePublishedToDashboard(t *testing.T) {
 		t.Fatal(err)
 	}
 	resultPath := filepath.Join(root, "result.sqlite")
-	result, err := Import(context.Background(), importTestOptions(logs, resultPath))
+	result, err := ImportLegacy(context.Background(), importTestOptions(logs, resultPath))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestImportPreflightAndWorkDirectoryFailureLeaveNoOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	options.TempDirectory = workFile
-	_, err := Import(context.Background(), options)
+	_, err := ImportLegacy(context.Background(), options)
 	if err == nil {
 		t.Fatal("expected work directory failure")
 	}
@@ -139,7 +139,7 @@ func TestImportGloballySortsAndAtomicallyPublishesIsolatedDatabase(t *testing.T)
 		t.Fatal(err)
 	}
 	output := filepath.Join(root, "history.sqlite")
-	result, err := Import(context.Background(), importTestOptions(logs, output))
+	result, err := ImportLegacy(context.Background(), importTestOptions(logs, output))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestImportGloballySortsAndAtomicallyPublishesIsolatedDatabase(t *testing.T)
 	assertSQLCount(t, db, "SELECT COUNT(*) FROM history_traffic_samples", 1)
 	assertSQLCount(t, db, "SELECT COUNT(*) FROM history_coverage", 1)
 	assertSQLCount(t, db, "SELECT COUNT(*) FROM active_blocks", 0)
-	if _, err := Import(context.Background(), importTestOptions(logs, output)); err == nil {
+	if _, err := ImportLegacy(context.Background(), importTestOptions(logs, output)); err == nil {
 		t.Fatal("second import overwrote an existing published database")
 	}
 }
@@ -177,7 +177,7 @@ func TestImportMalformedInputLeavesNoPublishedDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	output := filepath.Join(root, "history.sqlite")
-	if _, err := Import(context.Background(), importTestOptions(logs, output)); err == nil {
+	if _, err := ImportLegacy(context.Background(), importTestOptions(logs, output)); err == nil {
 		t.Fatal("malformed input was imported without explicit allowance")
 	}
 	if _, err := os.Stat(output); !os.IsNotExist(err) {
@@ -203,7 +203,7 @@ func TestImportPeriodWarmsRulesAndPublishesOnlyHalfOpenRange(t *testing.T) {
 	options := importTestOptions(logs, output)
 	options.From = base.Add(10 * time.Second)
 	options.To = base.Add(20 * time.Second)
-	result, err := Import(context.Background(), options)
+	result, err := ImportLegacy(context.Background(), options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func TestImportPeriodReportsIncompleteWarmup(t *testing.T) {
 	options := importTestOptions(logs, filepath.Join(root, "period.sqlite"))
 	options.From = base.Add(10 * time.Second)
 	options.To = base.Add(20 * time.Second)
-	result, err := Import(context.Background(), options)
+	result, err := ImportLegacy(context.Background(), options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,17 +275,17 @@ func TestImportPeriodReportsIncompleteWarmup(t *testing.T) {
 func TestImportPeriodRequiresBothOrderedBounds(t *testing.T) {
 	options := importTestOptions(t.TempDir(), filepath.Join(t.TempDir(), "history.sqlite"))
 	options.From = time.Now()
-	if _, err := Import(context.Background(), options); err == nil {
+	if _, err := ImportLegacy(context.Background(), options); err == nil {
 		t.Fatal("period with only from was accepted")
 	}
 	options.To = options.From
-	if _, err := Import(context.Background(), options); err == nil {
+	if _, err := ImportLegacy(context.Background(), options); err == nil {
 		t.Fatal("empty period was accepted")
 	}
 }
 
-func importTestOptions(directory, output string) ImportOptions {
-	return ImportOptions{
+func importTestOptions(directory, output string) LegacyImportOptions {
+	return LegacyImportOptions{
 		Config: config.LegacyConfig{
 			LogSources: []config.LogSourceConfig{{ID: "web", Path: "/unused/live.log", Format: config.LogFormatNginxCombined}},
 			Engine: config.EngineConfig{Rules: []config.RuleConfig{{

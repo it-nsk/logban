@@ -30,7 +30,7 @@ func TestCatalogPublishesAdjacentCoverageAndRejectsOverlap(t *testing.T) {
 		options := importTestOptions(logs, output)
 		options.From = from
 		options.To = to
-		if _, err := Import(context.Background(), options); err != nil {
+		if _, err := ImportLegacy(context.Background(), options); err != nil {
 			t.Fatal(err)
 		}
 		return output
@@ -106,7 +106,7 @@ func TestCatalogRestrictsDatabasePermissions(t *testing.T) {
 	result := filepath.Join(root, "result.sqlite")
 	options := importTestOptions(logs, result)
 	options.From, options.To = base.Add(10*time.Second), base.Add(25*time.Second)
-	if _, err := Import(context.Background(), options); err != nil {
+	if _, err := ImportLegacy(context.Background(), options); err != nil {
 		t.Fatal(err)
 	}
 	catalog := filepath.Join(root, "catalog.sqlite")
@@ -134,7 +134,7 @@ func TestInferredRangePublishesWithWarmupWarning(t *testing.T) {
 		t.Fatal(err)
 	}
 	output := filepath.Join(root, "result.sqlite")
-	result, err := Import(context.Background(), importTestOptions(logs, output))
+	result, err := ImportLegacy(context.Background(), importTestOptions(logs, output))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func TestComparisonResultCannotPublish(t *testing.T) {
 	output := filepath.Join(root, "comparison.sqlite")
 	options := importTestOptions(logs, output)
 	options.ComparisonRule, options.ParentImportID = "login", "parent-import"
-	result, err := Import(context.Background(), options)
+	result, err := ImportLegacy(context.Background(), options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +233,7 @@ func TestPublishToDatabaseAppendsOnceAndRequiresExactConfirmation(t *testing.T) 
 	isolated := filepath.Join(root, "isolated.sqlite")
 	options := importTestOptions(logs, isolated)
 	options.From, options.To = base.Add(10*time.Second), base.Add(25*time.Second)
-	imported, err := Import(context.Background(), options)
+	imported, err := ImportLegacy(context.Background(), options)
 	if err != nil {
 		t.Fatal(err)
 	}

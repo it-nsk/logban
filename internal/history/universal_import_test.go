@@ -47,8 +47,8 @@ func universalTestConfig(t *testing.T, fields map[string]request.FieldType, with
 	}
 }
 
-func universalTestOptions(directory, output string, cfg config.Config) EventImportOptions {
-	return EventImportOptions{YAMLConfig: cfg, ImportOptions: ImportOptions{
+func universalTestOptions(directory, output string, cfg config.Config) ImportOptions {
+	return ImportOptions{YAMLConfig: cfg, LegacyImportOptions: LegacyImportOptions{
 		SourceID: "auth", Directory: directory, NameRegex: `^access\.log(?:\.[0-9]+)?$`, OutputPath: output,
 		Order: OrderNatural, Location: time.UTC, MaxFiles: 10, MaxInputBytes: 1 << 20,
 		MaxExpandedBytes: 1 << 20, MaxLineBytes: 64 << 10, SortMemoryBytes: 1,
@@ -70,7 +70,7 @@ func TestImportEventForcedSpillSortsAndPersistsHTTPDetection(t *testing.T) {
 	}
 	cfg := universalTestConfig(t, map[string]request.FieldType{"path": request.FieldString, "bytes": request.FieldInt, "response_time_ms": request.FieldInt}, true, "path", "/login", "challenge")
 	options := universalTestOptions(logs, filepath.Join(root, "result.sqlite"), cfg)
-	result, err := ImportEvent(context.Background(), options)
+	result, err := Import(context.Background(), options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,8 +125,8 @@ func TestImportEventIncludesBoundedCurrentLogSnapshot(t *testing.T) {
 	cfg.Sources["auth"] = source
 	options := universalTestOptions(logs, filepath.Join(root, "result.sqlite"), cfg)
 	options.NameRegex = `^access\.log\.[0-9]+$`
-	options.ImportOptions.CurrentSnapshotPath = active
-	result, err := ImportEvent(context.Background(), options)
+	options.LegacyImportOptions.CurrentSnapshotPath = active
+	result, err := Import(context.Background(), options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestImportEventSecurityFieldsNoHTTPMetricsAndProvenance(t *testing.T) {
 	}
 	cfg := universalTestConfig(t, map[string]request.FieldType{"path": request.FieldString, "user": request.FieldString}, true, "user", "root", "void")
 	options := universalTestOptions(logs, filepath.Join(root, "result.sqlite"), cfg)
-	result, err := ImportEvent(context.Background(), options)
+	result, err := Import(context.Background(), options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +200,7 @@ func TestImportEventFanoutProcessesEventsAndCountsOneSourceLine(t *testing.T) {
 	copyRule := ruleA
 	cfg.Rules = map[string]config.YAMLRule{"detect_a": ruleA, "detect_b": {Event: "auth.event_b", Conditions: copyRule.Conditions, Window: copyRule.Window, Threshold: copyRule.Threshold, GroupBy: copyRule.GroupBy, Action: copyRule.Action}}
 	options := universalTestOptions(logs, filepath.Join(root, "result.sqlite"), cfg)
-	result, err := ImportEvent(context.Background(), options)
+	result, err := Import(context.Background(), options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +230,7 @@ func TestImportEventNoIPMalformedNoMatchAndRepeatIdentity(t *testing.T) {
 	}
 	cfg := universalTestConfig(t, map[string]request.FieldType{"path": request.FieldString}, false, "path", "/login", "challenge")
 	firstOptions := universalTestOptions(logs, filepath.Join(root, "first.sqlite"), cfg)
-	first, err := ImportEvent(context.Background(), firstOptions)
+	first, err := Import(context.Background(), firstOptions)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +245,7 @@ func TestImportEventNoIPMalformedNoMatchAndRepeatIdentity(t *testing.T) {
 	assertSQLCount(t, db, "SELECT SUM(matched_requests) FROM traffic_samples", 2)
 	db.Close()
 	secondOptions := universalTestOptions(logs, filepath.Join(root, "second.sqlite"), cfg)
-	second, err := ImportEvent(context.Background(), secondOptions)
+	second, err := Import(context.Background(), secondOptions)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +261,7 @@ func TestImportEventNoIPMalformedNoMatchAndRepeatIdentity(t *testing.T) {
 	changedSource.Events["access"] = changedEvent
 	changedConfig.Sources["auth"] = changedSource
 	changedOptions := universalTestOptions(logs, filepath.Join(root, "changed.sqlite"), changedConfig)
-	changed, err := ImportEvent(context.Background(), changedOptions)
+	changed, err := Import(context.Background(), changedOptions)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,11 +284,11 @@ func TestImportEventNoIPMalformedNoMatchAndRepeatIdentity(t *testing.T) {
 	if readAnalysisID(firstOptions.OutputPath) == readAnalysisID(changedOptions.OutputPath) {
 		t.Fatal("parser definition change did not change analysis config ID")
 	}
-	if _, err := ImportEvent(context.Background(), firstOptions); err == nil {
+	if _, err := Import(context.Background(), firstOptions); err == nil {
 		t.Fatal("existing output path was overwritten")
 	}
 	collision := universalTestOptions(logs, cfg.System.Database, cfg)
-	if _, err := ImportEvent(context.Background(), collision); err == nil || !strings.Contains(err.Error(), "configured live database") {
+	if _, err := Import(context.Background(), collision); err == nil || !strings.Contains(err.Error(), "configured live database") {
 		t.Fatalf("configured database collision error = %v", err)
 	}
 }
@@ -311,7 +311,7 @@ func TestImportEventPeriodWarmupAndHalfOpenRange(t *testing.T) {
 	options := universalTestOptions(logs, filepath.Join(root, "period.sqlite"), cfg)
 	options.From = base.Add(10 * time.Second)
 	options.To = base.Add(20 * time.Second)
-	result, err := ImportEvent(context.Background(), options)
+	result, err := Import(context.Background(), options)
 	if err != nil {
 		t.Fatal(err)
 	}
