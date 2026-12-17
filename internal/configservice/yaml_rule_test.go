@@ -54,13 +54,13 @@ rules:
     action: firewall
 `
 
-func TestSaveYAML09RulePatchesOnlySelectedASTAndPreservesFalseComments(t *testing.T) {
+func TestSaveYAMLRulePatchesOnlySelectedASTAndPreservesFalseComments(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(path, []byte(yamlEditFixture), 0640); err != nil {
 		t.Fatal(err)
 	}
 	s := &Service{Path: path}
-	preview, err := s.PreviewYAML09()
+	preview, err := s.PreviewYAML()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,10 +69,10 @@ func TestSaveYAML09RulePatchesOnlySelectedASTAndPreservesFalseComments(t *testin
 		t.Fatal(err)
 	}
 	threshold := 4
-	conditions := []config.YAML09Condition{{Field: "flag", Operator: "equals", Value: false}}
-	updated, err := s.SaveYAML09Rule("home", YAML09RuleUpdate{
+	conditions := []config.YAMLCondition{{Field: "flag", Operator: "equals", Value: false}}
+	updated, err := s.SaveYAMLRule("home", YAMLRuleUpdate{
 		Revision: preview.Revision,
-		Patch:    YAML09RulePatch{Threshold: &threshold, Conditions: &conditions},
+		Patch:    YAMLRulePatch{Threshold: &threshold, Conditions: &conditions},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -103,31 +103,31 @@ func TestSaveYAML09RulePatchesOnlySelectedASTAndPreservesFalseComments(t *testin
 	if !strings.Contains(string(before), "# preserve root comment") {
 		t.Fatal("test fixture comment missing")
 	}
-	if _, err := s.SaveYAML09Rule("home", YAML09RuleUpdate{Revision: preview.Revision, Patch: YAML09RulePatch{Threshold: &threshold}}); !errors.Is(err, ErrConflict) {
+	if _, err := s.SaveYAMLRule("home", YAMLRuleUpdate{Revision: preview.Revision, Patch: YAMLRulePatch{Threshold: &threshold}}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale revision error = %v", err)
 	}
 }
 
-func TestSaveYAML09RuleInvalidPatchDoesNotChangeFile(t *testing.T) {
+func TestSaveYAMLRuleInvalidPatchDoesNotChangeFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(path, []byte(yamlEditFixture), 0600); err != nil {
 		t.Fatal(err)
 	}
 	s := &Service{Path: path}
-	preview, err := s.PreviewYAML09()
+	preview, err := s.PreviewYAML()
 	if err != nil {
 		t.Fatal(err)
 	}
 	before, _ := os.ReadFile(path)
 	invalid := 0
-	if _, err := s.SaveYAML09Rule("home", YAML09RuleUpdate{Revision: preview.Revision, Patch: YAML09RulePatch{Threshold: &invalid}}); err == nil {
+	if _, err := s.SaveYAMLRule("home", YAMLRuleUpdate{Revision: preview.Revision, Patch: YAMLRulePatch{Threshold: &invalid}}); err == nil {
 		t.Fatal("invalid threshold accepted")
 	}
 	after, _ := os.ReadFile(path)
 	if !bytes.Equal(before, after) {
 		t.Fatal("invalid update changed source config")
 	}
-	if _, err := s.SaveYAML09Rule("missing", YAML09RuleUpdate{Revision: preview.Revision, Patch: YAML09RulePatch{Threshold: ptr(3)}}); err == nil {
+	if _, err := s.SaveYAMLRule("missing", YAMLRuleUpdate{Revision: preview.Revision, Patch: YAMLRulePatch{Threshold: ptr(3)}}); err == nil {
 		t.Fatal("unknown rule accepted")
 	}
 }

@@ -47,49 +47,49 @@ func (collector *Collector) Add(sourceID string, event request.LegacyEvent, matc
 	collector.add(sourceID, event.Timestamp, event.ResponseBytes, event.ResponseTimeMillis, matched)
 }
 
-// AddUniversal records one parsed Event. Every event contributes to
+// AddEvent records one parsed Event. Every event contributes to
 // parsed-event totals across HTTP and security sources; only present integer `bytes` and `response_time_ms` fields
 // contribute HTTP aggregates. Response time is already integer milliseconds;
 // floating-point seconds are intentionally not inferred or converted here.
-func (collector *Collector) AddUniversal(event request.Event, matched bool) error {
+func (collector *Collector) AddEvent(event request.Event, matched bool) error {
 	if err := event.Validate(); err != nil {
 		return err
 	}
-	line, err := ResolveUniversalLineMetrics([]request.Event{event})
+	line, err := ResolveEventLineMetrics([]request.Event{event})
 	if err != nil {
 		return err
 	}
-	collector.AddUniversalLineMetrics(line, matched)
+	collector.AddEventLineMetrics(line, matched)
 	return nil
 }
 
-// UniversalLineMetrics is the source-line projection used when a single input
+// EventLineMetrics is the source-line projection used when a single input
 // line fans out into several parsed events. Timestamp is the earliest event
 // time; equal times use the lexicographically smallest parser ID.
-type UniversalLineMetrics struct {
+type EventLineMetrics struct {
 	SourceID           string
 	Timestamp          time.Time
 	ResponseBytes      *int64
 	ResponseTimeMillis *int64
 }
 
-// ResolveUniversalLineMetrics combines event-level fields into one source-line
+// ResolveEventLineMetrics combines event-level fields into one source-line
 // contribution. Equal duplicate values count once; conflicting values are
 // omitted from that aggregate field.
-func ResolveUniversalLineMetrics(events []request.Event) (UniversalLineMetrics, error) {
+func ResolveEventLineMetrics(events []request.Event) (EventLineMetrics, error) {
 	if len(events) == 0 {
-		return UniversalLineMetrics{}, fmt.Errorf("source line requires at least one valid event")
+		return EventLineMetrics{}, fmt.Errorf("source line requires at least one valid event")
 	}
-	line := UniversalLineMetrics{SourceID: events[0].SourceID, Timestamp: events[0].Timestamp}
+	line := EventLineMetrics{SourceID: events[0].SourceID, Timestamp: events[0].Timestamp}
 	earliestParserID := events[0].ParserID
 	var bytesValue, responseTimeValue int64
 	var hasBytes, bytesConflict, hasResponseTime, responseTimeConflict bool
 	for _, event := range events {
 		if err := event.Validate(); err != nil {
-			return UniversalLineMetrics{}, err
+			return EventLineMetrics{}, err
 		}
 		if event.SourceID != line.SourceID {
-			return UniversalLineMetrics{}, fmt.Errorf("source line contains events from different sources")
+			return EventLineMetrics{}, fmt.Errorf("source line contains events from different sources")
 		}
 		if event.Timestamp.Before(line.Timestamp) || (event.Timestamp.Equal(line.Timestamp) && event.ParserID < earliestParserID) {
 			line.Timestamp = event.Timestamp
@@ -97,7 +97,7 @@ func ResolveUniversalLineMetrics(events []request.Event) (UniversalLineMetrics, 
 		}
 		if field, exists := event.Fields["bytes"]; exists {
 			if field.Type != request.FieldInt {
-				return UniversalLineMetrics{}, fmt.Errorf("metrics field bytes must be int")
+				return EventLineMetrics{}, fmt.Errorf("metrics field bytes must be int")
 			}
 			value := field.Value.(int64)
 			if hasBytes && bytesValue != value {
@@ -107,7 +107,7 @@ func ResolveUniversalLineMetrics(events []request.Event) (UniversalLineMetrics, 
 		}
 		if field, exists := event.Fields["response_time_ms"]; exists {
 			if field.Type != request.FieldInt {
-				return UniversalLineMetrics{}, fmt.Errorf("metrics field response_time_ms must be int milliseconds")
+				return EventLineMetrics{}, fmt.Errorf("metrics field response_time_ms must be int milliseconds")
 			}
 			value := field.Value.(int64)
 			if hasResponseTime && responseTimeValue != value {
@@ -125,19 +125,19 @@ func ResolveUniversalLineMetrics(events []request.Event) (UniversalLineMetrics, 
 	return line, nil
 }
 
-// AddUniversalLine records one request row regardless of parser fan-out.
-func (collector *Collector) AddUniversalLine(events []request.Event, matched bool) error {
-	line, err := ResolveUniversalLineMetrics(events)
+// AddEventLine records one request row regardless of parser fan-out.
+func (collector *Collector) AddEventLine(events []request.Event, matched bool) error {
+	line, err := ResolveEventLineMetrics(events)
 	if err != nil {
 		return err
 	}
-	collector.AddUniversalLineMetrics(line, matched)
+	collector.AddEventLineMetrics(line, matched)
 	return nil
 }
 
-// AddUniversalLineMetrics adds a pre-resolved line contribution. History uses
+// AddEventLineMetrics adds a pre-resolved line contribution. History uses
 // this when sibling events are separated by global event-time sorting.
-func (collector *Collector) AddUniversalLineMetrics(line UniversalLineMetrics, matched bool) {
+func (collector *Collector) AddEventLineMetrics(line EventLineMetrics, matched bool) {
 	collector.add(line.SourceID, line.Timestamp, line.ResponseBytes, line.ResponseTimeMillis, matched)
 }
 

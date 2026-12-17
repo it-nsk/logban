@@ -80,7 +80,7 @@ func TestYAMLConfigAndDashboardThroughAuthenticatedUI(t *testing.T) {
 	if stale.Code != 409 {
 		t.Fatalf("stale save status=%d body=%s", stale.Code, stale.Body.String())
 	}
-	reread, err := (&configservice.Service{Path: cfgPath}).ReadYAML09()
+	reread, err := (&configservice.Service{Path: cfgPath}).ReadYAML()
 	if err != nil {
 		t.Fatal(err)
 	}

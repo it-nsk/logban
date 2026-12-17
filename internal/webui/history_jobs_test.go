@@ -44,12 +44,12 @@ func TestAutomaticYAMLHistoryReplaysArchivesAndBoundedCurrentLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := config.Config{
-		System: config.YAML09System{Database: filepath.Join(root, "live.sqlite"), Whitelist: []string{}},
-		Sources: map[string]config.YAML09Source{"web": {Type: "file", Path: active, Events: map[string]config.YAML09Event{
-			"access": {Match: `^(?P<timestamp>\S+) (?P<ip>\S+) (?P<path>\S+)$`, Parse: config.YAML09Parse{Timestamp: config.YAML09Timestamp{Type: "datetime", Format: time.RFC3339}, IP: "ip", Fields: map[string]requestmodel.FieldType{"path": requestmodel.FieldString}}},
+		System: config.YAMLSystem{Database: filepath.Join(root, "live.sqlite"), Whitelist: []string{}},
+		Sources: map[string]config.YAMLSource{"web": {Type: "file", Path: active, Events: map[string]config.YAMLEvent{
+			"access": {Match: `^(?P<timestamp>\S+) (?P<ip>\S+) (?P<path>\S+)$`, Parse: config.YAMLParse{Timestamp: config.YAMLTimestamp{Type: "datetime", Format: time.RFC3339}, IP: "ip", Fields: map[string]requestmodel.FieldType{"path": requestmodel.FieldString}}},
 		}}},
-		Rules:   map[string]config.YAML09Rule{"detect": {Event: "web.access", Conditions: []config.YAML09Condition{{Field: "path", Operator: "equals", Value: "/hit"}}, Window: time.Minute, Threshold: 2, GroupBy: []string{"ip"}, Action: "observe"}},
-		Actions: map[string]config.YAML09Action{"observe": {Type: "void", DedupeFor: time.Minute}},
+		Rules:   map[string]config.YAMLRule{"detect": {Event: "web.access", Conditions: []config.YAMLCondition{{Field: "path", Operator: "equals", Value: "/hit"}}, Window: time.Minute, Threshold: 2, GroupBy: []string{"ip"}, Action: "observe"}},
+		Actions: map[string]config.YAMLAction{"observe": {Type: "void", DedupeFor: time.Minute}},
 	}
 	job, err := m.rewriteRuleYAML("detect", cfg)
 	if err != nil {

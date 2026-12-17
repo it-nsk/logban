@@ -16,7 +16,7 @@ import (
 	"github.com/it-nsk/logban/internal/storage"
 )
 
-func TestPlanUniversalRewriteUnionsFirewallRulesAndIgnoresOtherActions(t *testing.T) {
+func TestPlanEventRewriteUnionsFirewallRulesAndIgnoresOtherActions(t *testing.T) {
 	ip1 := netip.MustParseAddr("192.0.2.1")
 	ip2 := netip.MustParseAddr("192.0.2.2")
 	ip3 := netip.MustParseAddr("192.0.2.3")
@@ -31,7 +31,7 @@ func TestPlanUniversalRewriteUnionsFirewallRulesAndIgnoresOtherActions(t *testin
 		{IP: ip1, RuleID: "old-a", Origin: "detected", ExpiresAt: time.Now().Add(time.Hour)},
 		{IP: ip3, RuleID: "old-captcha", Origin: "detected", ExpiresAt: time.Now().Add(time.Hour)},
 	}
-	plan, err := PlanUniversalRewrite(detections, current, true, true)
+	plan, err := PlanEventRewrite(detections, current, true, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestPlanUniversalRewriteUnionsFirewallRulesAndIgnoresOtherActions(t *testin
 	}
 }
 
-func TestPlanUniversalRewriteLeasesExactChangesAndPreservation(t *testing.T) {
+func TestPlanEventRewriteLeasesExactChangesAndPreservation(t *testing.T) {
 	base := time.Date(2026, 12, 16, 12, 0, 0, 123456789, time.UTC)
 	ip := func(s string) netip.Addr { return netip.MustParseAddr(s) }
 	row := func(addr, rule, origin string, start, end time.Time) storage.BlockRow {
@@ -68,7 +68,7 @@ func TestPlanUniversalRewriteLeasesExactChangesAndPreservation(t *testing.T) {
 		row("192.0.2.9", "unknown", "legacy-origin", base, base.Add(time.Hour)),
 	}
 	backends := map[string]string{"same": "nftables", "duration": "nftables", "old-rule": "nftables", "new-rule": "iptables", "old-backend": "nftables", "new-backend": "iptables", "gone": "nftables", "manual": "nftables", "external": "nftables", "unknown": "nftables", "added": "nftables"}
-	plan, err := PlanUniversalRewriteLeases(desired, current, backends, true, true)
+	plan, err := PlanEventRewriteLeases(desired, current, backends, true, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,38 +92,38 @@ func TestPlanUniversalRewriteLeasesExactChangesAndPreservation(t *testing.T) {
 	}
 }
 
-func TestPlanUniversalRewriteLeasesRejectsConflictsAndUnknownBackend(t *testing.T) {
+func TestPlanEventRewriteLeasesRejectsConflictsAndUnknownBackend(t *testing.T) {
 	base := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 	ip := netip.MustParseAddr("192.0.2.1")
 	a := HistoricalFirewallLease{IP: ip, RuleID: "r1", Backend: "nftables", StartedAt: base, ExpiresAt: base.Add(time.Hour)}
 	b := a
 	b.RuleID = "r2"
-	if _, err := PlanUniversalRewriteLeases([]HistoricalFirewallLease{a, b}, nil, nil, true, true); err == nil {
+	if _, err := PlanEventRewriteLeases([]HistoricalFirewallLease{a, b}, nil, nil, true, true); err == nil {
 		t.Fatal("conflicting desired leases accepted")
 	}
-	if _, err := PlanUniversalRewriteLeases([]HistoricalFirewallLease{a}, []storage.BlockRow{{IP: ip, RuleID: "removed-rule", Origin: "detected", StartedAt: base, ExpiresAt: base.Add(time.Hour)}}, nil, true, true); err == nil {
+	if _, err := PlanEventRewriteLeases([]HistoricalFirewallLease{a}, []storage.BlockRow{{IP: ip, RuleID: "removed-rule", Origin: "detected", StartedAt: base, ExpiresAt: base.Add(time.Hour)}}, nil, true, true); err == nil {
 		t.Fatal("unknown old backend accepted")
 	}
 }
 
-func TestPlanUniversalRewriteLeasesPreservesNonDetectedOwnershipAndRejectsBackendMismatch(t *testing.T) {
+func TestPlanEventRewriteLeasesPreservesNonDetectedOwnershipAndRejectsBackendMismatch(t *testing.T) {
 	base := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 	ip := netip.MustParseAddr("192.0.2.77")
 	desired := HistoricalFirewallLease{IP: ip, RuleID: "new-rule", ActionID: "fw", Backend: "iptables", StartedAt: base, ExpiresAt: base.Add(time.Hour)}
 	current := []storage.BlockRow{{IP: ip, RuleID: "manual-rule", Origin: "manual", StartedAt: base, ExpiresAt: base.Add(time.Hour)}}
-	plan, err := PlanUniversalRewriteLeases([]HistoricalFirewallLease{desired}, current, map[string]string{"new-rule": "iptables", "manual-rule": "nftables"}, true, true)
+	plan, err := PlanEventRewriteLeases([]HistoricalFirewallLease{desired}, current, map[string]string{"new-rule": "iptables", "manual-rule": "nftables"}, true, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(plan.LeaseChanges) != 0 || !reflect.DeepEqual(plan.PreserveFirewallIPs, []string{ip.String()}) {
 		t.Fatalf("non-detected ownership changed: %+v", plan)
 	}
-	if _, err := PlanUniversalRewriteLeases([]HistoricalFirewallLease{desired}, nil, map[string]string{"new-rule": "nftables"}, true, true); err == nil {
+	if _, err := PlanEventRewriteLeases([]HistoricalFirewallLease{desired}, nil, map[string]string{"new-rule": "nftables"}, true, true); err == nil {
 		t.Fatal("desired backend mismatch accepted")
 	}
 }
 
-func TestPlanUniversalRewritePreservesNonDetectedRowsAndSortsResults(t *testing.T) {
+func TestPlanEventRewritePreservesNonDetectedRowsAndSortsResults(t *testing.T) {
 	now := time.Now().UTC()
 	current := []storage.BlockRow{
 		{IP: netip.MustParseAddr("192.0.2.4"), RuleID: "manual", Origin: "manual", StartedAt: now, ExpiresAt: now.Add(time.Hour)},
@@ -132,7 +132,7 @@ func TestPlanUniversalRewritePreservesNonDetectedRowsAndSortsResults(t *testing.
 		{IP: netip.MustParseAddr("192.0.2.1"), RuleID: "detected", Origin: "detected", StartedAt: now, ExpiresAt: now.Add(time.Hour)},
 	}
 	before := append([]storage.BlockRow(nil), current...)
-	plan, err := PlanUniversalRewrite(nil, current, true, true)
+	plan, err := PlanEventRewrite(nil, current, true, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,11 +144,11 @@ func TestPlanUniversalRewritePreservesNonDetectedRowsAndSortsResults(t *testing.
 	}
 }
 
-func TestProjectUniversalHistoricalLeasesUsesEventTimeAndSeparateScopes(t *testing.T) {
+func TestProjectEventHistoricalLeasesUsesEventTimeAndSeparateScopes(t *testing.T) {
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 	old := now.Add(-2 * time.Hour)
 	ip := netip.MustParseAddr("192.0.2.10")
-	config09 := config.Config{SoftBlock: &config.YAML09SoftBlock{Sites: map[string]config.YAML09Site{
+	config09 := config.Config{SoftBlock: &config.YAMLSoftBlock{Sites: map[string]config.YAMLSite{
 		"main": {LogSources: []string{"web"}},
 	}}}
 	detections := []engine.Detection{
@@ -162,7 +162,7 @@ func TestProjectUniversalHistoricalLeasesUsesEventTimeAndSeparateScopes(t *testi
 		{RuleID: "bad", ActionType: "firewall", GroupIP: netip.Addr{}, EventTimestamp: now.Add(-time.Minute), BlockDuration: time.Hour},
 		{RuleID: "zoned", ActionType: "firewall", GroupIP: netip.MustParseAddr("fe80::1%eth0"), EventTimestamp: now, BlockDuration: time.Hour},
 	}
-	projection, err := ProjectUniversalHistoricalLeases(detections, config09, now)
+	projection, err := ProjectEventHistoricalLeases(detections, config09, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,10 +183,10 @@ func TestProjectUniversalHistoricalLeasesUsesEventTimeAndSeparateScopes(t *testi
 	}
 }
 
-func TestProjectUniversalHistoricalLeasesPermanentAndProgressivePolicy(t *testing.T) {
+func TestProjectEventHistoricalLeasesPermanentAndProgressivePolicy(t *testing.T) {
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 	permanent := engine.Detection{RuleID: "permanent", ActionType: "firewall", ActionBackend: "nftables", GroupIP: netip.MustParseAddr("192.0.2.1"), EventTimestamp: now.Add(-time.Minute), BlockPermanent: true}
-	projection, err := ProjectUniversalHistoricalLeases([]engine.Detection{permanent}, config.Config{}, now)
+	projection, err := ProjectEventHistoricalLeases([]engine.Detection{permanent}, config.Config{}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +202,7 @@ func TestProjectUniversalHistoricalLeasesPermanentAndProgressivePolicy(t *testin
 		progressive(base, "192.0.2.2"),
 		progressive(base.Add(90*time.Second), "192.0.2.2"), // Prior lease expired; strike history still escalates.
 	}
-	intermediate, err := ProjectUniversalHistoricalLeases(intermediateDetections, config.Config{}, base.Add(2*time.Minute))
+	intermediate, err := ProjectEventHistoricalLeases(intermediateDetections, config.Config{}, base.Add(2*time.Minute))
 	if err != nil || len(intermediate.Firewall) != 1 || intermediate.Firewall[0].ExpiresAt.Sub(intermediate.Firewall[0].StartedAt) != 2*time.Minute {
 		t.Fatalf("second strike projection = %+v, err=%v", intermediate.Firewall, err)
 	}
@@ -213,30 +213,30 @@ func TestProjectUniversalHistoricalLeasesPermanentAndProgressivePolicy(t *testin
 		progressive(base.Add(9*time.Minute), "192.0.2.2"),
 		progressive(base.Add(9*time.Minute), "192.0.2.3"),
 	}
-	capped, err := ProjectUniversalHistoricalLeases(cappedDetections, config.Config{}, base.Add(9*time.Minute+30*time.Second))
+	capped, err := ProjectEventHistoricalLeases(cappedDetections, config.Config{}, base.Add(9*time.Minute+30*time.Second))
 	if err != nil || len(capped.Firewall) != 2 || capped.Firewall[0].ExpiresAt.Sub(capped.Firewall[0].StartedAt) != 5*time.Minute {
 		t.Fatalf("capped projection = %+v, err=%v", capped.Firewall, err)
 	}
 	resetDetections := []engine.Detection{progressive(base, "192.0.2.2"), progressive(base.Add(7*24*time.Hour+90*time.Second), "192.0.2.2")}
-	reset, err := ProjectUniversalHistoricalLeases(resetDetections, config.Config{}, base.Add(7*24*time.Hour+2*time.Minute))
+	reset, err := ProjectEventHistoricalLeases(resetDetections, config.Config{}, base.Add(7*24*time.Hour+2*time.Minute))
 	if err != nil || len(reset.Firewall) != 1 || reset.Firewall[0].ExpiresAt.Sub(reset.Firewall[0].StartedAt) != time.Minute {
 		t.Fatalf("seven-day escalation reset projection = %+v, err=%v", reset.Firewall, err)
 	}
 }
 
-func TestProjectUniversalHistoricalChallengeUsesDatabaseKeyAndSourceAttribution(t *testing.T) {
+func TestProjectEventHistoricalChallengeUsesDatabaseKeyAndSourceAttribution(t *testing.T) {
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 	ip := netip.MustParseAddr("192.0.2.55")
-	cfg := config.Config{SoftBlock: &config.YAML09SoftBlock{Sites: map[string]config.YAML09Site{
+	cfg := config.Config{SoftBlock: &config.YAMLSoftBlock{Sites: map[string]config.YAMLSite{
 		"main": {LogSources: []string{"web", "journal"}},
 	}}}
 	first := engine.Detection{RuleID: "challenge-rule", ActionType: "challenge", SourceID: "web", GroupIP: ip, EventTimestamp: now.Add(-10 * time.Minute), BlockDuration: 30 * time.Minute}
 	conflict := engine.Detection{RuleID: "challenge-rule", ActionType: "challenge", SourceID: "journal", GroupIP: ip, EventTimestamp: now.Add(-5 * time.Minute), BlockDuration: time.Hour}
-	if _, err := ProjectUniversalHistoricalLeases([]engine.Detection{first, conflict}, cfg, now); err == nil || !strings.Contains(err.Error(), "conflicting source IDs") {
+	if _, err := ProjectEventHistoricalLeases([]engine.Detection{first, conflict}, cfg, now); err == nil || !strings.Contains(err.Error(), "conflicting source IDs") {
 		t.Fatalf("active key source conflict error = %v", err)
 	}
 	first.BlockDuration = time.Minute
-	projection, err := ProjectUniversalHistoricalLeases([]engine.Detection{first, conflict}, cfg, now)
+	projection, err := ProjectEventHistoricalLeases([]engine.Detection{first, conflict}, cfg, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,14 +245,14 @@ func TestProjectUniversalHistoricalChallengeUsesDatabaseKeyAndSourceAttribution(
 	}
 }
 
-func TestWriteUniversalRewritePlanArtifactNeverReplacesExistingPath(t *testing.T) {
+func TestWriteEventRewritePlanArtifactNeverReplacesExistingPath(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "existing-plan.json")
 	want := []byte("keep this file unchanged\n")
 	if err := os.WriteFile(path, want, 0640); err != nil {
 		t.Fatal(err)
 	}
-	artifact := UniversalRewritePlanArtifact{Version: universalRewritePlanVersion, PlanID: "test-plan-id"}
-	if err := WriteUniversalRewritePlanArtifact(path, artifact); err == nil {
+	artifact := EventRewritePlanArtifact{Version: universalRewritePlanVersion, PlanID: "test-plan-id"}
+	if err := WriteEventRewritePlanArtifact(path, artifact); err == nil {
 		t.Fatal("existing destination was replaced")
 	}
 	got, err := os.ReadFile(path)
@@ -268,7 +268,7 @@ func TestWriteUniversalRewritePlanArtifactNeverReplacesExistingPath(t *testing.T
 	}
 }
 
-func TestPlanUniversalRewriteNeverReleasesFromIncompleteOrDisabledSnapshot(t *testing.T) {
+func TestPlanEventRewriteNeverReleasesFromIncompleteOrDisabledSnapshot(t *testing.T) {
 	current := []storage.BlockRow{{IP: netip.MustParseAddr("192.0.2.9")}}
 	for _, test := range []struct {
 		name           string
@@ -279,7 +279,7 @@ func TestPlanUniversalRewriteNeverReleasesFromIncompleteOrDisabledSnapshot(t *te
 		{name: "release disabled", complete: true, releaseMissing: false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			plan, err := PlanUniversalRewrite(nil, current, test.complete, test.releaseMissing)
+			plan, err := PlanEventRewrite(nil, current, test.complete, test.releaseMissing)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -293,9 +293,9 @@ func TestPlanUniversalRewriteNeverReleasesFromIncompleteOrDisabledSnapshot(t *te
 	}
 }
 
-func TestPlanUniversalRewriteRejectsInvalidFirewallIPWithoutRelease(t *testing.T) {
+func TestPlanEventRewriteRejectsInvalidFirewallIPWithoutRelease(t *testing.T) {
 	current := []storage.BlockRow{{IP: netip.MustParseAddr("192.0.2.9")}}
-	plan, err := PlanUniversalRewrite([]engine.Detection{{RuleID: "bad", ActionType: "firewall"}}, current, true, true)
+	plan, err := PlanEventRewrite([]engine.Detection{{RuleID: "bad", ActionType: "firewall"}}, current, true, true)
 	if err == nil {
 		t.Fatal("invalid firewall detection accepted")
 	}
@@ -304,20 +304,20 @@ func TestPlanUniversalRewriteRejectsInvalidFirewallIPWithoutRelease(t *testing.T
 	}
 }
 
-func TestUniversalRewritePlanIDTracksSemanticStateNotAsOfTime(t *testing.T) {
-	cfg := config.Config{System: config.YAML09System{Database: "/var/lib/logban/db.sqlite"}}
+func TestEventRewritePlanIDTracksSemanticStateNotAsOfTime(t *testing.T) {
+	cfg := config.Config{System: config.YAMLSystem{Database: "/var/lib/logban/db.sqlite"}}
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
-	snapshot := UniversalSnapshotResult{Complete: true, Files: 1, Lines: 1, Parsed: 1, Detections: 1, Inputs: []UniversalSnapshotFile{{SourceID: "web", Path: "/var/log/access.log", Size: 12, SHA256: strings.Repeat("a", 64)}}}
+	snapshot := EventSnapshotResult{Complete: true, Files: 1, Lines: 1, Parsed: 1, Detections: 1, Inputs: []EventSnapshotFile{{SourceID: "web", Path: "/var/log/access.log", Size: 12, SHA256: strings.Repeat("a", 64)}}}
 	ip := netip.MustParseAddr("192.0.2.10")
 	current := []storage.BlockRow{{IP: ip, RuleID: "existing", StartedAt: now.Add(-time.Hour), ExpiresAt: now.Add(time.Hour), Origin: "detected"}}
-	plan := UniversalRewritePlan{Complete: true, ReleaseMissing: true, DesiredFirewallIPs: []string{"192.0.2.10"}, KeepFirewallIPs: []string{"192.0.2.10"}, DesiredFirewallLeases: []HistoricalFirewallLease{{IP: ip, RuleID: "rule-a", Backend: "nftables", StartedAt: now, ExpiresAt: now.Add(time.Hour)}}}
+	plan := EventRewritePlan{Complete: true, ReleaseMissing: true, DesiredFirewallIPs: []string{"192.0.2.10"}, KeepFirewallIPs: []string{"192.0.2.10"}, DesiredFirewallLeases: []HistoricalFirewallLease{{IP: ip, RuleID: "rule-a", Backend: "nftables", StartedAt: now, ExpiresAt: now.Add(time.Hour)}}}
 	plan.AsOf = now
-	first, err := NewUniversalRewritePlanArtifact(cfg, snapshot, current, plan)
+	first, err := NewEventRewritePlanArtifact(cfg, snapshot, current, plan)
 	if err != nil {
 		t.Fatal(err)
 	}
 	plan.AsOf = now.Add(time.Minute)
-	second, err := NewUniversalRewritePlanArtifact(cfg, snapshot, current, plan)
+	second, err := NewEventRewritePlanArtifact(cfg, snapshot, current, plan)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -327,7 +327,7 @@ func TestUniversalRewritePlanIDTracksSemanticStateNotAsOfTime(t *testing.T) {
 	changedPlan := plan
 	changedPlan.DesiredFirewallLeases = append([]HistoricalFirewallLease(nil), plan.DesiredFirewallLeases...)
 	changedPlan.DesiredFirewallLeases[0].ExpiresAt = now.Add(2 * time.Hour)
-	changedProjection, err := NewUniversalRewritePlanArtifact(cfg, snapshot, current, changedPlan)
+	changedProjection, err := NewEventRewritePlanArtifact(cfg, snapshot, current, changedPlan)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -336,7 +336,7 @@ func TestUniversalRewritePlanIDTracksSemanticStateNotAsOfTime(t *testing.T) {
 	}
 	changedCurrent := append([]storage.BlockRow(nil), current...)
 	changedCurrent[0].ExpiresAt = now.Add(2 * time.Hour)
-	changedLeaseState, err := NewUniversalRewritePlanArtifact(cfg, snapshot, changedCurrent, plan)
+	changedLeaseState, err := NewEventRewritePlanArtifact(cfg, snapshot, changedCurrent, plan)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,13 +345,13 @@ func TestUniversalRewritePlanIDTracksSemanticStateNotAsOfTime(t *testing.T) {
 	}
 }
 
-func TestReadUniversalRewritePlanArtifactRejectsTamperingAndInvalidJSON(t *testing.T) {
+func TestReadEventRewritePlanArtifactRejectsTamperingAndInvalidJSON(t *testing.T) {
 	artifact := validRewriteArtifact(t)
 	path := filepath.Join(t.TempDir(), "plan.json")
-	if err := WriteUniversalRewritePlanArtifact(path, artifact); err != nil {
+	if err := WriteEventRewritePlanArtifact(path, artifact); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := ReadUniversalRewritePlanArtifact(path); err != nil || got.PlanID != artifact.PlanID {
+	if got, err := ReadEventRewritePlanArtifact(path); err != nil || got.PlanID != artifact.PlanID {
 		t.Fatalf("read valid artifact: id=%q err=%v", got.PlanID, err)
 	}
 
@@ -364,7 +364,7 @@ func TestReadUniversalRewritePlanArtifactRejectsTamperingAndInvalidJSON(t *testi
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ReadUniversalRewritePlanArtifact(path); err == nil || !strings.Contains(err.Error(), "contents do not match plan ID") {
+	if _, err := ReadEventRewritePlanArtifact(path); err == nil || !strings.Contains(err.Error(), "contents do not match plan ID") {
 		t.Fatalf("tampered artifact error = %v", err)
 	}
 
@@ -384,14 +384,14 @@ func TestReadUniversalRewritePlanArtifactRejectsTamperingAndInvalidJSON(t *testi
 			if err := os.WriteFile(path, contents, 0600); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := ReadUniversalRewritePlanArtifact(path); err == nil {
+			if _, err := ReadEventRewritePlanArtifact(path); err == nil {
 				t.Fatal("invalid artifact accepted")
 			}
 		})
 	}
 }
 
-func TestReadUniversalRewritePlanArtifactRejectsOldVersion(t *testing.T) {
+func TestReadEventRewritePlanArtifactRejectsOldVersion(t *testing.T) {
 	artifact := validRewriteArtifact(t)
 	artifact.Version = "universal-rewrite-plan-v1"
 	path := filepath.Join(t.TempDir(), "old-plan.json")
@@ -402,53 +402,53 @@ func TestReadUniversalRewritePlanArtifactRejectsOldVersion(t *testing.T) {
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ReadUniversalRewritePlanArtifact(path); err == nil || !strings.Contains(err.Error(), "unsupported rewrite plan artifact version") {
+	if _, err := ReadEventRewritePlanArtifact(path); err == nil || !strings.Contains(err.Error(), "unsupported rewrite plan artifact version") {
 		t.Fatalf("old artifact version error = %v", err)
 	}
 }
 
-func TestReadUniversalRewritePlanArtifactRejectsOversizeAndSymlink(t *testing.T) {
+func TestReadEventRewritePlanArtifactRejectsOversizeAndSymlink(t *testing.T) {
 	root := t.TempDir()
 	oversized := filepath.Join(root, "oversized.json")
 	file, err := os.Create(oversized)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := file.Truncate(maxUniversalRewritePlanArtifactBytes + 1); err != nil {
+	if err := file.Truncate(maxEventRewritePlanArtifactBytes + 1); err != nil {
 		t.Fatal(err)
 	}
 	if err := file.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ReadUniversalRewritePlanArtifact(oversized); err == nil || !strings.Contains(err.Error(), "exceeds") {
+	if _, err := ReadEventRewritePlanArtifact(oversized); err == nil || !strings.Contains(err.Error(), "exceeds") {
 		t.Fatalf("oversized artifact error = %v", err)
 	}
 
 	validPath := filepath.Join(root, "valid.json")
-	if err := WriteUniversalRewritePlanArtifact(validPath, validRewriteArtifact(t)); err != nil {
+	if err := WriteEventRewritePlanArtifact(validPath, validRewriteArtifact(t)); err != nil {
 		t.Fatal(err)
 	}
 	linkPath := filepath.Join(root, "link.json")
 	if err := os.Symlink(validPath, linkPath); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
 	}
-	if _, err := ReadUniversalRewritePlanArtifact(linkPath); err == nil || !strings.Contains(err.Error(), "regular non-symlink") {
+	if _, err := ReadEventRewritePlanArtifact(linkPath); err == nil || !strings.Contains(err.Error(), "regular non-symlink") {
 		t.Fatalf("symlink artifact error = %v", err)
 	}
 }
 
-func TestWriteUniversalRewritePlanArtifactRejectsOversizeWithoutPublishing(t *testing.T) {
+func TestWriteEventRewritePlanArtifactRejectsOversizeWithoutPublishing(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "oversized-plan.json")
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
-	artifact, err := NewUniversalRewritePlanArtifact(
-		config.Config{}, UniversalSnapshotResult{Complete: true}, nil,
-		UniversalRewritePlan{Complete: true, AsOf: now, DesiredFirewallIPs: []string{strings.Repeat("x", maxUniversalRewritePlanArtifactBytes+1)}},
+	artifact, err := NewEventRewritePlanArtifact(
+		config.Config{}, EventSnapshotResult{Complete: true}, nil,
+		EventRewritePlan{Complete: true, AsOf: now, DesiredFirewallIPs: []string{strings.Repeat("x", maxEventRewritePlanArtifactBytes+1)}},
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteUniversalRewritePlanArtifact(path, artifact); err == nil || !strings.Contains(err.Error(), "exceeds") {
+	if err := WriteEventRewritePlanArtifact(path, artifact); err == nil || !strings.Contains(err.Error(), "exceeds") {
 		t.Fatalf("oversized write error = %v", err)
 	}
 	if _, err := os.Lstat(path); !os.IsNotExist(err) {
@@ -456,13 +456,13 @@ func TestWriteUniversalRewritePlanArtifactRejectsOversizeWithoutPublishing(t *te
 	}
 }
 
-func validRewriteArtifact(t *testing.T) UniversalRewritePlanArtifact {
+func validRewriteArtifact(t *testing.T) EventRewritePlanArtifact {
 	t.Helper()
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
-	cfg := config.Config{System: config.YAML09System{Database: "/var/lib/logban/db.sqlite"}}
-	snapshot := UniversalSnapshotResult{Complete: true, Files: 1, Lines: 1, Parsed: 1, Inputs: []UniversalSnapshotFile{{SourceID: "web", Path: "/var/log/access.log", Size: 1, SHA256: strings.Repeat("a", 64)}}}
-	plan := UniversalRewritePlan{Complete: true, AsOf: now}
-	artifact, err := NewUniversalRewritePlanArtifact(cfg, snapshot, nil, plan)
+	cfg := config.Config{System: config.YAMLSystem{Database: "/var/lib/logban/db.sqlite"}}
+	snapshot := EventSnapshotResult{Complete: true, Files: 1, Lines: 1, Parsed: 1, Inputs: []EventSnapshotFile{{SourceID: "web", Path: "/var/log/access.log", Size: 1, SHA256: strings.Repeat("a", 64)}}}
+	plan := EventRewritePlan{Complete: true, AsOf: now}
+	artifact, err := NewEventRewritePlanArtifact(cfg, snapshot, nil, plan)
 	if err != nil {
 		t.Fatal(err)
 	}

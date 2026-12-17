@@ -21,22 +21,22 @@ import (
 
 const universalRewritePlanVersion = "universal-rewrite-plan-v3"
 
-const maxUniversalRewritePlanArtifactBytes = 64 << 20
+const maxEventRewritePlanArtifactBytes = 64 << 20
 
-// UniversalRewritePlanArtifact binds a dry-run plan to the exact YAML config,
+// EventRewritePlanArtifact binds a dry-run plan to the exact YAML config,
 // file contents, and active firewall leases used to produce it.
-type UniversalRewritePlanArtifact struct {
-	Version                 string                   `json:"version"`
-	PlanID                  string                   `json:"plan_id"`
-	ConfigFingerprint       string                   `json:"config_fingerprint"`
-	SourceFingerprint       string                   `json:"source_fingerprint"`
-	CurrentLeaseFingerprint string                   `json:"current_lease_fingerprint"`
-	Inputs                  []UniversalSnapshotFile  `json:"inputs"`
-	Snapshot                UniversalSnapshotSummary `json:"snapshot"`
-	Plan                    UniversalRewritePlan     `json:"plan"`
+type EventRewritePlanArtifact struct {
+	Version                 string               `json:"version"`
+	PlanID                  string               `json:"plan_id"`
+	ConfigFingerprint       string               `json:"config_fingerprint"`
+	SourceFingerprint       string               `json:"source_fingerprint"`
+	CurrentLeaseFingerprint string               `json:"current_lease_fingerprint"`
+	Inputs                  []EventSnapshotFile  `json:"inputs"`
+	Snapshot                EventSnapshotSummary `json:"snapshot"`
+	Plan                    EventRewritePlan     `json:"plan"`
 }
 
-type UniversalSnapshotSummary struct {
+type EventSnapshotSummary struct {
 	Files      int64 `json:"files"`
 	Lines      int64 `json:"lines"`
 	Parsed     int64 `json:"parsed"`
@@ -54,26 +54,26 @@ type rewriteLeaseFingerprint struct {
 }
 
 type universalRewritePlanIdentity struct {
-	Version                 string                   `json:"version"`
-	ConfigFingerprint       string                   `json:"config_fingerprint"`
-	SourceFingerprint       string                   `json:"source_fingerprint"`
-	CurrentLeaseFingerprint string                   `json:"current_lease_fingerprint"`
-	Snapshot                UniversalSnapshotSummary `json:"snapshot"`
-	Plan                    UniversalRewritePlan     `json:"plan"`
+	Version                 string               `json:"version"`
+	ConfigFingerprint       string               `json:"config_fingerprint"`
+	SourceFingerprint       string               `json:"source_fingerprint"`
+	CurrentLeaseFingerprint string               `json:"current_lease_fingerprint"`
+	Snapshot                EventSnapshotSummary `json:"snapshot"`
+	Plan                    EventRewritePlan     `json:"plan"`
 }
 
-// NewUniversalRewritePlanArtifact computes stable fingerprints and a plan ID.
+// NewEventRewritePlanArtifact computes stable fingerprints and a plan ID.
 // The ID changes when config, source contents, current leases, or plan changes.
-func NewUniversalRewritePlanArtifact(cfg config.Config, snapshot UniversalSnapshotResult, current []storage.BlockRow, plan UniversalRewritePlan) (UniversalRewritePlanArtifact, error) {
+func NewEventRewritePlanArtifact(cfg config.Config, snapshot EventSnapshotResult, current []storage.BlockRow, plan EventRewritePlan) (EventRewritePlanArtifact, error) {
 	if !snapshot.Complete || !plan.Complete {
-		return UniversalRewritePlanArtifact{}, fmt.Errorf("cannot create rewrite artifact from an incomplete snapshot")
+		return EventRewritePlanArtifact{}, fmt.Errorf("cannot create rewrite artifact from an incomplete snapshot")
 	}
 	configJSON, err := json.Marshal(cfg)
 	if err != nil {
-		return UniversalRewritePlanArtifact{}, fmt.Errorf("encode rewrite config fingerprint: %w", err)
+		return EventRewritePlanArtifact{}, fmt.Errorf("encode rewrite config fingerprint: %w", err)
 	}
 	configFingerprint := sha256Hex(configJSON)
-	inputs := append([]UniversalSnapshotFile(nil), snapshot.Inputs...)
+	inputs := append([]EventSnapshotFile(nil), snapshot.Inputs...)
 	sort.Slice(inputs, func(i, j int) bool {
 		if inputs[i].SourceID != inputs[j].SourceID {
 			return inputs[i].SourceID < inputs[j].SourceID
@@ -82,13 +82,13 @@ func NewUniversalRewritePlanArtifact(cfg config.Config, snapshot UniversalSnapsh
 	})
 	sourceJSON, err := json.Marshal(inputs)
 	if err != nil {
-		return UniversalRewritePlanArtifact{}, fmt.Errorf("encode rewrite source fingerprint: %w", err)
+		return EventRewritePlanArtifact{}, fmt.Errorf("encode rewrite source fingerprint: %w", err)
 	}
 	sourceFingerprint := sha256Hex(sourceJSON)
 	leases := make([]rewriteLeaseFingerprint, 0, len(current))
 	for _, row := range current {
 		if !row.IP.IsValid() {
-			return UniversalRewritePlanArtifact{}, fmt.Errorf("current firewall lease has an invalid IP")
+			return EventRewritePlanArtifact{}, fmt.Errorf("current firewall lease has an invalid IP")
 		}
 		leases = append(leases, rewriteLeaseFingerprint{IP: row.IP.Unmap().String(), RuleID: row.RuleID, StartedMS: row.StartedAt.UnixMilli(), ExpiresMS: row.ExpiresAt.UnixMilli(), Origin: row.Origin})
 	}
@@ -110,10 +110,10 @@ func NewUniversalRewritePlanArtifact(cfg config.Config, snapshot UniversalSnapsh
 	})
 	leaseJSON, err := json.Marshal(leases)
 	if err != nil {
-		return UniversalRewritePlanArtifact{}, fmt.Errorf("encode active lease fingerprint: %w", err)
+		return EventRewritePlanArtifact{}, fmt.Errorf("encode active lease fingerprint: %w", err)
 	}
 	leaseFingerprint := sha256Hex(leaseJSON)
-	summary := UniversalSnapshotSummary{Files: snapshot.Files, Lines: snapshot.Lines, Parsed: snapshot.Parsed, Ignored: snapshot.Ignored, Malformed: snapshot.Malformed, Detections: snapshot.Detections}
+	summary := EventSnapshotSummary{Files: snapshot.Files, Lines: snapshot.Lines, Parsed: snapshot.Parsed, Ignored: snapshot.Ignored, Malformed: snapshot.Malformed, Detections: snapshot.Detections}
 	identityPlan := plan
 	// as_of is recorded in the artifact but omitted from semantic identity: the
 	// content/config/current-lease fingerprints and resulting targets define it.
@@ -121,22 +121,22 @@ func NewUniversalRewritePlanArtifact(cfg config.Config, snapshot UniversalSnapsh
 	identity := universalRewritePlanIdentity{Version: universalRewritePlanVersion, ConfigFingerprint: configFingerprint, SourceFingerprint: sourceFingerprint, CurrentLeaseFingerprint: leaseFingerprint, Snapshot: summary, Plan: identityPlan}
 	identityJSON, err := json.Marshal(identity)
 	if err != nil {
-		return UniversalRewritePlanArtifact{}, fmt.Errorf("encode rewrite plan identity: %w", err)
+		return EventRewritePlanArtifact{}, fmt.Errorf("encode rewrite plan identity: %w", err)
 	}
-	artifact := UniversalRewritePlanArtifact{
+	artifact := EventRewritePlanArtifact{
 		Version: universalRewritePlanVersion, PlanID: sha256Hex(identityJSON),
 		ConfigFingerprint: configFingerprint, SourceFingerprint: sourceFingerprint, CurrentLeaseFingerprint: leaseFingerprint,
 		Inputs: inputs, Snapshot: summary, Plan: plan,
 	}
 	if err := artifact.Validate(); err != nil {
-		return UniversalRewritePlanArtifact{}, err
+		return EventRewritePlanArtifact{}, err
 	}
 	return artifact, nil
 }
 
 // Validate checks the semantic self-hash and the embedded input/source
 // fingerprint relation before a caller uses the artifact as a confirmation.
-func (artifact UniversalRewritePlanArtifact) Validate() error {
+func (artifact EventRewritePlanArtifact) Validate() error {
 	if artifact.Version != universalRewritePlanVersion {
 		return fmt.Errorf("unsupported rewrite plan artifact version %q", artifact.Version)
 	}
@@ -152,7 +152,7 @@ func (artifact UniversalRewritePlanArtifact) Validate() error {
 	if !isSHA256Hex(artifact.ConfigFingerprint) || !isSHA256Hex(artifact.SourceFingerprint) || !isSHA256Hex(artifact.CurrentLeaseFingerprint) {
 		return fmt.Errorf("rewrite plan artifact fingerprints must be SHA-256 hex strings")
 	}
-	inputs := append([]UniversalSnapshotFile(nil), artifact.Inputs...)
+	inputs := append([]EventSnapshotFile(nil), artifact.Inputs...)
 	seenInputs := make(map[string]bool, len(inputs))
 	for _, input := range inputs {
 		if input.SourceID == "" || !filepath.IsAbs(input.Path) || input.Size < 0 || !isSHA256Hex(input.SHA256) {
@@ -194,53 +194,53 @@ func (artifact UniversalRewritePlanArtifact) Validate() error {
 	return nil
 }
 
-// ReadUniversalRewritePlanArtifact accepts one strict, bounded JSON artifact
+// ReadEventRewritePlanArtifact accepts one strict, bounded JSON artifact
 // from a regular non-symlink file.
-func ReadUniversalRewritePlanArtifact(path string) (UniversalRewritePlanArtifact, error) {
+func ReadEventRewritePlanArtifact(path string) (EventRewritePlanArtifact, error) {
 	if !filepath.IsAbs(path) {
-		return UniversalRewritePlanArtifact{}, fmt.Errorf("rewrite plan artifact path must be absolute")
+		return EventRewritePlanArtifact{}, fmt.Errorf("rewrite plan artifact path must be absolute")
 	}
 	info, err := os.Lstat(path)
 	if err != nil {
-		return UniversalRewritePlanArtifact{}, fmt.Errorf("inspect rewrite plan artifact: %w", err)
+		return EventRewritePlanArtifact{}, fmt.Errorf("inspect rewrite plan artifact: %w", err)
 	}
 	if !info.Mode().IsRegular() {
-		return UniversalRewritePlanArtifact{}, fmt.Errorf("rewrite plan artifact must be a regular non-symlink file")
+		return EventRewritePlanArtifact{}, fmt.Errorf("rewrite plan artifact must be a regular non-symlink file")
 	}
-	if info.Size() > maxUniversalRewritePlanArtifactBytes {
-		return UniversalRewritePlanArtifact{}, fmt.Errorf("rewrite plan artifact exceeds %d bytes", maxUniversalRewritePlanArtifactBytes)
+	if info.Size() > maxEventRewritePlanArtifactBytes {
+		return EventRewritePlanArtifact{}, fmt.Errorf("rewrite plan artifact exceeds %d bytes", maxEventRewritePlanArtifactBytes)
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		return UniversalRewritePlanArtifact{}, fmt.Errorf("open rewrite plan artifact: %w", err)
+		return EventRewritePlanArtifact{}, fmt.Errorf("open rewrite plan artifact: %w", err)
 	}
 	defer file.Close()
 	openedInfo, err := file.Stat()
 	if err != nil || !openedInfo.Mode().IsRegular() || !os.SameFile(info, openedInfo) {
-		return UniversalRewritePlanArtifact{}, fmt.Errorf("rewrite plan artifact changed while opening")
+		return EventRewritePlanArtifact{}, fmt.Errorf("rewrite plan artifact changed while opening")
 	}
-	data, err := io.ReadAll(io.LimitReader(file, maxUniversalRewritePlanArtifactBytes+1))
+	data, err := io.ReadAll(io.LimitReader(file, maxEventRewritePlanArtifactBytes+1))
 	if err != nil {
-		return UniversalRewritePlanArtifact{}, fmt.Errorf("read rewrite plan artifact: %w", err)
+		return EventRewritePlanArtifact{}, fmt.Errorf("read rewrite plan artifact: %w", err)
 	}
-	if len(data) > maxUniversalRewritePlanArtifactBytes {
-		return UniversalRewritePlanArtifact{}, fmt.Errorf("rewrite plan artifact exceeds %d bytes", maxUniversalRewritePlanArtifactBytes)
+	if len(data) > maxEventRewritePlanArtifactBytes {
+		return EventRewritePlanArtifact{}, fmt.Errorf("rewrite plan artifact exceeds %d bytes", maxEventRewritePlanArtifactBytes)
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
-	var artifact UniversalRewritePlanArtifact
+	var artifact EventRewritePlanArtifact
 	if err := decoder.Decode(&artifact); err != nil {
-		return UniversalRewritePlanArtifact{}, fmt.Errorf("decode rewrite plan artifact: %w", err)
+		return EventRewritePlanArtifact{}, fmt.Errorf("decode rewrite plan artifact: %w", err)
 	}
 	var trailing json.RawMessage
 	if err := decoder.Decode(&trailing); err != io.EOF {
 		if err == nil {
-			return UniversalRewritePlanArtifact{}, fmt.Errorf("rewrite plan artifact contains trailing JSON data")
+			return EventRewritePlanArtifact{}, fmt.Errorf("rewrite plan artifact contains trailing JSON data")
 		}
-		return UniversalRewritePlanArtifact{}, fmt.Errorf("decode trailing rewrite plan data: %w", err)
+		return EventRewritePlanArtifact{}, fmt.Errorf("decode trailing rewrite plan data: %w", err)
 	}
 	if err := artifact.Validate(); err != nil {
-		return UniversalRewritePlanArtifact{}, err
+		return EventRewritePlanArtifact{}, err
 	}
 	return artifact, nil
 }
@@ -250,8 +250,8 @@ func isSHA256Hex(value string) bool {
 	return err == nil && len(decoded) == sha256.Size
 }
 
-// WriteUniversalRewritePlanArtifact atomically writes a private JSON artifact.
-func WriteUniversalRewritePlanArtifact(path string, artifact UniversalRewritePlanArtifact) error {
+// WriteEventRewritePlanArtifact atomically writes a private JSON artifact.
+func WriteEventRewritePlanArtifact(path string, artifact EventRewritePlanArtifact) error {
 	if !filepath.IsAbs(path) {
 		return fmt.Errorf("rewrite plan output path must be absolute")
 	}
@@ -280,9 +280,9 @@ func WriteUniversalRewritePlanArtifact(path string, artifact UniversalRewritePla
 		file.Close()
 		return fmt.Errorf("inspect encoded rewrite plan artifact: %w", err)
 	}
-	if info.Size() > maxUniversalRewritePlanArtifactBytes {
+	if info.Size() > maxEventRewritePlanArtifactBytes {
 		file.Close()
-		return fmt.Errorf("rewrite plan artifact exceeds %d bytes", maxUniversalRewritePlanArtifactBytes)
+		return fmt.Errorf("rewrite plan artifact exceeds %d bytes", maxEventRewritePlanArtifactBytes)
 	}
 	if err := file.Sync(); err != nil {
 		file.Close()
@@ -354,9 +354,9 @@ type historicalEscalationKey struct {
 
 const historicalEscalationReset = 7 * 24 * time.Hour
 
-// UniversalHistoricalLeaseProjector incrementally consumes sorted detections
+// EventHistoricalLeaseProjector incrementally consumes sorted detections
 // and retains only final candidates keyed by active-lease identity.
-type UniversalHistoricalLeaseProjector struct {
+type EventHistoricalLeaseProjector struct {
 	now           time.Time
 	previousEvent time.Time
 	firewall      map[netip.Addr]HistoricalFirewallLease
@@ -371,11 +371,11 @@ type historicalEscalation struct {
 	last    time.Time
 }
 
-func NewUniversalHistoricalLeaseProjector(cfg config.Config, now time.Time) (*UniversalHistoricalLeaseProjector, error) {
+func NewEventHistoricalLeaseProjector(cfg config.Config, now time.Time) (*EventHistoricalLeaseProjector, error) {
 	if now.IsZero() {
 		return nil, fmt.Errorf("projection as-of time is required")
 	}
-	projector := &UniversalHistoricalLeaseProjector{
+	projector := &EventHistoricalLeaseProjector{
 		now: now, firewall: make(map[netip.Addr]HistoricalFirewallLease),
 		challenges:  make(map[historicalChallengeKey]HistoricalChallengeLease),
 		escalations: make(map[historicalEscalationKey]historicalEscalation), sourceSite: make(map[string]string),
@@ -397,7 +397,7 @@ func NewUniversalHistoricalLeaseProjector(cfg config.Config, now time.Time) (*Un
 
 // Add adds one detection in event-time order. Invalid or scoped addresses and
 // void actions are ignored like their live action paths.
-func (projector *UniversalHistoricalLeaseProjector) Add(detection engine.Detection) error {
+func (projector *EventHistoricalLeaseProjector) Add(detection engine.Detection) error {
 	if detection.EventTimestamp.IsZero() {
 		return fmt.Errorf("detection[%d] has no event timestamp", projector.count)
 	}
@@ -475,7 +475,7 @@ func (projector *UniversalHistoricalLeaseProjector) Add(detection engine.Detecti
 	return nil
 }
 
-func (projector *UniversalHistoricalLeaseProjector) Projection() HistoricalLeaseProjection {
+func (projector *EventHistoricalLeaseProjector) Projection() HistoricalLeaseProjection {
 	projection := HistoricalLeaseProjection{Firewall: []HistoricalFirewallLease{}, Challenges: []HistoricalChallengeLease{}}
 	for _, lease := range projector.firewall {
 		if lease.ExpiresAt.After(projector.now) {
@@ -501,10 +501,10 @@ func (projector *UniversalHistoricalLeaseProjector) Projection() HistoricalLease
 	return projection
 }
 
-// ProjectUniversalHistoricalLeases is the slice convenience wrapper around
+// ProjectEventHistoricalLeases is the slice convenience wrapper around
 // the bounded streaming projector.
-func ProjectUniversalHistoricalLeases(detections []engine.Detection, cfg config.Config, now time.Time) (HistoricalLeaseProjection, error) {
-	projector, err := NewUniversalHistoricalLeaseProjector(cfg, now)
+func ProjectEventHistoricalLeases(detections []engine.Detection, cfg config.Config, now time.Time) (HistoricalLeaseProjection, error) {
+	projector, err := NewEventHistoricalLeaseProjector(cfg, now)
 	if err != nil {
 		return HistoricalLeaseProjection{}, err
 	}
@@ -516,10 +516,10 @@ func ProjectUniversalHistoricalLeases(detections []engine.Detection, cfg config.
 	return projector.Projection(), nil
 }
 
-// UniversalRewritePlan is a dry-run comparison of firewall IP membership.
+// EventRewritePlan is a dry-run comparison of firewall IP membership.
 // Desired challenge targets are reported separately but are not compared or
 // applied here; CAPTCHA leases use their own storage and lifecycle.
-type UniversalRewritePlan struct {
+type EventRewritePlan struct {
 	AsOf                   time.Time                       `json:"as_of,omitempty"`
 	Complete               bool                            `json:"complete"`
 	ReleaseMissing         bool                            `json:"release_missing"`
@@ -540,10 +540,10 @@ type HistoricalFirewallLeaseChange struct {
 	New  *HistoricalFirewallLease `json:"new,omitempty"`
 }
 
-// PlanUniversalRewriteLeases compares exact, millisecond-normalized firewall
+// PlanEventRewriteLeases compares exact, millisecond-normalized firewall
 // lease targets. backends maps persisted rule IDs to their configured backend.
-func PlanUniversalRewriteLeases(desired []HistoricalFirewallLease, current []storage.BlockRow, backends map[string]string, complete, releaseMissing bool) (UniversalRewritePlan, error) {
-	plan := UniversalRewritePlan{Complete: complete, ReleaseMissing: releaseMissing, DesiredFirewallIPs: []string{}, AddFirewallIPs: []string{}, KeepFirewallIPs: []string{}, ReleaseFirewallIPs: []string{}, PreserveFirewallIPs: []string{}, DesiredFirewallLeases: []HistoricalFirewallLease{}, DesiredChallengeLeases: []HistoricalChallengeLease{}, LeaseChanges: []HistoricalFirewallLeaseChange{}}
+func PlanEventRewriteLeases(desired []HistoricalFirewallLease, current []storage.BlockRow, backends map[string]string, complete, releaseMissing bool) (EventRewritePlan, error) {
+	plan := EventRewritePlan{Complete: complete, ReleaseMissing: releaseMissing, DesiredFirewallIPs: []string{}, AddFirewallIPs: []string{}, KeepFirewallIPs: []string{}, ReleaseFirewallIPs: []string{}, PreserveFirewallIPs: []string{}, DesiredFirewallLeases: []HistoricalFirewallLease{}, DesiredChallengeLeases: []HistoricalChallengeLease{}, LeaseChanges: []HistoricalFirewallLeaseChange{}}
 	want := map[netip.Addr]HistoricalFirewallLease{}
 	for _, lease := range desired {
 		if !lease.IP.IsValid() || lease.RuleID == "" || lease.Backend == "" || lease.ActionID == "" || lease.StartedAt.IsZero() || lease.ExpiresAt.IsZero() || !lease.ExpiresAt.After(lease.StartedAt) {
@@ -624,12 +624,12 @@ func PlanUniversalRewriteLeases(desired []HistoricalFirewallLease, current []sto
 	return plan, nil
 }
 
-// PlanUniversalRewrite compares current firewall leases with detections from a
+// PlanEventRewrite compares current firewall leases with detections from a
 // complete or partial universal replay. Desired IPs are the union across every
 // firewall rule, so one rule cannot release an IP still required by another.
 // This function is pure: it never changes firewall or challenge storage.
-func PlanUniversalRewrite(detections []engine.Detection, current []storage.BlockRow, complete, releaseMissing bool) (UniversalRewritePlan, error) {
-	plan := UniversalRewritePlan{
+func PlanEventRewrite(detections []engine.Detection, current []storage.BlockRow, complete, releaseMissing bool) (EventRewritePlan, error) {
+	plan := EventRewritePlan{
 		Complete: complete, ReleaseMissing: releaseMissing,
 		DesiredFirewallIPs: []string{}, AddFirewallIPs: []string{},
 		KeepFirewallIPs: []string{}, ReleaseFirewallIPs: []string{}, PreserveFirewallIPs: []string{},

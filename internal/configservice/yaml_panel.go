@@ -20,9 +20,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// ReadYAML09 returns the existing panel config shape for a YAML 0.9 file.
+// ReadYAML returns the existing panel config shape for a YAML 0.9 file.
 // Fields that the 0.8 panel cannot express are omitted from this projection.
-func (s *Service) ReadYAML09() (Document, error) {
+func (s *Service) ReadYAML() (Document, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	data, _, err := s.read()
@@ -74,7 +74,7 @@ func yaml09Document(data []byte, cfg config.Config) (Document, error) {
 	return doc, nil
 }
 
-func yamlSourceHasTraffic(source config.YAML09Source) bool {
+func yamlSourceHasTraffic(source config.YAMLSource) bool {
 	for _, event := range source.Events {
 		if event.Parse.Fields["path"] == request.FieldString && event.Parse.Fields["bytes"] == request.FieldInt {
 			return true
@@ -92,7 +92,7 @@ func sortedYAMLKeys[V any](values map[string]V) []string {
 	return keys
 }
 
-func panelAction(action config.YAML09Action) string {
+func panelAction(action config.YAMLAction) string {
 	switch action.Type {
 	case "challenge":
 		return config.RuleActionSoftBlock
@@ -106,7 +106,7 @@ func panelAction(action config.YAML09Action) string {
 	}
 }
 
-func panelConditionValue(conditions []config.YAML09Condition, field, operator string) string {
+func panelConditionValue(conditions []config.YAMLCondition, field, operator string) string {
 	for _, condition := range conditions {
 		if condition.Field == field && condition.Operator == operator {
 			if value, ok := condition.Value.(string); ok {
@@ -117,7 +117,7 @@ func panelConditionValue(conditions []config.YAML09Condition, field, operator st
 	return ""
 }
 
-func panelIntConditions(conditions []config.YAML09Condition, field string) []int {
+func panelIntConditions(conditions []config.YAMLCondition, field string) []int {
 	result := []int{}
 	for _, condition := range conditions {
 		if condition.Field != field {
@@ -141,7 +141,7 @@ func panelIntConditions(conditions []config.YAML09Condition, field string) []int
 	return result
 }
 
-func panelStringConditions(conditions []config.YAML09Condition, field string) []string {
+func panelStringConditions(conditions []config.YAMLCondition, field string) []string {
 	result := []string{}
 	for _, condition := range conditions {
 		if condition.Field != field {
@@ -160,11 +160,11 @@ func panelStringConditions(conditions []config.YAML09Condition, field string) []
 	return result
 }
 
-// SaveYAML09 applies the lossless subset of the existing panel update contract.
+// SaveYAML applies the lossless subset of the existing panel update contract.
 // It supports the global whitelist and common rate-rule controls while leaving
 // universal conditions and all unrelated YAML nodes intact. Unsupported
 // changes fail before the file is replaced.
-func (s *Service) SaveYAML09(update Update) (Document, error) {
+func (s *Service) SaveYAML(update Update) (Document, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	lock, err := acquireYAMLConfigLock(s.Path)
@@ -183,7 +183,7 @@ func (s *Service) SaveYAML09(update Update) (Document, error) {
 	if err != nil {
 		return Document{}, fmt.Errorf("invalid YAML 0.9 configuration: %w", err)
 	}
-	patched, changed, err := patchYAML09Panel(data, cfg, update)
+	patched, changed, err := patchYAMLPanel(data, cfg, update)
 	if err != nil {
 		return Document{}, err
 	}
@@ -200,7 +200,7 @@ func (s *Service) SaveYAML09(update Update) (Document, error) {
 	return yaml09Document(patched, validated)
 }
 
-func patchYAML09Panel(data []byte, cfg config.Config, update Update) ([]byte, bool, error) {
+func patchYAMLPanel(data []byte, cfg config.Config, update Update) ([]byte, bool, error) {
 	if len(update.AddSources) > 0 || update.Actions != nil || update.PrepareCaptcha != nil || update.CaptchaSubdomains != nil || update.BlockMode != nil {
 		return nil, false, fmt.Errorf("this panel change is not supported for YAML 0.9")
 	}
@@ -309,7 +309,7 @@ func patchYAML09Panel(data []byte, cfg config.Config, update Update) ([]byte, bo
 		}
 		if patch.PathRegex != nil && *patch.PathRegex != panelConditionValue(rule.Conditions, "path", "regex") {
 			pathCfg := cfg
-			pathCfg.Rules = make(map[string]config.YAML09Rule, len(cfg.Rules))
+			pathCfg.Rules = make(map[string]config.YAMLRule, len(cfg.Rules))
 			for key, value := range cfg.Rules {
 				pathCfg.Rules[key] = value
 			}
@@ -389,7 +389,7 @@ func patchYAML09Panel(data []byte, cfg config.Config, update Update) ([]byte, bo
 	return encoded, true, err
 }
 
-func matchingPanelEvent(source config.YAML09Source, conditions []config.YAML09Condition) string {
+func matchingPanelEvent(source config.YAMLSource, conditions []config.YAMLCondition) string {
 	for _, eventID := range sortedYAMLKeys(source.Events) {
 		event := source.Events[eventID]
 		fields := map[string]request.FieldType{"timestamp": request.FieldDateTime}
@@ -430,7 +430,7 @@ func patchPanelCondition(rule *yaml.Node, field, operator string, value any, inc
 	if !include {
 		return nil
 	}
-	encoded, err := yaml.Marshal(config.YAML09Condition{Field: field, Operator: operator, Value: value})
+	encoded, err := yaml.Marshal(config.YAMLCondition{Field: field, Operator: operator, Value: value})
 	if err != nil {
 		return err
 	}
@@ -442,16 +442,16 @@ func patchPanelCondition(rule *yaml.Node, field, operator string, value any, inc
 	return nil
 }
 
-func actionForPanel(action string) config.YAML09Action {
+func actionForPanel(action string) config.YAMLAction {
 	switch action {
 	case config.RuleActionSoftBlock:
-		return config.YAML09Action{Type: "challenge"}
+		return config.YAMLAction{Type: "challenge"}
 	case config.RuleActionNFTables:
-		return config.YAML09Action{Type: "firewall", Backend: "nftables"}
+		return config.YAMLAction{Type: "firewall", Backend: "nftables"}
 	case config.RuleActionIPTables:
-		return config.YAML09Action{Type: "firewall", Backend: "iptables"}
+		return config.YAMLAction{Type: "firewall", Backend: "iptables"}
 	default:
-		return config.YAML09Action{Type: "void", DedupeFor: time.Minute}
+		return config.YAMLAction{Type: "void", DedupeFor: time.Minute}
 	}
 }
 
@@ -551,21 +551,21 @@ func panelRuleYAML(cfg config.Config, rule Rule) (*yaml.Node, error) {
 	if eventID == "" {
 		return nil, fmt.Errorf("source %q has no event with fields required by rule %q", rule.LogSource, rule.ID)
 	}
-	conditions := make([]config.YAML09Condition, 0, 4)
+	conditions := make([]config.YAMLCondition, 0, 4)
 	if rule.PathRegex != "" {
-		conditions = append(conditions, config.YAML09Condition{Field: "path", Operator: "regex", Value: rule.PathRegex})
+		conditions = append(conditions, config.YAMLCondition{Field: "path", Operator: "regex", Value: rule.PathRegex})
 	}
 	if rule.QueryRegex != "" {
-		conditions = append(conditions, config.YAML09Condition{Field: "query", Operator: "regex", Value: rule.QueryRegex})
+		conditions = append(conditions, config.YAMLCondition{Field: "query", Operator: "regex", Value: rule.QueryRegex})
 	}
 	if len(rule.Statuses) > 0 {
-		conditions = append(conditions, config.YAML09Condition{Field: "status", Operator: "in", Value: rule.Statuses})
+		conditions = append(conditions, config.YAMLCondition{Field: "status", Operator: "in", Value: rule.Statuses})
 	}
 	if len(rule.Methods) > 0 {
-		conditions = append(conditions, config.YAML09Condition{Field: "method", Operator: "in", Value: rule.Methods})
+		conditions = append(conditions, config.YAMLCondition{Field: "method", Operator: "in", Value: rule.Methods})
 	}
 	if len(conditions) == 0 {
-		conditions = append(conditions, config.YAML09Condition{Field: "ip", Operator: "exists"})
+		conditions = append(conditions, config.YAMLCondition{Field: "ip", Operator: "exists"})
 	}
 	blockDuration := time.Duration(0)
 	permanent := rule.BlockDuration == "permanent"

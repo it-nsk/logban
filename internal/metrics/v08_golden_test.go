@@ -81,7 +81,7 @@ func TestV08GoldenMetricFlushKeepsSamplesAfterStorageFailure(t *testing.T) {
 	}
 }
 
-func TestUniversalMetricsParityAndSecurityWithoutHTTPAggregates(t *testing.T) {
+func TestEventMetricsParityAndSecurityWithoutHTTPAggregates(t *testing.T) {
 	base := time.Unix(1_700_000_014, 0).UTC()
 	bytes, responseTime := int64(731), int64(125)
 	legacyCollector := NewCollector()
@@ -95,7 +95,7 @@ func TestUniversalMetricsParityAndSecurityWithoutHTTPAggregates(t *testing.T) {
 			"response_time_ms": {Type: request.FieldInt, Value: responseTime},
 		},
 	}
-	if err := universalCollector.AddUniversal(httpEvent, true); err != nil {
+	if err := universalCollector.AddEvent(httpEvent, true); err != nil {
 		t.Fatal(err)
 	}
 	legacyWriter, universalWriter := &goldenSampleWriter{}, &goldenSampleWriter{}
@@ -117,7 +117,7 @@ func TestUniversalMetricsParityAndSecurityWithoutHTTPAggregates(t *testing.T) {
 		Timestamp: base.Add(time.Second), SourceID: "auth", ParserID: "ssh_failed",
 		Fields: map[string]request.TypedField{"reason": {Type: request.FieldString, Value: "Failed password"}},
 	}
-	if err := securityCollector.AddUniversal(securityEvent, true); err != nil {
+	if err := securityCollector.AddEvent(securityEvent, true); err != nil {
 		t.Fatal(err)
 	}
 	securityWriter := &goldenSampleWriter{}
@@ -136,7 +136,7 @@ func TestUniversalMetricsParityAndSecurityWithoutHTTPAggregates(t *testing.T) {
 	}
 }
 
-func TestUniversalLineMetricsDeduplicatesFieldsAndSkipsConflicts(t *testing.T) {
+func TestEventLineMetricsDeduplicatesFieldsAndSkipsConflicts(t *testing.T) {
 	base := time.Unix(1_700_000_014, 0).UTC()
 	firstBytes, secondBytes := int64(100), int64(200)
 	responseTime := int64(37)
@@ -155,7 +155,7 @@ func TestUniversalLineMetricsDeduplicatesFieldsAndSkipsConflicts(t *testing.T) {
 	}
 	metricWriter := &goldenSampleWriter{}
 	collector := NewCollector()
-	if err := collector.AddUniversalLine(events, true); err != nil {
+	if err := collector.AddEventLine(events, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := collector.Flush(context.Background(), metricWriter); err != nil {

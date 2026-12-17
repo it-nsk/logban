@@ -15,25 +15,25 @@ import (
 
 func snapshotConfig(sourceType string) config.Config {
 	fields := map[string]request.FieldType{"path": request.FieldString}
-	source := func(path string) config.YAML09Source {
-		return config.YAML09Source{Type: sourceType, Path: path, Events: map[string]config.YAML09Event{
-			"access": {Match: `^(?P<timestamp>\S+) (?P<ip>\S+) (?P<path>\S+)$`, Parse: config.YAML09Parse{
-				Timestamp: config.YAML09Timestamp{Type: "datetime", Format: "2006-01-02T15:04:05Z07:00"}, IP: "ip", Fields: fields,
+	source := func(path string) config.YAMLSource {
+		return config.YAMLSource{Type: sourceType, Path: path, Events: map[string]config.YAMLEvent{
+			"access": {Match: `^(?P<timestamp>\S+) (?P<ip>\S+) (?P<path>\S+)$`, Parse: config.YAMLParse{
+				Timestamp: config.YAMLTimestamp{Type: "datetime", Format: "2006-01-02T15:04:05Z07:00"}, IP: "ip", Fields: fields,
 			}},
 		}}
 	}
 	return config.Config{
-		System:  config.YAML09System{Database: "/tmp/snapshot-live.sqlite"},
-		Sources: map[string]config.YAML09Source{"alpha": source("/unused/alpha.log"), "beta": source("/unused/beta.log")},
-		Rules: map[string]config.YAML09Rule{
-			"alpha_rule": {Event: "alpha.access", Conditions: []config.YAML09Condition{{Field: "path", Operator: "equals", Value: "/hit"}}, Window: time.Minute, Threshold: 1, GroupBy: []string{"ip"}, Action: "action"},
-			"beta_rule":  {Event: "beta.access", Conditions: []config.YAML09Condition{{Field: "path", Operator: "equals", Value: "/hit"}}, Window: time.Minute, Threshold: 1, GroupBy: []string{"ip"}, Action: "action"},
+		System:  config.YAMLSystem{Database: "/tmp/snapshot-live.sqlite"},
+		Sources: map[string]config.YAMLSource{"alpha": source("/unused/alpha.log"), "beta": source("/unused/beta.log")},
+		Rules: map[string]config.YAMLRule{
+			"alpha_rule": {Event: "alpha.access", Conditions: []config.YAMLCondition{{Field: "path", Operator: "equals", Value: "/hit"}}, Window: time.Minute, Threshold: 1, GroupBy: []string{"ip"}, Action: "action"},
+			"beta_rule":  {Event: "beta.access", Conditions: []config.YAMLCondition{{Field: "path", Operator: "equals", Value: "/hit"}}, Window: time.Minute, Threshold: 1, GroupBy: []string{"ip"}, Action: "action"},
 		},
-		Actions: map[string]config.YAML09Action{"action": {Type: "void", DedupeFor: time.Minute}},
+		Actions: map[string]config.YAMLAction{"action": {Type: "void", DedupeFor: time.Minute}},
 	}
 }
 
-func TestReplayUniversalSnapshotMultiSourceForcedSpill(t *testing.T) {
+func TestReplayEventSnapshotMultiSourceForcedSpill(t *testing.T) {
 	root := t.TempDir()
 	a := filepath.Join(root, "alpha.log")
 	b := filepath.Join(root, "beta.log")
@@ -44,7 +44,7 @@ func TestReplayUniversalSnapshotMultiSourceForcedSpill(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got []engine.Detection
-	result, err := ReplayUniversalSnapshot(context.Background(), UniversalSnapshotOptions{
+	result, err := ReplayEventSnapshot(context.Background(), EventSnapshotOptions{
 		YAMLConfig: snapshotConfig("file"), SourceFiles: map[string][]string{"alpha": {a}, "beta": {b}},
 		AllowedRoots: []string{root}, Location: time.UTC, SortMemoryBytes: 1, MaxSortBytes: 1 << 20,
 		Consume: func(_ context.Context, detection engine.Detection) error {
@@ -63,7 +63,7 @@ func TestReplayUniversalSnapshotMultiSourceForcedSpill(t *testing.T) {
 	}
 }
 
-func TestReplayUniversalSnapshotFailsClosedForIncompleteInputs(t *testing.T) {
+func TestReplayEventSnapshotFailsClosedForIncompleteInputs(t *testing.T) {
 	root := t.TempDir()
 	valid := filepath.Join(root, "alpha.log")
 	if err := os.WriteFile(valid, []byte("2024-01-01T00:00:01Z 192.0.2.1 /hit\n"), 0600); err != nil {
@@ -88,7 +88,7 @@ func TestReplayUniversalSnapshotFailsClosedForIncompleteInputs(t *testing.T) {
 	tests[3].files["beta"] = []string{bad}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			result, err := ReplayUniversalSnapshot(context.Background(), UniversalSnapshotOptions{YAMLConfig: test.cfg, SourceFiles: test.files, AllowedRoots: []string{root}, Consume: consume})
+			result, err := ReplayEventSnapshot(context.Background(), EventSnapshotOptions{YAMLConfig: test.cfg, SourceFiles: test.files, AllowedRoots: []string{root}, Consume: consume})
 			if err == nil || !strings.Contains(err.Error(), test.want) || result.Complete {
 				t.Fatalf("result=%+v err=%v, want error containing %q", result, err, test.want)
 			}

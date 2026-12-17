@@ -9,20 +9,17 @@ import (
 	"log/slog"
 	"net/netip"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"text/tabwriter"
 	"time"
 	"unicode"
 
 	"github.com/it-nsk/logban/internal/action"
 	"github.com/it-nsk/logban/internal/app"
-	"github.com/it-nsk/logban/internal/blockpolicy"
 	challengeService "github.com/it-nsk/logban/internal/challenge"
 	"github.com/it-nsk/logban/internal/challengeadmin"
 	"github.com/it-nsk/logban/internal/config"
@@ -30,7 +27,6 @@ import (
 	"github.com/it-nsk/logban/internal/metrics"
 	"github.com/it-nsk/logban/internal/softfeed"
 	"github.com/it-nsk/logban/internal/storage"
-	"github.com/it-nsk/logban/internal/webcontrol"
 )
 
 const usage = `Usage:
@@ -124,80 +120,15 @@ func launch(ctx context.Context, args []string, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	if data, readErr := os.ReadFile(options.Config); readErr == nil && isYAML09Document(data) {
-		cfg, decodeErr := config.Decode(strings.NewReader(string(data)))
-		if decodeErr != nil {
-			return fmt.Errorf("load YAML 0.9 config: %w", decodeErr)
-		}
-		return launchYAML09(ctx, args, options, cfg, logger, defaultYAMLLaunchHooks())
-	}
-	cfg, err := config.LoadLegacyWithLogFile(options.Config, options.LogFile)
+	data, err := os.ReadFile(options.Config)
 	if err != nil {
-		return err
+		return fmt.Errorf("read config %q: %w", options.Config, err)
 	}
-	if _, err := blockpolicy.New(cfg.BlockDuration); err != nil {
-		return fmt.Errorf("validate block policy: %w", err)
+	cfg, err := config.Decode(strings.NewReader(string(data)))
+	if err != nil {
+		return fmt.Errorf("load YAML config: %w", err)
 	}
-	if !config.UsesFirewall(cfg) {
-		cleanup := action.Router{All: []action.Action{
-			&action.NFTables{BlockTCPPorts: cfg.BlockTCPPorts},
-			&action.IPTables{BlockTCPPorts: cfg.BlockTCPPorts},
-		}}
-		if err := app.ReconcileDisabledFirewalls(ctx, cfg, cleanup, logger); err != nil {
-			return err
-		}
-		setpriv, err := exec.LookPath("setpriv")
-		if err != nil {
-			return fmt.Errorf("dry-run startup requires util-linux setpriv to drop CAP_NET_ADMIN: %w", err)
-		}
-		binary, err := os.Executable()
-		if err != nil {
-			return fmt.Errorf("locate logban executable: %w", err)
-		}
-		childArgs := setprivDropArgs(setpriv, []string{"net_admin", "net_raw"})
-		childArgs = append(childArgs, "--", binary, "run")
-		childArgs = append(childArgs, args...)
-		childArgs = append(childArgs, "--control-socket", control.DefaultSocketPath)
-		childArgs = append(childArgs, "--web-socket", webcontrol.DefaultSocketPath)
-		return syscall.Exec(setpriv, childArgs, os.Environ())
-	}
-	// Initialization needs CAP_NET_ADMIN and must happen in this launcher
-	// process. The nftables-only path below deliberately drops CAP_NET_RAW
-	// before exec'ing `run`, so doing this afterwards would skip setup entirely.
-	if config.UsesNFTables(cfg) {
-		nftables := &action.NFTables{BlockTCPPorts: cfg.BlockTCPPorts}
-		if err := nftables.Initialize(ctx); err != nil {
-			return fmt.Errorf("initialize nftables blocking: %w", err)
-		}
-	}
-	if config.UsesIPTables(cfg) {
-		iptables := &action.IPTables{BlockTCPPorts: cfg.BlockTCPPorts}
-		if err := iptables.Initialize(ctx); err != nil {
-			return fmt.Errorf("initialize iptables/ipset blocking: %w", err)
-		}
-	}
-	if config.UsesNFTables(cfg) && !config.UsesIPTables(cfg) {
-		setpriv, err := exec.LookPath("setpriv")
-		if err != nil {
-			return fmt.Errorf("nftables startup requires util-linux setpriv to drop CAP_NET_RAW: %w", err)
-		}
-		binary, err := os.Executable()
-		if err != nil {
-			return fmt.Errorf("locate logban executable: %w", err)
-		}
-		childArgs := setprivDropArgs(setpriv, []string{"net_raw"})
-		childArgs = append(childArgs, "--", binary, "run")
-		childArgs = append(childArgs, args...)
-		childArgs = append(childArgs, "--control-socket", control.DefaultSocketPath)
-		childArgs = append(childArgs, "--web-socket", webcontrol.DefaultSocketPath)
-		return syscall.Exec(setpriv, childArgs, os.Environ())
-	}
-	return app.Run(ctx, app.RunOptions{
-		Config: options.Config, LogFile: options.LogFile,
-		ControlSocketPath: control.DefaultSocketPath,
-		WebSocketPath:     webcontrol.DefaultSocketPath,
-		FromStart:         options.FromStart, Once: options.Once, PrintLines: options.PrintLines, PrintEvents: options.PrintEvents,
-	}, logger)
+	return launchYAML(ctx, args, options, cfg, logger, defaultYAMLLaunchHooks())
 }
 
 // setprivDropArgs supports both service models. Modern systemd passes
@@ -490,42 +421,31 @@ func monitorConfig(o monitorOptions) (monitorConfigView, error) {
 	if err != nil {
 		return monitorConfigView{}, err
 	}
-	data, readErr := os.ReadFile(o.Config)
-	if readErr != nil {
-		return monitorConfigView{}, fmt.Errorf("read config %q: %w", o.Config, readErr)
+	if logFile != "" {
+		return monitorConfigView{}, fmt.Errorf("--log-file overrides are not supported; configure sources.<id>.path")
 	}
-	if isYAML09Document(data) {
-		if logFile != "" {
-			return monitorConfigView{}, fmt.Errorf("--log-file overrides cannot be used with YAML 0.9; configure sources.<id>.path")
-		}
-		cfg, err := config.Decode(strings.NewReader(string(data)))
-		if err != nil {
-			return monitorConfigView{}, err
-		}
-		view := monitorConfigView{DatabasePath: cfg.System.Database, BlockMode: "rule actions"}
-		for id, source := range cfg.Sources {
-			path := source.Path
-			if path == "" {
-				path = source.Type
-			}
-			view.LogSources = append(view.LogSources, monitorLogSource{ID: id, Path: path})
-		}
-		sort.Slice(view.LogSources, func(i, j int) bool { return view.LogSources[i].ID < view.LogSources[j].ID })
-		for _, rule := range cfg.Rules {
-			if cfg.Actions[rule.Action].Type == "challenge" {
-				view.UsesSoftBlock = true
-				break
-			}
-		}
-		return view, nil
+	data, err := os.ReadFile(o.Config)
+	if err != nil {
+		return monitorConfigView{}, fmt.Errorf("read config %q: %w", o.Config, err)
 	}
-	cfg, err := config.LoadLegacyWithLogFile(o.Config, logFile)
+	cfg, err := config.Decode(strings.NewReader(string(data)))
 	if err != nil {
 		return monitorConfigView{}, err
 	}
-	view := monitorConfigView{DatabasePath: cfg.DatabasePath, BlockMode: cfg.BlockMode, UsesSoftBlock: config.UsesSoftBlock(cfg)}
-	for _, source := range cfg.LogSources {
-		view.LogSources = append(view.LogSources, monitorLogSource{ID: source.ID, Path: source.Path})
+	view := monitorConfigView{DatabasePath: cfg.System.Database, BlockMode: "rule actions"}
+	for id, source := range cfg.Sources {
+		path := source.Path
+		if path == "" {
+			path = source.Type
+		}
+		view.LogSources = append(view.LogSources, monitorLogSource{ID: id, Path: path})
+	}
+	sort.Slice(view.LogSources, func(i, j int) bool { return view.LogSources[i].ID < view.LogSources[j].ID })
+	for _, rule := range cfg.Rules {
+		if cfg.Actions[rule.Action].Type == "challenge" {
+			view.UsesSoftBlock = true
+			break
+		}
 	}
 	return view, nil
 }
@@ -571,14 +491,6 @@ func parseLogFileOverride(contents string) string {
 func configPath() string {
 	if path := envValue("LOGBAN_CONFIG", "ANTIDDOS_CONFIG"); path != "" {
 		return path
-	}
-	if _, err := os.Stat(config.DefaultPath); errors.Is(err, os.ErrNotExist) {
-		if _, compatibilityErr := os.Stat(config.CompatibilityJSONPath); compatibilityErr == nil {
-			return config.CompatibilityJSONPath
-		}
-		if _, legacyErr := os.Stat(config.LegacyPath); legacyErr == nil {
-			return config.LegacyPath
-		}
 	}
 	return config.DefaultPath
 }

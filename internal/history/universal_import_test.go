@@ -38,17 +38,17 @@ func universalTestConfig(t *testing.T, fields map[string]request.FieldType, with
 		dedupeFor = time.Minute
 	}
 	return config.Config{
-		System: config.YAML09System{Database: "/tmp/logban-universal-test.sqlite", Whitelist: []string{}},
-		Sources: map[string]config.YAML09Source{"auth": {Type: "file", Path: "/tmp/auth.log", Events: map[string]config.YAML09Event{
-			"access": {Match: pattern, Parse: config.YAML09Parse{Timestamp: config.YAML09Timestamp{Type: "datetime", Format: "2006-01-02T15:04:05Z07:00"}, IP: ipCapture, Fields: fields}},
+		System: config.YAMLSystem{Database: "/tmp/logban-universal-test.sqlite", Whitelist: []string{}},
+		Sources: map[string]config.YAMLSource{"auth": {Type: "file", Path: "/tmp/auth.log", Events: map[string]config.YAMLEvent{
+			"access": {Match: pattern, Parse: config.YAMLParse{Timestamp: config.YAMLTimestamp{Type: "datetime", Format: "2006-01-02T15:04:05Z07:00"}, IP: ipCapture, Fields: fields}},
 		}}},
-		Rules:   map[string]config.YAML09Rule{"detect": {Event: "auth.access", Conditions: []config.YAML09Condition{{Field: conditionField, Operator: "equals", Value: conditionValue}}, Window: 10 * time.Second, Threshold: 2, GroupBy: []string{"ip"}, Action: "action"}},
-		Actions: map[string]config.YAML09Action{"action": {Type: actionType, DedupeFor: dedupeFor}},
+		Rules:   map[string]config.YAMLRule{"detect": {Event: "auth.access", Conditions: []config.YAMLCondition{{Field: conditionField, Operator: "equals", Value: conditionValue}}, Window: 10 * time.Second, Threshold: 2, GroupBy: []string{"ip"}, Action: "action"}},
+		Actions: map[string]config.YAMLAction{"action": {Type: actionType, DedupeFor: dedupeFor}},
 	}
 }
 
-func universalTestOptions(directory, output string, cfg config.Config) UniversalImportOptions {
-	return UniversalImportOptions{YAMLConfig: cfg, ImportOptions: ImportOptions{
+func universalTestOptions(directory, output string, cfg config.Config) EventImportOptions {
+	return EventImportOptions{YAMLConfig: cfg, ImportOptions: ImportOptions{
 		SourceID: "auth", Directory: directory, NameRegex: `^access\.log(?:\.[0-9]+)?$`, OutputPath: output,
 		Order: OrderNatural, Location: time.UTC, MaxFiles: 10, MaxInputBytes: 1 << 20,
 		MaxExpandedBytes: 1 << 20, MaxLineBytes: 64 << 10, SortMemoryBytes: 1,
@@ -56,7 +56,7 @@ func universalTestOptions(directory, output string, cfg config.Config) Universal
 	}}
 }
 
-func TestImportUniversalForcedSpillSortsAndPersistsHTTPDetection(t *testing.T) {
+func TestImportEventForcedSpillSortsAndPersistsHTTPDetection(t *testing.T) {
 	root := t.TempDir()
 	logs := filepath.Join(root, "logs")
 	if err := os.Mkdir(logs, 0700); err != nil {
@@ -70,7 +70,7 @@ func TestImportUniversalForcedSpillSortsAndPersistsHTTPDetection(t *testing.T) {
 	}
 	cfg := universalTestConfig(t, map[string]request.FieldType{"path": request.FieldString, "bytes": request.FieldInt, "response_time_ms": request.FieldInt}, true, "path", "/login", "challenge")
 	options := universalTestOptions(logs, filepath.Join(root, "result.sqlite"), cfg)
-	result, err := ImportUniversal(context.Background(), options)
+	result, err := ImportEvent(context.Background(), options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestImportUniversalForcedSpillSortsAndPersistsHTTPDetection(t *testing.T) {
 	}
 }
 
-func TestImportUniversalIncludesBoundedCurrentLogSnapshot(t *testing.T) {
+func TestImportEventIncludesBoundedCurrentLogSnapshot(t *testing.T) {
 	root := t.TempDir()
 	logs := filepath.Join(root, "logs")
 	if err := os.Mkdir(logs, 0700); err != nil {
@@ -126,7 +126,7 @@ func TestImportUniversalIncludesBoundedCurrentLogSnapshot(t *testing.T) {
 	options := universalTestOptions(logs, filepath.Join(root, "result.sqlite"), cfg)
 	options.NameRegex = `^access\.log\.[0-9]+$`
 	options.ImportOptions.CurrentSnapshotPath = active
-	result, err := ImportUniversal(context.Background(), options)
+	result, err := ImportEvent(context.Background(), options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestImportUniversalIncludesBoundedCurrentLogSnapshot(t *testing.T) {
 	}
 }
 
-func TestImportUniversalSecurityFieldsNoHTTPMetricsAndProvenance(t *testing.T) {
+func TestImportEventSecurityFieldsNoHTTPMetricsAndProvenance(t *testing.T) {
 	root := t.TempDir()
 	logs := filepath.Join(root, "logs")
 	if err := os.Mkdir(logs, 0700); err != nil {
@@ -147,7 +147,7 @@ func TestImportUniversalSecurityFieldsNoHTTPMetricsAndProvenance(t *testing.T) {
 	}
 	cfg := universalTestConfig(t, map[string]request.FieldType{"path": request.FieldString, "user": request.FieldString}, true, "user", "root", "void")
 	options := universalTestOptions(logs, filepath.Join(root, "result.sqlite"), cfg)
-	result, err := ImportUniversal(context.Background(), options)
+	result, err := ImportEvent(context.Background(), options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +179,7 @@ func TestImportUniversalSecurityFieldsNoHTTPMetricsAndProvenance(t *testing.T) {
 	assertSQLCount(t, db, "SELECT COUNT(*) FROM history_response_time_samples", 0)
 }
 
-func TestImportUniversalFanoutProcessesEventsAndCountsOneSourceLine(t *testing.T) {
+func TestImportEventFanoutProcessesEventsAndCountsOneSourceLine(t *testing.T) {
 	root := t.TempDir()
 	logs := filepath.Join(root, "logs")
 	if err := os.Mkdir(logs, 0700); err != nil {
@@ -191,16 +191,16 @@ func TestImportUniversalFanoutProcessesEventsAndCountsOneSourceLine(t *testing.T
 		t.Fatal(err)
 	}
 	cfg := universalTestConfig(t, map[string]request.FieldType{"path": request.FieldString}, true, "path", "/login", "challenge")
-	cfg.Sources["auth"] = config.YAML09Source{Type: "file", Path: "/tmp/auth.log", Events: map[string]config.YAML09Event{
-		"event_a": {Match: `^(?P<timestamp>\S+) (?P<later>\S+) (?P<ip>\S+) (?P<path>\S+)$`, Parse: config.YAML09Parse{Timestamp: config.YAML09Timestamp{Type: "datetime", Format: "2006-01-02T15:04:05Z07:00"}, IP: "ip", Fields: map[string]request.FieldType{"path": request.FieldString}}},
-		"event_b": {Match: `^(?P<earlier>\S+) (?P<timestamp>\S+) (?P<ip>\S+) (?P<path>\S+)$`, Parse: config.YAML09Parse{Timestamp: config.YAML09Timestamp{Type: "datetime", Format: "2006-01-02T15:04:05Z07:00"}, IP: "ip", Fields: map[string]request.FieldType{"path": request.FieldString}}},
+	cfg.Sources["auth"] = config.YAMLSource{Type: "file", Path: "/tmp/auth.log", Events: map[string]config.YAMLEvent{
+		"event_a": {Match: `^(?P<timestamp>\S+) (?P<later>\S+) (?P<ip>\S+) (?P<path>\S+)$`, Parse: config.YAMLParse{Timestamp: config.YAMLTimestamp{Type: "datetime", Format: "2006-01-02T15:04:05Z07:00"}, IP: "ip", Fields: map[string]request.FieldType{"path": request.FieldString}}},
+		"event_b": {Match: `^(?P<earlier>\S+) (?P<timestamp>\S+) (?P<ip>\S+) (?P<path>\S+)$`, Parse: config.YAMLParse{Timestamp: config.YAMLTimestamp{Type: "datetime", Format: "2006-01-02T15:04:05Z07:00"}, IP: "ip", Fields: map[string]request.FieldType{"path": request.FieldString}}},
 	}}
 	ruleA := cfg.Rules["detect"]
 	ruleA.Event = "auth.event_a"
 	copyRule := ruleA
-	cfg.Rules = map[string]config.YAML09Rule{"detect_a": ruleA, "detect_b": {Event: "auth.event_b", Conditions: copyRule.Conditions, Window: copyRule.Window, Threshold: copyRule.Threshold, GroupBy: copyRule.GroupBy, Action: copyRule.Action}}
+	cfg.Rules = map[string]config.YAMLRule{"detect_a": ruleA, "detect_b": {Event: "auth.event_b", Conditions: copyRule.Conditions, Window: copyRule.Window, Threshold: copyRule.Threshold, GroupBy: copyRule.GroupBy, Action: copyRule.Action}}
 	options := universalTestOptions(logs, filepath.Join(root, "result.sqlite"), cfg)
-	result, err := ImportUniversal(context.Background(), options)
+	result, err := ImportEvent(context.Background(), options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +218,7 @@ func TestImportUniversalFanoutProcessesEventsAndCountsOneSourceLine(t *testing.T
 	assertSQLCount(t, db, "SELECT COUNT(*) FROM detections WHERE event_id='event_b'", 1)
 }
 
-func TestImportUniversalNoIPMalformedNoMatchAndRepeatIdentity(t *testing.T) {
+func TestImportEventNoIPMalformedNoMatchAndRepeatIdentity(t *testing.T) {
 	root := t.TempDir()
 	logs := filepath.Join(root, "logs")
 	if err := os.Mkdir(logs, 0700); err != nil {
@@ -230,7 +230,7 @@ func TestImportUniversalNoIPMalformedNoMatchAndRepeatIdentity(t *testing.T) {
 	}
 	cfg := universalTestConfig(t, map[string]request.FieldType{"path": request.FieldString}, false, "path", "/login", "challenge")
 	firstOptions := universalTestOptions(logs, filepath.Join(root, "first.sqlite"), cfg)
-	first, err := ImportUniversal(context.Background(), firstOptions)
+	first, err := ImportEvent(context.Background(), firstOptions)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +245,7 @@ func TestImportUniversalNoIPMalformedNoMatchAndRepeatIdentity(t *testing.T) {
 	assertSQLCount(t, db, "SELECT SUM(matched_requests) FROM traffic_samples", 2)
 	db.Close()
 	secondOptions := universalTestOptions(logs, filepath.Join(root, "second.sqlite"), cfg)
-	second, err := ImportUniversal(context.Background(), secondOptions)
+	second, err := ImportEvent(context.Background(), secondOptions)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,15 +253,15 @@ func TestImportUniversalNoIPMalformedNoMatchAndRepeatIdentity(t *testing.T) {
 		t.Fatalf("repeat IDs differ: %s != %s", second.ImportID, first.ImportID)
 	}
 	changedConfig := cfg
-	changedConfig.Sources = map[string]config.YAML09Source{"auth": cfg.Sources["auth"]}
+	changedConfig.Sources = map[string]config.YAMLSource{"auth": cfg.Sources["auth"]}
 	changedSource := changedConfig.Sources["auth"]
-	changedSource.Events = map[string]config.YAML09Event{"access": changedSource.Events["access"]}
+	changedSource.Events = map[string]config.YAMLEvent{"access": changedSource.Events["access"]}
 	changedEvent := changedSource.Events["access"]
 	changedEvent.Match = "(?:" + changedEvent.Match + ")"
 	changedSource.Events["access"] = changedEvent
 	changedConfig.Sources["auth"] = changedSource
 	changedOptions := universalTestOptions(logs, filepath.Join(root, "changed.sqlite"), changedConfig)
-	changed, err := ImportUniversal(context.Background(), changedOptions)
+	changed, err := ImportEvent(context.Background(), changedOptions)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,16 +284,16 @@ func TestImportUniversalNoIPMalformedNoMatchAndRepeatIdentity(t *testing.T) {
 	if readAnalysisID(firstOptions.OutputPath) == readAnalysisID(changedOptions.OutputPath) {
 		t.Fatal("parser definition change did not change analysis config ID")
 	}
-	if _, err := ImportUniversal(context.Background(), firstOptions); err == nil {
+	if _, err := ImportEvent(context.Background(), firstOptions); err == nil {
 		t.Fatal("existing output path was overwritten")
 	}
 	collision := universalTestOptions(logs, cfg.System.Database, cfg)
-	if _, err := ImportUniversal(context.Background(), collision); err == nil || !strings.Contains(err.Error(), "configured live database") {
+	if _, err := ImportEvent(context.Background(), collision); err == nil || !strings.Contains(err.Error(), "configured live database") {
 		t.Fatalf("configured database collision error = %v", err)
 	}
 }
 
-func TestImportUniversalPeriodWarmupAndHalfOpenRange(t *testing.T) {
+func TestImportEventPeriodWarmupAndHalfOpenRange(t *testing.T) {
 	root := t.TempDir()
 	logs := filepath.Join(root, "logs")
 	if err := os.Mkdir(logs, 0700); err != nil {
@@ -311,7 +311,7 @@ func TestImportUniversalPeriodWarmupAndHalfOpenRange(t *testing.T) {
 	options := universalTestOptions(logs, filepath.Join(root, "period.sqlite"), cfg)
 	options.From = base.Add(10 * time.Second)
 	options.To = base.Add(20 * time.Second)
-	result, err := ImportUniversal(context.Background(), options)
+	result, err := ImportEvent(context.Background(), options)
 	if err != nil {
 		t.Fatal(err)
 	}

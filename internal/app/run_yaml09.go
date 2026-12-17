@@ -40,7 +40,7 @@ type universalBackendFactory struct {
 	iptables func([]uint16) action.Action
 }
 
-func defaultUniversalBackendFactory() universalBackendFactory {
+func defaultEventBackendFactory() universalBackendFactory {
 	return universalBackendFactory{
 		nftables: func(ports []uint16) action.Action {
 			return &action.NFTables{BlockTCPPorts: append([]uint16(nil), ports...)}
@@ -51,11 +51,11 @@ func defaultUniversalBackendFactory() universalBackendFactory {
 	}
 }
 
-func runYAML09(ctx context.Context, opts RunOptions, logger *slog.Logger, data []byte) (runErr error) {
-	return runYAML09WithBackendFactory(ctx, opts, logger, data, defaultUniversalBackendFactory())
+func runYAML(ctx context.Context, opts RunOptions, logger *slog.Logger, data []byte) (runErr error) {
+	return runYAMLWithBackendFactory(ctx, opts, logger, data, defaultEventBackendFactory())
 }
 
-func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *slog.Logger, data []byte, factory universalBackendFactory) (runErr error) {
+func runYAMLWithBackendFactory(ctx context.Context, opts RunOptions, logger *slog.Logger, data []byte, factory universalBackendFactory) (runErr error) {
 	ctx, cancelCause := context.WithCancelCause(ctx)
 	defer cancelCause(nil)
 	defer func() {
@@ -76,9 +76,9 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 	if config09HasFirewall(config09) && opts.ControlSocketPath == "" {
 		return fmt.Errorf("YAML 0.9 firewall actions require --control-socket")
 	}
-	definitions := make(map[string]*parser.YAML09SourceParser, len(config09.Sources))
+	definitions := make(map[string]*parser.YAMLSourceParser, len(config09.Sources))
 	for sourceID, source := range config09.Sources {
-		var compiled *parser.YAML09SourceParser
+		var compiled *parser.YAMLSourceParser
 		if source.Type == "file" || source.Type == "pipe" {
 			compiled, err = source.CompileParser(sourceID)
 		} else if source.Type == "journald" {
@@ -125,7 +125,7 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 		}
 	}()
 
-	blockAction, allFirewallActions := buildUniversalFirewallAction(config09, factory)
+	blockAction, allFirewallActions := buildEventFirewallAction(config09, factory)
 	blockManager, err := blockmanager.New(policy, config09.System.BlockDuration, blockAction, database)
 	if err != nil {
 		return err
@@ -266,12 +266,12 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 		}()
 	}
 	if len(allFirewallActions) > 0 {
-		if err := waitForYAML09Socket(localCtx, opts.ControlSocketPath); err != nil {
+		if err := waitForYAMLSocket(localCtx, opts.ControlSocketPath); err != nil {
 			return fmt.Errorf("start YAML 0.9 control socket: %w", err)
 		}
 	}
 	if softFeedEnabled {
-		if err := waitForYAML09Socket(localCtx, softFeedPath); err != nil {
+		if err := waitForYAMLSocket(localCtx, softFeedPath); err != nil {
 			return fmt.Errorf("start YAML 0.9 soft-feed socket: %w", err)
 		}
 	}
@@ -334,7 +334,7 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 		} else if source.Type == "journald" {
 			sourcePaths[sourceID] = "journald"
 			cursorPath := config09.System.Database + ".journal-" + sourceID + ".cursor"
-			follower = reader.NewJournalUniversal(sourceID, cursorPath, logger, opts.Once)
+			follower = reader.NewJournalEvent(sourceID, cursorPath, logger, opts.Once)
 		} else {
 			sourcePaths[sourceID] = "pipe"
 			follower, err = reader.NewPipe(sourceID, source.Command)
@@ -406,8 +406,8 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 				fmt.Fprintln(os.Stdout, line.Text)
 			}
 			compiled := definitions[line.Source]
-			parseContext := parser.YAML09ParseContext{Location: time.Local, Year: time.Now().Year()}
-			var parsed parser.YAML09RecordParse
+			parseContext := parser.YAMLParseContext{Location: time.Local, Year: time.Now().Year()}
+			var parsed parser.YAMLRecordParse
 			if line.Journal != nil {
 				parsed = compiled.ParseJournalRecords(parser.JournalRecord{
 					Timestamp: line.Journal.Timestamp, Cursor: line.Journal.Cursor, UID: line.Journal.UID,
@@ -487,7 +487,7 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 							logger.Info("YAML 0.9 void action suppressed", "rule", detection.RuleID, "ip", detection.GroupIP, "dedupe_for", detection.DedupeFor)
 						}
 					case "challenge":
-						outcome, err := softManager.ProcessUniversal(ctx, *detection, time.Now())
+						outcome, err := softManager.ProcessEvent(ctx, *detection, time.Now())
 						logger.Info("YAML 0.9 challenge decision", "outcome", outcome, "source", detection.SourceID, "rule", detection.RuleID, "ip", detection.GroupIP)
 						if err != nil {
 							logger.Error("persist YAML 0.9 challenge decision", "rule", detection.RuleID, "error", err)
@@ -510,7 +510,7 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 					break
 				}
 			}
-			if metricsErr := metricCollector.AddUniversalLine(parsed.Events, lineMatched); metricsErr != nil {
+			if metricsErr := metricCollector.AddEventLine(parsed.Events, lineMatched); metricsErr != nil {
 				processingError = fmt.Errorf("record YAML 0.9 line metrics: %w", metricsErr)
 			}
 			if processingError != nil {
@@ -588,7 +588,7 @@ func config09HasChallenge(cfg config.Config) bool {
 	return false
 }
 
-func buildUniversalFirewallAction(cfg config.Config, factory universalBackendFactory) (action.Action, []action.Action) {
+func buildEventFirewallAction(cfg config.Config, factory universalBackendFactory) (action.Action, []action.Action) {
 	byRule := make(map[string]action.Action)
 	byBackend := map[string]action.Action{}
 	backendByRule := make(map[string]string)
@@ -634,10 +634,10 @@ func buildUniversalFirewallAction(cfg config.Config, factory universalBackendFac
 }
 
 func universalWhitelist(values []string) func(netip.Addr, string) bool {
-	return func(ip netip.Addr, _ string) bool { return isUniversalWhitelisted(values, ip) }
+	return func(ip netip.Addr, _ string) bool { return isEventWhitelisted(values, ip) }
 }
 
-func isUniversalWhitelisted(values []string, ip netip.Addr) bool {
+func isEventWhitelisted(values []string, ip netip.Addr) bool {
 	ip = ip.Unmap()
 	for _, value := range values {
 		if prefix, err := netip.ParsePrefix(value); err == nil && prefix.Contains(ip) {
@@ -650,7 +650,7 @@ func isUniversalWhitelisted(values []string, ip netip.Addr) bool {
 	return false
 }
 
-func waitForYAML09Socket(ctx context.Context, path string) error {
+func waitForYAMLSocket(ctx context.Context, path string) error {
 	deadline := time.NewTimer(3 * time.Second)
 	defer deadline.Stop()
 	ticker := time.NewTicker(5 * time.Millisecond)

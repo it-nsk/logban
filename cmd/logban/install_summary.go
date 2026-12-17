@@ -27,64 +27,17 @@ func installSummaryCommand(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if isYAML09Document(data) {
-		if *logFile != "" {
-			return fmt.Errorf("--log-file cannot be used with YAML 0.9; configure sources.<id>.path")
-		}
-		cfg, err := config.Decode(strings.NewReader(string(data)))
-		if err != nil {
-			return err
-		}
-		return printYAMLInstallSummary(out, cfg)
+	if *logFile != "" {
+		return fmt.Errorf("--log-file is not supported; configure sources.<id>.path")
 	}
-	cfg, err := config.LoadLegacyWithLogFile(*configPath, *logFile)
+	cfg, err := config.Decode(strings.NewReader(string(data)))
 	if err != nil {
 		return err
 	}
-
-	var enabled, disabled int
-	ruleOverrides := false
-	for _, rule := range cfg.Engine.Rules {
-		if rule.ExplicitlyDisabled {
-			disabled++
-			continue
-		}
-		enabled++
-		if config.EffectiveRuleAction(cfg.BlockMode, rule) != cfg.BlockMode {
-			ruleOverrides = true
-		}
-	}
-	mode := cfg.BlockMode
-	if mode == config.BlockModeHybrid || ruleOverrides {
-		mode += " (see per-rule actions below)"
-	}
-	fmt.Fprintf(out, "  Protection mode: %s\n", mode)
-	fmt.Fprintf(out, "  Database:        %s\n", terminalText(cfg.DatabasePath))
-	fmt.Fprintf(out, "\n  Log sources (%d)\n", len(cfg.LogSources))
-	if len(cfg.LogSources) == 0 {
-		fmt.Fprintln(out, "    WARNING: No log sources. Monitoring is paused. Add a source and enable a rule.")
-	}
-	for _, source := range cfg.LogSources {
-		fmt.Fprintf(out, "    %s (%s)\n", terminalText(source.ID), source.Format)
-		for _, path := range source.Paths {
-			fmt.Fprintf(out, "      %s\n", terminalText(path))
-		}
-	}
-	fmt.Fprintf(out, "\n  Enabled rules (%d)", enabled)
-	if disabled > 0 {
-		fmt.Fprintf(out, " · %d disabled", disabled)
-	}
-	fmt.Fprintln(out)
-	for _, rule := range cfg.Engine.Rules {
-		if !rule.ExplicitlyDisabled {
-			fmt.Fprintf(out, "    %s  [%s → %s]\n", terminalText(rule.ID),
-				terminalText(rule.LogSource), config.EffectiveRuleAction(cfg.BlockMode, rule))
-		}
-	}
-	return nil
+	return printInstallSummary(out, cfg)
 }
 
-func printYAMLInstallSummary(out io.Writer, cfg config.Config) error {
+func printInstallSummary(out io.Writer, cfg config.Config) error {
 	sourceIDs := make([]string, 0, len(cfg.Sources))
 	for id := range cfg.Sources {
 		sourceIDs = append(sourceIDs, id)

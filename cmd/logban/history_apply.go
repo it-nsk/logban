@@ -125,14 +125,14 @@ func historyRewriteApplyCommand(ctx context.Context, args []string, out io.Write
 		return fmt.Errorf("system.rewrite_history is false; refusing historical rewrite apply")
 	}
 	yc = lockedConfig
-	stored, err := history.ReadUniversalRewritePlanArtifact(planPath)
+	stored, err := history.ReadEventRewritePlanArtifact(planPath)
 	if err != nil {
 		return err
 	}
 	if stored.PlanID != confirm {
 		return fmt.Errorf("confirmation plan ID does not match artifact")
 	}
-	fresh, err := buildUniversalRewriteArtifact(ctx, *yc, manifest, tempDir, time.Now().UTC())
+	fresh, err := buildEventRewriteArtifact(ctx, *yc, manifest, tempDir, time.Now().UTC())
 	if err != nil {
 		return err
 	}

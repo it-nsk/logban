@@ -29,11 +29,6 @@ func syscallExec(path string, args []string, env []string) error {
 	return syscall.Exec(path, args, env)
 }
 
-func isYAML09Document(data []byte) bool {
-	trimmed := strings.TrimSpace(string(data))
-	return trimmed != "" && !strings.HasPrefix(trimmed, "{")
-}
-
 func makeYAMLLaunchPlan(cfg config.Config, controlSocket string) (yamlLaunchPlan, error) {
 	plan := yamlLaunchPlan{BlockTCPPorts: append([]uint16(nil), cfg.System.BlockTCPPorts...)}
 	for _, rule := range cfg.Rules {
@@ -99,7 +94,7 @@ func defaultYAMLLaunchHooks() yamlLaunchHooks {
 	}
 }
 
-func launchYAML09(ctx context.Context, args []string, options runOptions, cfg config.Config, logger *slog.Logger, hooks yamlLaunchHooks) error {
+func launchYAML(ctx context.Context, args []string, options runOptions, cfg config.Config, logger *slog.Logger, hooks yamlLaunchHooks) error {
 	if options.LogFile != "" {
 		return fmt.Errorf("--log-file cannot be used with YAML 0.9; configure sources.<id>.path or paths")
 	}

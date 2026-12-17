@@ -126,7 +126,7 @@ type importManifest struct {
 	WarmupFrom       string          `json:"warmup_from,omitempty"`
 	WarmupComplete   bool            `json:"warmup_complete"`
 	Files            []manifestFile  `json:"files"`
-	UniversalConfig  json.RawMessage `json:"universal_config,omitempty"`
+	EventConfig      json.RawMessage `json:"universal_config,omitempty"`
 }
 
 type manifestFile struct {

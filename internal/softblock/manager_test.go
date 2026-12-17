@@ -55,7 +55,7 @@ func TestProcessUsesSiteRuleIPKeyAndDoesNotExtend(t *testing.T) {
 	}
 }
 
-func TestProcessUniversalUsesSourceSiteRuleAndTypedIP(t *testing.T) {
+func TestProcessEventUsesSourceSiteRuleAndTypedIP(t *testing.T) {
 	store, err := storage.Open(filepath.Join(t.TempDir(), "state.sqlite"))
 	if err != nil {
 		t.Fatal(err)
@@ -79,22 +79,22 @@ func TestProcessUniversalUsesSourceSiteRuleAndTypedIP(t *testing.T) {
 		t.Fatal(err)
 	}
 	detection := engine.Detection{RuleID: "captcha-rule", SourceID: "nginx", ParserID: "access", ActionType: "challenge", GroupIP: netip.MustParseAddr("::ffff:192.0.2.55")}
-	first, err := manager.ProcessUniversal(context.Background(), detection, now)
+	first, err := manager.ProcessEvent(context.Background(), detection, now)
 	if err != nil || first != OutcomeCreated {
 		t.Fatalf("first universal challenge=%s err=%v", first, err)
 	}
-	repeat, err := manager.ProcessUniversal(context.Background(), detection, now.Add(30*time.Second))
+	repeat, err := manager.ProcessEvent(context.Background(), detection, now.Add(30*time.Second))
 	if err != nil || repeat != OutcomeAlreadyActive {
 		t.Fatalf("repeat universal challenge=%s err=%v", repeat, err)
 	}
 	wrongSource := detection
 	wrongSource.SourceID = "other"
-	if outcome, err := manager.ProcessUniversal(context.Background(), wrongSource, now); err != nil || outcome != OutcomeSkipped {
+	if outcome, err := manager.ProcessEvent(context.Background(), wrongSource, now); err != nil || outcome != OutcomeSkipped {
 		t.Fatalf("wrong source outcome=%s err=%v", outcome, err)
 	}
 	wrongAction := detection
 	wrongAction.ActionType = "firewall"
-	if outcome, err := manager.ProcessUniversal(context.Background(), wrongAction, now); err != nil || outcome != OutcomeSkipped {
+	if outcome, err := manager.ProcessEvent(context.Background(), wrongAction, now); err != nil || outcome != OutcomeSkipped {
 		t.Fatalf("wrong action outcome=%s err=%v", outcome, err)
 	}
 	// Reopen with YAML settings. A matching lease must retain its original expiry.
@@ -103,11 +103,11 @@ func TestProcessUniversalUsesSourceSiteRuleAndTypedIP(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings := config.Config{
-		SoftBlock: &config.YAML09SoftBlock{CookieTTL: 30 * time.Minute, Sites: map[string]config.YAML09Site{
+		SoftBlock: &config.YAMLSoftBlock{CookieTTL: 30 * time.Minute, Sites: map[string]config.YAMLSite{
 			"main": {Hosts: []string{"example.test"}, LogSources: []string{"nginx"}},
 		}},
-		Actions: map[string]config.YAML09Action{"check": {Type: "challenge"}},
-		Rules:   map[string]config.YAML09Rule{"captcha-rule": {Event: "nginx.access", Action: "check"}},
+		Actions: map[string]config.YAMLAction{"check": {Type: "challenge"}},
+		Rules:   map[string]config.YAMLRule{"captcha-rule": {Event: "nginx.access", Action: "check"}},
 	}
 	if err := restarted.RestoreChallenges(context.Background(), settings, now.Add(30*time.Second), nil); err != nil {
 		t.Fatal(err)

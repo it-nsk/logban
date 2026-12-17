@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -13,28 +12,17 @@ import (
 
 func TestNginxSnippetPreviewAndWrite(t *testing.T) {
 	root := t.TempDir()
-	configFile := filepath.Join(root, "config.json")
-	configData, err := json.Marshal(map[string]any{
-		"log_sources": map[string]any{"web": map[string]any{
-			"path": "/tmp/web.log", "format": "nginx_custom",
-			"log_format": `$remote_addr [$time_local] "$request" $status $body_bytes_sent $logban_response_origin`,
-		}},
-		"database_path": "/tmp/state.sqlite", "block_mode": "dry_run", "block_duration": "1m",
-		"soft_block": map[string]any{"cookie_ttl": "30m", "sites": map[string]any{
-			"bgt": map[string]any{"hosts": []string{"bgt.my"}, "log_sources": []string{"web"}},
-		}},
-		"engine": map[string]any{"rules": []any{map[string]any{
-			"id": "limit", "log_source": "web", "path_regex": "^/$", "window": "5s", "threshold": 2, "group_by": "ip",
-		}}},
-	})
+	configFile := filepath.Join(root, "config.yaml")
+	configData, err := os.ReadFile("../../config.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
+	configData = []byte(strings.Replace(string(configData), "/var/lib/logban/db.sqlite", filepath.Join(root, "state.sqlite"), 1))
 	if err := os.WriteFile(configFile, configData, 0600); err != nil {
 		t.Fatal(err)
 	}
 	outputDir := filepath.Join(root, "snippets")
-	args := []string{"nginx-snippet", "--config", configFile, "--site", "bgt", "--output", outputDir}
+	args := []string{"nginx-snippet", "--config", configFile, "--site", "main", "--output", outputDir}
 	var preview bytes.Buffer
 	if err := executeCommand(context.Background(), args, slog.Default(), &preview); err != nil {
 		t.Fatal(err)

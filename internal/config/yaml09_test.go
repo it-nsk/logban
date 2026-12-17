@@ -14,7 +14,7 @@ import (
 	"github.com/it-nsk/logban/internal/request"
 )
 
-const validYAML09Sample = `
+const validYAMLSample = `
 system:
   database: /var/lib/logban/db.sqlite
   whitelist:
@@ -78,8 +78,8 @@ actions:
     backend: iptables
 `
 
-func TestYAML09UniqueByRequiresTypedSourceFieldAndBuildsEngine(t *testing.T) {
-	doc := strings.Replace(validYAML09Sample, "            status: int\n", "            status: int\n            destination_port: int\n", 1)
+func TestYAMLUniqueByRequiresTypedSourceFieldAndBuildsEngine(t *testing.T) {
+	doc := strings.Replace(validYAMLSample, "            status: int\n", "            status: int\n            destination_port: int\n", 1)
 	doc = strings.Replace(doc, "    group_by: [ip]\n", "    group_by: [ip]\n    unique_by: destination_port\n", 1)
 	cfg, err := Decode(strings.NewReader(doc))
 	if err != nil {
@@ -98,7 +98,7 @@ func TestYAML09UniqueByRequiresTypedSourceFieldAndBuildsEngine(t *testing.T) {
 }
 
 func TestDecodeSampleShape(t *testing.T) {
-	cfg, err := Decode(strings.NewReader(validYAML09Sample))
+	cfg, err := Decode(strings.NewReader(validYAMLSample))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,8 +131,8 @@ func TestDecodeSampleShape(t *testing.T) {
 	}
 }
 
-func TestYAML09FirewallPoliciesReachDetection(t *testing.T) {
-	doc := strings.Replace(validYAML09Sample, "system:\n", "system:\n  block_duration: 20m\n  block_tcp_ports: [80, 443]\n", 1)
+func TestYAMLFirewallPoliciesReachDetection(t *testing.T) {
+	doc := strings.Replace(validYAMLSample, "system:\n", "system:\n  block_duration: 20m\n  block_tcp_ports: [80, 443]\n", 1)
 	doc = strings.Replace(doc, "    threshold: 8\n", "    threshold: 1\n", 1)
 	doc = strings.Replace(doc, "    action: challenge_1\n", "    action: firewall_iptables\n    block_duration: 1s\n    repeat_block_multiplier: 3\n    repeat_block_max_duration: 24h\n", 1)
 	cfg, err := Decode(strings.NewReader(doc))
@@ -164,7 +164,7 @@ func TestYAML09FirewallPoliciesReachDetection(t *testing.T) {
 	}
 }
 
-func TestYAML09FirewallPolicyDefaultsAndPermanentNftables(t *testing.T) {
+func TestYAMLFirewallPolicyDefaultsAndPermanentNftables(t *testing.T) {
 	for _, tc := range []struct {
 		name, ruleFields string
 		wantDuration     time.Duration
@@ -174,7 +174,7 @@ func TestYAML09FirewallPolicyDefaultsAndPermanentNftables(t *testing.T) {
 		{name: "permanent nftables", ruleFields: "    block_duration: permanent\n", wantPermanent: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			doc := strings.Replace(validYAML09Sample, "    action: challenge_1\n", "    action: firewall_nft\n"+tc.ruleFields, 1)
+			doc := strings.Replace(validYAMLSample, "    action: challenge_1\n", "    action: firewall_nft\n"+tc.ruleFields, 1)
 			doc = strings.Replace(doc, "    threshold: 8\n", "    threshold: 1\n", 1)
 			cfg, err := Decode(strings.NewReader(doc))
 			if err != nil {
@@ -198,8 +198,8 @@ func TestYAML09FirewallPolicyDefaultsAndPermanentNftables(t *testing.T) {
 	}
 }
 
-func TestYAML09VoidDedupeForReachesDetection(t *testing.T) {
-	doc := strings.Replace(validYAML09Sample, "    threshold: 8\n", "    threshold: 1\n", 1)
+func TestYAMLVoidDedupeForReachesDetection(t *testing.T) {
+	doc := strings.Replace(validYAMLSample, "    threshold: 8\n", "    threshold: 1\n", 1)
 	doc = strings.Replace(doc, "    action: challenge_1\n", "    action: observe\n", 1)
 	cfg, err := Decode(strings.NewReader(doc))
 	if err != nil {
@@ -223,12 +223,12 @@ func TestYAML09VoidDedupeForReachesDetection(t *testing.T) {
 	}
 }
 
-func TestYAML09VoidDedupeForMinimumMatchesStoragePrecision(t *testing.T) {
-	belowMinimum := strings.Replace(validYAML09Sample, "dedupe_for: 1m", "dedupe_for: 999µs", 1)
+func TestYAMLVoidDedupeForMinimumMatchesStoragePrecision(t *testing.T) {
+	belowMinimum := strings.Replace(validYAMLSample, "dedupe_for: 1m", "dedupe_for: 999µs", 1)
 	if _, err := Decode(strings.NewReader(belowMinimum)); err == nil {
 		t.Fatal("void dedupe_for below 1ms was accepted")
 	}
-	minimum := strings.Replace(validYAML09Sample, "dedupe_for: 1m", "dedupe_for: 1ms", 1)
+	minimum := strings.Replace(validYAMLSample, "dedupe_for: 1m", "dedupe_for: 1ms", 1)
 	cfg, err := Decode(strings.NewReader(minimum))
 	if err != nil {
 		t.Fatalf("void dedupe_for at 1ms was rejected: %v", err)
@@ -238,12 +238,12 @@ func TestYAML09VoidDedupeForMinimumMatchesStoragePrecision(t *testing.T) {
 	}
 }
 
-func TestYAML09BuildEngineCanEnableIdleWindowExpiry(t *testing.T) {
-	cfg, err := Decode(strings.NewReader(validYAML09Sample))
+func TestYAMLBuildEngineCanEnableIdleWindowExpiry(t *testing.T) {
+	cfg, err := Decode(strings.NewReader(validYAMLSample))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.Rules["site-soft"] = func() YAML09Rule {
+	cfg.Rules["site-soft"] = func() YAMLRule {
 		rule := cfg.Rules["site-soft"]
 		rule.Threshold = 2
 		return rule
@@ -270,25 +270,25 @@ func TestYAML09BuildEngineCanEnableIdleWindowExpiry(t *testing.T) {
 }
 
 func TestDecodeValidatesLegacyFirewallPolicyLimits(t *testing.T) {
-	permanentIPTables := strings.Replace(validYAML09Sample, "action: challenge_1", "action: firewall_iptables", 1)
+	permanentIPTables := strings.Replace(validYAMLSample, "action: challenge_1", "action: firewall_iptables", 1)
 	permanentIPTables = strings.Replace(permanentIPTables, "    action: firewall_iptables\n", "    action: firewall_iptables\n    block_duration: permanent\n", 1)
-	tooLongIPTables := strings.Replace(validYAML09Sample, "action: challenge_1", "action: firewall_iptables", 1)
+	tooLongIPTables := strings.Replace(validYAMLSample, "action: challenge_1", "action: firewall_iptables", 1)
 	tooLongIPTables = strings.Replace(tooLongIPTables, "    action: firewall_iptables\n", "    action: firewall_iptables\n    block_duration: 2147484s\n", 1)
-	missingRepeatMax := strings.Replace(validYAML09Sample, "action: challenge_1", "action: firewall_nft", 1)
+	missingRepeatMax := strings.Replace(validYAMLSample, "action: challenge_1", "action: firewall_nft", 1)
 	missingRepeatMax = strings.Replace(missingRepeatMax, "    action: firewall_nft\n", "    action: firewall_nft\n    repeat_block_multiplier: 2\n", 1)
-	challengeDuration := strings.Replace(validYAML09Sample, "    action: challenge_1\n", "    action: challenge_1\n    block_duration: 10m\n", 1)
-	invalidSystemDuration := strings.Replace(validYAML09Sample, "system:\n", "system:\n  block_duration: 90s\n", 1)
-	duplicatePorts := strings.Replace(validYAML09Sample, "system:\n", "system:\n  block_tcp_ports: [80, 80]\n", 1)
-	badPort := strings.Replace(validYAML09Sample, "system:\n", "system:\n  block_tcp_ports: [65536]\n", 1)
-	tooLongRepeatIPTables := strings.Replace(validYAML09Sample, "action: challenge_1", "action: firewall_iptables", 1)
+	challengeDuration := strings.Replace(validYAMLSample, "    action: challenge_1\n", "    action: challenge_1\n    block_duration: 10m\n", 1)
+	invalidSystemDuration := strings.Replace(validYAMLSample, "system:\n", "system:\n  block_duration: 90s\n", 1)
+	duplicatePorts := strings.Replace(validYAMLSample, "system:\n", "system:\n  block_tcp_ports: [80, 80]\n", 1)
+	badPort := strings.Replace(validYAMLSample, "system:\n", "system:\n  block_tcp_ports: [65536]\n", 1)
+	tooLongRepeatIPTables := strings.Replace(validYAMLSample, "action: challenge_1", "action: firewall_iptables", 1)
 	tooLongRepeatIPTables = strings.Replace(tooLongRepeatIPTables, "    action: firewall_iptables\n", "    action: firewall_iptables\n    repeat_block_multiplier: 2\n    repeat_block_max_duration: 2147484s\n", 1)
-	tooShortRuleDuration := strings.Replace(validYAML09Sample, "action: challenge_1", "action: firewall_nft", 1)
+	tooShortRuleDuration := strings.Replace(validYAMLSample, "action: challenge_1", "action: firewall_nft", 1)
 	tooShortRuleDuration = strings.Replace(tooShortRuleDuration, "    action: firewall_nft\n", "    action: firewall_nft\n    block_duration: 999ms\n", 1)
-	tooShortRepeatMax := strings.Replace(validYAML09Sample, "action: challenge_1", "action: firewall_nft", 1)
+	tooShortRepeatMax := strings.Replace(validYAMLSample, "action: challenge_1", "action: firewall_nft", 1)
 	tooShortRepeatMax = strings.Replace(tooShortRepeatMax, "    action: firewall_nft\n", "    action: firewall_nft\n    repeat_block_multiplier: 2\n    repeat_block_max_duration: 999ms\n", 1)
-	tooLargeMultiplier := strings.Replace(validYAML09Sample, "action: challenge_1", "action: firewall_nft", 1)
+	tooLargeMultiplier := strings.Replace(validYAMLSample, "action: challenge_1", "action: firewall_nft", 1)
 	tooLargeMultiplier = strings.Replace(tooLargeMultiplier, "    action: firewall_nft\n", "    action: firewall_nft\n    repeat_block_multiplier: 17\n    repeat_block_max_duration: 24h\n", 1)
-	zeroMultiplier := strings.Replace(validYAML09Sample, "action: challenge_1", "action: firewall_nft", 1)
+	zeroMultiplier := strings.Replace(validYAMLSample, "action: challenge_1", "action: firewall_nft", 1)
 	zeroMultiplier = strings.Replace(zeroMultiplier, "    action: firewall_nft\n", "    action: firewall_nft\n    repeat_block_multiplier: 0\n", 1)
 	for _, tc := range []struct{ name, doc string }{
 		{"permanent iptables", permanentIPTables},
@@ -310,7 +310,7 @@ func TestDecodeValidatesLegacyFirewallPolicyLimits(t *testing.T) {
 			}
 		})
 	}
-	maxDuration := strings.Replace(validYAML09Sample, "action: challenge_1", "action: firewall_iptables", 1)
+	maxDuration := strings.Replace(validYAMLSample, "action: challenge_1", "action: firewall_iptables", 1)
 	maxDuration = strings.Replace(maxDuration, "    action: firewall_iptables\n", "    action: firewall_iptables\n    block_duration: 2147483s\n", 1)
 	if _, err := Decode(strings.NewReader(maxDuration)); err != nil {
 		t.Fatalf("iptables exact maximum duration was rejected: %v", err)
@@ -351,7 +351,7 @@ func TestConfigCompilesSourceAndParsesFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	line := `203.0.113.7 - - [10/Oct/2000:13:55:36 -0700] "GET /?a=1 HTTP/1.1" 200 123 "-" "fixture-agent" "origin.test"`
-	event, err := compiled.ParseRecord(line, parser.YAML09ParseContext{})
+	event, err := compiled.ParseRecord(line, parser.YAMLParseContext{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,7 +376,7 @@ func TestConfigCompilesSourceAndParsesFixture(t *testing.T) {
 		}
 	}
 	if !event.Timestamp.Equal(legacy.Timestamp) || event.IP == nil || *event.IP != legacy.IP {
-		t.Errorf("timestamp/IP differ from legacy: YAML09=(%v,%v), legacy=(%v,%v)", event.Timestamp, event.IP, legacy.Timestamp, legacy.IP)
+		t.Errorf("timestamp/IP differ from legacy: YAML=(%v,%v), legacy=(%v,%v)", event.Timestamp, event.IP, legacy.Timestamp, legacy.IP)
 	}
 	parityFields := map[string]any{
 		"method": legacy.Method, "path": legacy.Path, "status": int64(legacy.Status),
@@ -388,7 +388,7 @@ func TestConfigCompilesSourceAndParsesFixture(t *testing.T) {
 	parityFields["bytes"] = *legacy.ResponseBytes
 	for name, want := range parityFields {
 		if got := event.Fields[name].Value; got != want {
-			t.Errorf("YAML09 field %q = %#v; legacy = %#v", name, got, want)
+			t.Errorf("YAML field %q = %#v; legacy = %#v", name, got, want)
 		}
 	}
 }
@@ -438,7 +438,7 @@ func TestConfigParserAndEngineIntegration(t *testing.T) {
 	processLine := func(at time.Time, path string) (outcome, outcome) {
 		t.Helper()
 		line := fmt.Sprintf(`203.0.113.7 - - [%s] "GET %s HTTP/1.1" 200 123 "-" "fixture-agent" "application"`, at.Format("02/Jan/2006:15:04:05 -0700"), path)
-		event, parseErr := compiledParser.ParseRecord(line, parser.YAML09ParseContext{})
+		event, parseErr := compiledParser.ParseRecord(line, parser.YAMLParseContext{})
 		if parseErr != nil {
 			t.Fatal(parseErr)
 		}
@@ -493,7 +493,7 @@ func TestConfigParserAndEngineIntegration(t *testing.T) {
 }
 
 func TestDecodeAcceptsDayDurationSuffix(t *testing.T) {
-	doc := strings.Replace(validYAML09Sample, "window: 10s", "window: 1d", 1)
+	doc := strings.Replace(validYAMLSample, "window: 10s", "window: 1d", 1)
 	doc = strings.Replace(doc, "dedupe_for: 1m", "dedupe_for: 1d", 1)
 	doc = strings.Replace(doc, "cookie_ttl: 30m", "cookie_ttl: 1d", 1)
 	cfg, err := Decode(strings.NewReader(doc))
@@ -513,12 +513,12 @@ func TestDecodeAcceptsDayDurationSuffix(t *testing.T) {
 
 func TestDecodeRejectsPathsAndValidatesPerSourceStartPosition(t *testing.T) {
 	for _, value := range []string{"[]", "[/var/log/nginx/site_logban-rotated.log]", "null"} {
-		doc := strings.Replace(validYAML09Sample, "    path: /var/log/nginx/site_logban.log\n", "    paths: "+value+"\n", 1)
+		doc := strings.Replace(validYAMLSample, "    path: /var/log/nginx/site_logban.log\n", "    paths: "+value+"\n", 1)
 		if _, err := Decode(strings.NewReader(doc)); err == nil {
 			t.Fatalf("paths: %s was accepted", value)
 		}
 	}
-	cfg, err := Decode(strings.NewReader(validYAML09Sample))
+	cfg, err := Decode(strings.NewReader(validYAMLSample))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -526,7 +526,7 @@ func TestDecodeRejectsPathsAndValidatesPerSourceStartPosition(t *testing.T) {
 		t.Fatalf("default start_position = %q, want end", got)
 	}
 	for _, position := range []string{"beginning", "end"} {
-		doc := strings.Replace(validYAML09Sample, "    type: file\n", "    type: file\n    start_position: "+position+"\n", 1)
+		doc := strings.Replace(validYAMLSample, "    type: file\n", "    type: file\n    start_position: "+position+"\n", 1)
 		cfg, err := Decode(strings.NewReader(doc))
 		if err != nil {
 			t.Fatalf("start_position %q: %v", position, err)
@@ -535,14 +535,14 @@ func TestDecodeRejectsPathsAndValidatesPerSourceStartPosition(t *testing.T) {
 			t.Fatalf("start_position = %q, want %q", got, position)
 		}
 	}
-	invalid := strings.Replace(validYAML09Sample, "    type: file\n", "    type: file\n    start_position: middle\n", 1)
+	invalid := strings.Replace(validYAMLSample, "    type: file\n", "    type: file\n    start_position: middle\n", 1)
 	if _, err := Decode(strings.NewReader(invalid)); err == nil {
 		t.Fatal("invalid start_position was accepted")
 	}
 }
 
 func TestDecodeRequiresGloballyUniqueEventIDs(t *testing.T) {
-	doc := strings.Replace(validYAML09Sample,
+	doc := strings.Replace(validYAMLSample,
 		"rules:\n", "  second_source:\n    type: file\n    path: /var/log/nginx/second.log\n    events:\n      nginx_access_1:\n        match: '^(?P<timestamp>.*)$'\n        parse:\n          timestamp:\n            type: datetime\n            format: RFC3339Nano\n          fields: {}\nrules:\n", 1)
 	if _, err := Decode(strings.NewReader(doc)); err == nil || !strings.Contains(err.Error(), "globally unique") {
 		t.Fatalf("duplicate event ID error = %v", err)
@@ -554,10 +554,10 @@ func TestDecodeRejectsUnknownFieldsAndMultipleDocuments(t *testing.T) {
 		name string
 		doc  string
 	}{
-		{name: "unknown top-level field", doc: strings.Replace(validYAML09Sample, "system:\n", "unexpected: true\nsystem:\n", 1)},
-		{name: "unknown nested field", doc: strings.Replace(validYAML09Sample, "    type: file\n", "    type: file\n    parser: legacy\n", 1)},
-		{name: "unknown condition field", doc: strings.Replace(validYAML09Sample, "        operator: regex\n", "        operator: regex\n        regex_flags: i\n", 1)},
-		{name: "second document", doc: validYAML09Sample + "\n---\nother: true\n"},
+		{name: "unknown top-level field", doc: strings.Replace(validYAMLSample, "system:\n", "unexpected: true\nsystem:\n", 1)},
+		{name: "unknown nested field", doc: strings.Replace(validYAMLSample, "    type: file\n", "    type: file\n    parser: legacy\n", 1)},
+		{name: "unknown condition field", doc: strings.Replace(validYAMLSample, "        operator: regex\n", "        operator: regex\n        regex_flags: i\n", 1)},
+		{name: "second document", doc: validYAMLSample + "\n---\nother: true\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := Decode(strings.NewReader(tc.doc)); err == nil {
@@ -569,7 +569,7 @@ func TestDecodeRejectsUnknownFieldsAndMultipleDocuments(t *testing.T) {
 
 func TestDecodeValidatesRequiredTypesAndReferences(t *testing.T) {
 	existsWithNull := strings.Replace(
-		validYAML09Sample,
+		validYAMLSample,
 		`      - field: path
         operator: regex
         value: '^/$'`,
@@ -586,21 +586,21 @@ func TestDecodeValidatesRequiredTypesAndReferences(t *testing.T) {
 		name string
 		doc  string
 	}{
-		{name: "missing system boolean", doc: strings.Replace(validYAML09Sample, "  release_missing: false\n", "", 1)},
-		{name: "invalid database path", doc: strings.Replace(validYAML09Sample, "/var/lib/logban/db.sqlite", "relative.sqlite", 1)},
-		{name: "wrong condition value type", doc: strings.Replace(validYAML09Sample, "value: '^/$'", "value: 42", 1)},
-		{name: "unknown condition field", doc: strings.Replace(validYAML09Sample, "field: path", "field: missing", 1)},
-		{name: "invalid event reference", doc: strings.Replace(validYAML09Sample, "nginx_access_log1.nginx_access_1", "nginx_access_log1.no_such_event", 1)},
-		{name: "unknown action reference", doc: strings.Replace(validYAML09Sample, "action: challenge_1", "action: missing_action", 1)},
-		{name: "group_by must be an ip list", doc: strings.Replace(validYAML09Sample, "group_by: [ip]", "group_by: ip", 1)},
-		{name: "invalid duration", doc: strings.Replace(validYAML09Sample, "window: 10s", "window: someday", 1)},
-		{name: "invalid whitelist IP", doc: strings.Replace(validYAML09Sample, "192.0.2.10", "example.test", 1)},
-		{name: "invalid event regex", doc: strings.Replace(validYAML09Sample, `match: '^(?P<ip>\S+) - - \[(?P<timestamp>[^\]]+)\] "(?P<method>\S+) (?P<path>[^? ]+)(?:\?[^ ]*)? (?P<protocol>[^"]+)" (?P<status>\d{3}) (?P<bytes>\d+) "(?:[^"\\]|\\.)*" "(?P<user_agent>(?:[^"\\]|\\.)*)" "(?P<response_origin>[^"]*)"$'`, `match: '['`, 1)},
-		{name: "invalid condition regex", doc: strings.Replace(validYAML09Sample, "value: '^/$'", "value: '['", 1)},
-		{name: "missing void dedupe", doc: strings.Replace(validYAML09Sample, "    dedupe_for: 1m\n", "", 1)},
-		{name: "invalid firewall backend", doc: strings.Replace(validYAML09Sample, "backend: nftables", "backend: shell", 1)},
-		{name: "challenge source unbound", doc: strings.Replace(validYAML09Sample, "        - nginx_access_log1\n", "        - another_source\n", 1)},
-		{name: "invalid site host", doc: strings.Replace(validYAML09Sample, "- example.test", "- Example.TEST", 1)},
+		{name: "missing system boolean", doc: strings.Replace(validYAMLSample, "  release_missing: false\n", "", 1)},
+		{name: "invalid database path", doc: strings.Replace(validYAMLSample, "/var/lib/logban/db.sqlite", "relative.sqlite", 1)},
+		{name: "wrong condition value type", doc: strings.Replace(validYAMLSample, "value: '^/$'", "value: 42", 1)},
+		{name: "unknown condition field", doc: strings.Replace(validYAMLSample, "field: path", "field: missing", 1)},
+		{name: "invalid event reference", doc: strings.Replace(validYAMLSample, "nginx_access_log1.nginx_access_1", "nginx_access_log1.no_such_event", 1)},
+		{name: "unknown action reference", doc: strings.Replace(validYAMLSample, "action: challenge_1", "action: missing_action", 1)},
+		{name: "group_by must be an ip list", doc: strings.Replace(validYAMLSample, "group_by: [ip]", "group_by: ip", 1)},
+		{name: "invalid duration", doc: strings.Replace(validYAMLSample, "window: 10s", "window: someday", 1)},
+		{name: "invalid whitelist IP", doc: strings.Replace(validYAMLSample, "192.0.2.10", "example.test", 1)},
+		{name: "invalid event regex", doc: strings.Replace(validYAMLSample, `match: '^(?P<ip>\S+) - - \[(?P<timestamp>[^\]]+)\] "(?P<method>\S+) (?P<path>[^? ]+)(?:\?[^ ]*)? (?P<protocol>[^"]+)" (?P<status>\d{3}) (?P<bytes>\d+) "(?:[^"\\]|\\.)*" "(?P<user_agent>(?:[^"\\]|\\.)*)" "(?P<response_origin>[^"]*)"$'`, `match: '['`, 1)},
+		{name: "invalid condition regex", doc: strings.Replace(validYAMLSample, "value: '^/$'", "value: '['", 1)},
+		{name: "missing void dedupe", doc: strings.Replace(validYAMLSample, "    dedupe_for: 1m\n", "", 1)},
+		{name: "invalid firewall backend", doc: strings.Replace(validYAMLSample, "backend: nftables", "backend: shell", 1)},
+		{name: "challenge source unbound", doc: strings.Replace(validYAMLSample, "        - nginx_access_log1\n", "        - another_source\n", 1)},
+		{name: "invalid site host", doc: strings.Replace(validYAMLSample, "- example.test", "- Example.TEST", 1)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -612,7 +612,7 @@ func TestDecodeValidatesRequiredTypesAndReferences(t *testing.T) {
 }
 
 func TestDecodeValidatesTypedEqualsInAndExistsConditions(t *testing.T) {
-	validConditions := strings.Replace(validYAML09Sample, `      - field: path
+	validConditions := strings.Replace(validYAMLSample, `      - field: path
         operator: regex
         value: '^/$'`, `      - field: status
         operator: equals
@@ -686,7 +686,7 @@ actions:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := compiled.ParseJournalRecords(parser.JournalRecord{Timestamp: "1700000000000000", Cursor: "c", UID: "0", Unit: "sshd.service", Command: "sshd", Message: "Failed for 192.0.2.1: denied"}, parser.YAML09ParseContext{}); len(got.Events) != 1 {
+	if got := compiled.ParseJournalRecords(parser.JournalRecord{Timestamp: "1700000000000000", Cursor: "c", UID: "0", Unit: "sshd.service", Command: "sshd", Message: "Failed for 192.0.2.1: denied"}, parser.YAMLParseContext{}); len(got.Events) != 1 {
 		t.Fatalf("parsed events = %+v", got)
 	}
 	for _, replacement := range []struct{ old, new string }{
@@ -700,7 +700,7 @@ actions:
 }
 
 func TestDecodePipeSourceUsesArgv(t *testing.T) {
-	doc := strings.Replace(validYAML09Sample,
+	doc := strings.Replace(validYAMLSample,
 		"    type: file\n    path: /var/log/nginx/site_logban.log",
 		"    type: pipe\n    command: [/usr/bin/log-reader, --format, 'plain text']", 1)
 	cfg, err := Decode(strings.NewReader(doc))

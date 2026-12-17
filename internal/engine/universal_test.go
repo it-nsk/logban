@@ -162,7 +162,7 @@ func TestEngineWhitelistNoIPLateAndWindowBoundary(t *testing.T) {
 	}
 }
 
-func TestUniversalWhitelistDoesNotAdvanceWatermarkAndLiveClockExpires(t *testing.T) {
+func TestEventWhitelistDoesNotAdvanceWatermarkAndLiveClockExpires(t *testing.T) {
 	instance, err := NewEngine([]Rule{{
 		ID: "source", Event: "src.event", Window: 5 * time.Second, Threshold: 2, Action: "observe",
 		GroupBy: []string{"ip"}, Conditions: []Condition{{Field: "kind", Operator: "exists"}},

@@ -8,28 +8,28 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-type YAML09RulePatch struct {
-	Event                  *string                   `json:"event,omitempty" yaml:"event,omitempty"`
-	Conditions             *[]config.YAML09Condition `json:"conditions,omitempty" yaml:"conditions,omitempty"`
-	Window                 *string                   `json:"window,omitempty" yaml:"window,omitempty"`
-	Threshold              *int                      `json:"threshold,omitempty" yaml:"threshold,omitempty"`
-	GroupBy                *[]string                 `json:"group_by,omitempty" yaml:"group_by,omitempty"`
-	Action                 *string                   `json:"action,omitempty" yaml:"action,omitempty"`
-	BlockDuration          *string                   `json:"block_duration,omitempty" yaml:"block_duration,omitempty"`
-	BlockPermanent         *bool                     `json:"block_permanent,omitempty" yaml:"block_permanent,omitempty"`
-	RepeatBlockMultiplier  *int                      `json:"repeat_block_multiplier,omitempty" yaml:"repeat_block_multiplier,omitempty"`
-	RepeatBlockMaxDuration *string                   `json:"repeat_block_max_duration,omitempty" yaml:"repeat_block_max_duration,omitempty"`
+type YAMLRulePatch struct {
+	Event                  *string                 `json:"event,omitempty" yaml:"event,omitempty"`
+	Conditions             *[]config.YAMLCondition `json:"conditions,omitempty" yaml:"conditions,omitempty"`
+	Window                 *string                 `json:"window,omitempty" yaml:"window,omitempty"`
+	Threshold              *int                    `json:"threshold,omitempty" yaml:"threshold,omitempty"`
+	GroupBy                *[]string               `json:"group_by,omitempty" yaml:"group_by,omitempty"`
+	Action                 *string                 `json:"action,omitempty" yaml:"action,omitempty"`
+	BlockDuration          *string                 `json:"block_duration,omitempty" yaml:"block_duration,omitempty"`
+	BlockPermanent         *bool                   `json:"block_permanent,omitempty" yaml:"block_permanent,omitempty"`
+	RepeatBlockMultiplier  *int                    `json:"repeat_block_multiplier,omitempty" yaml:"repeat_block_multiplier,omitempty"`
+	RepeatBlockMaxDuration *string                 `json:"repeat_block_max_duration,omitempty" yaml:"repeat_block_max_duration,omitempty"`
 }
 
-type YAML09RuleUpdate struct {
-	Revision string          `json:"revision"`
-	Patch    YAML09RulePatch `json:"patch"`
+type YAMLRuleUpdate struct {
+	Revision string        `json:"revision"`
+	Patch    YAMLRulePatch `json:"patch"`
 }
 
-// SaveYAML09Rule updates only the named rule's explicitly supplied fields.
+// SaveYAMLRule updates only the named rule's explicitly supplied fields.
 // YAML is patched as a yaml.Node tree so unrelated comments and scalar styles
 // survive the write.
-func (s *Service) SaveYAML09Rule(ruleID string, update YAML09RuleUpdate) (YAMLPreview, error) {
+func (s *Service) SaveYAMLRule(ruleID string, update YAMLRuleUpdate) (YAMLPreview, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	lock, err := acquireYAMLConfigLock(s.Path)
@@ -52,7 +52,7 @@ func (s *Service) SaveYAML09Rule(ruleID string, update YAML09RuleUpdate) (YAMLPr
 	if _, ok := validated.Rules[ruleID]; !ok {
 		return YAMLPreview{}, fmt.Errorf("unknown YAML rule %q", ruleID)
 	}
-	patched, err := patchYAML09Rule(data, ruleID, update.Patch)
+	patched, err := patchYAMLRule(data, ruleID, update.Patch)
 	if err != nil {
 		return YAMLPreview{}, err
 	}
@@ -65,7 +65,7 @@ func (s *Service) SaveYAML09Rule(ruleID string, update YAML09RuleUpdate) (YAMLPr
 	return previewFromYAML(patched)
 }
 
-func patchYAML09Rule(data []byte, ruleID string, patch YAML09RulePatch) ([]byte, error) {
+func patchYAMLRule(data []byte, ruleID string, patch YAMLRulePatch) ([]byte, error) {
 	if patch.Event == nil && patch.Conditions == nil && patch.Window == nil && patch.Threshold == nil && patch.GroupBy == nil && patch.Action == nil && patch.BlockDuration == nil && patch.BlockPermanent == nil && patch.RepeatBlockMultiplier == nil && patch.RepeatBlockMaxDuration == nil {
 		return nil, fmt.Errorf("YAML rule update must include at least one field")
 	}
@@ -168,5 +168,5 @@ func previewFromYAML(data []byte) (YAMLPreview, error) {
 	if err != nil {
 		return YAMLPreview{}, err
 	}
-	return summarizeYAML09(data, cfg), nil
+	return summarizeYAML(data, cfg), nil
 }

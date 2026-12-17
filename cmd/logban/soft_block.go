@@ -122,36 +122,17 @@ func softBlockDoctor(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
-	mode := ""
-	if isYAML09Document(data) {
-		cfg, decodeErr := config.Decode(strings.NewReader(string(data)))
-		if decodeErr != nil {
-			return fmt.Errorf("load config: %w", decodeErr)
-		}
-		if cfg.SoftBlock == nil {
-			return fmt.Errorf("soft-block site %q is not configured", siteID)
-		}
-		if _, ok := cfg.SoftBlock.Sites[siteID]; !ok {
-			return fmt.Errorf("soft-block site %q is not configured", siteID)
-		}
-		mode = "rule actions"
-	} else {
-		cfg, loadErr := config.LoadLegacy(configFile)
-		if loadErr != nil {
-			return fmt.Errorf("load config: %w", loadErr)
-		}
-		foundSite := false
-		for _, site := range cfg.SoftBlock.Sites {
-			if site.ID == siteID {
-				foundSite = true
-				break
-			}
-		}
-		if !foundSite {
-			return fmt.Errorf("soft-block site %q is not configured", siteID)
-		}
-		mode = cfg.BlockMode
+	cfg, err := config.Decode(strings.NewReader(string(data)))
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
 	}
+	if cfg.SoftBlock == nil {
+		return fmt.Errorf("soft-block site %q is not configured", siteID)
+	}
+	if _, ok := cfg.SoftBlock.Sites[siteID]; !ok {
+		return fmt.Errorf("soft-block site %q is not configured", siteID)
+	}
+	mode := "rule actions"
 	if _, err := fmt.Fprintf(out, "config: OK (%s)\n", mode); err != nil {
 		return err
 	}

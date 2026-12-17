@@ -10,7 +10,7 @@ import (
 	"github.com/it-nsk/logban/internal/request"
 )
 
-func TestYAML09SecurityParityWith08Goldens(t *testing.T) {
+func TestYAMLSecurityParityWith08Goldens(t *testing.T) {
 	fixture, err := os.ReadFile("testdata/v08_security_events.json")
 	if err != nil {
 		t.Fatal(err)
@@ -20,23 +20,23 @@ func TestYAML09SecurityParityWith08Goldens(t *testing.T) {
 		t.Fatal(err)
 	}
 	location := time.FixedZone("golden/+0700", 7*60*60)
-	parsers := map[string]*YAML09SourceParser{}
-	compile := func(sourceID string, definitions map[string]YAML09EventDefinition) {
+	parsers := map[string]*YAMLSourceParser{}
+	compile := func(sourceID string, definitions map[string]YAMLEventDefinition) {
 		t.Helper()
-		compiled, compileErr := CompileYAML09Source(sourceID, definitions)
+		compiled, compileErr := CompileYAMLSource(sourceID, definitions)
 		if compileErr != nil {
 			t.Fatal(compileErr)
 		}
 		parsers[sourceID] = compiled
 	}
-	compile("nginx_error_source", map[string]YAML09EventDefinition{
+	compile("nginx_error_source", map[string]YAMLEventDefinition{
 		"nginx_error_auth_failure": {
 			Match:           `^(?P<timestamp>\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}) \[error\].*?(?P<reason>password mismatch), client: (?P<ip>[0-9a-fA-F:.]+),.*$`,
 			TimestampFormat: "2006/01/02 15:04:05", IP: "ip",
 			Fields: map[string]request.FieldType{"reason": request.FieldString},
 		},
 	})
-	compile("ssh_source", map[string]YAML09EventDefinition{
+	compile("ssh_source", map[string]YAMLEventDefinition{
 		"ssh_failed_password": {
 			Match:           `^(?P<timestamp>[A-Z][a-z]{2}\s+[ 0-9][0-9] \d{2}:\d{2}:\d{2}) host sshd\[\d+\]: (?P<reason>Failed password) for (?P<user>\S+) from (?P<ip>[0-9a-fA-F:.]+) port (?P<port>\d+) ssh2$`,
 			TimestampFormat: "Jan _2 15:04:05", IP: "ip",
@@ -52,7 +52,7 @@ func TestYAML09SecurityParityWith08Goldens(t *testing.T) {
 			},
 		},
 	})
-	compile("netfilter_source", map[string]YAML09EventDefinition{
+	compile("netfilter_source", map[string]YAMLEventDefinition{
 		"netfilter_block": {
 			Match:           `^(?P<timestamp>[A-Z][a-z]{2}\s+[ 0-9][0-9] \d{2}:\d{2}:\d{2}) host kernel: .*?SRC=(?P<ip>[0-9a-fA-F:.]+).*?PROTO=(?P<protocol>[A-Za-z0-9]+).*?DPT=(?P<destination_port>\d+)$`,
 			TimestampFormat: "Jan _2 15:04:05", IP: "ip",
@@ -82,7 +82,7 @@ func TestYAML09SecurityParityWith08Goldens(t *testing.T) {
 			t.Fatalf("unhandled fixture case %q", tc.Name)
 		}
 		t.Run(tc.Name, func(t *testing.T) {
-			event, parseErr := parsers[sourceID].ParseRecord(tc.Line, YAML09ParseContext{Location: location, Year: 2026})
+			event, parseErr := parsers[sourceID].ParseRecord(tc.Line, YAMLParseContext{Location: location, Year: 2026})
 			if parseErr != nil {
 				t.Fatal(parseErr)
 			}

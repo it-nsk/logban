@@ -14,38 +14,38 @@ import (
 	"github.com/it-nsk/logban/internal/request"
 )
 
-// YAML09EventDefinition is the parser-facing subset of one validated YAML 0.9
+// YAMLEventDefinition is the parser-facing subset of one validated YAML 0.9
 // event definition. It intentionally avoids importing config (which already
 // depends on this package).
-type YAML09EventDefinition struct {
+type YAMLEventDefinition struct {
 	Match           string
 	TimestampFormat string // Go time layout; "unix_msec" enables exact decimal Unix milliseconds.
 	IP              string // named IP capture, empty when no IP is configured
 	Fields          map[string]request.FieldType
 }
 
-// YAML09ParseContext supplies the time assumptions required by historical
+// YAMLParseContext supplies the time assumptions required by historical
 // timestamps whose layout omits a year or timezone.
-type YAML09ParseContext struct {
+type YAMLParseContext struct {
 	Location *time.Location
 	Year     int
 }
 
-type compiledYAML09Event struct {
+type compiledYAMLEvent struct {
 	id         string
 	pattern    *regexp.Regexp
-	definition YAML09EventDefinition
+	definition YAMLEventDefinition
 }
 
-// YAML09SourceParser compiles all event match expressions once and reuses them.
-type YAML09SourceParser struct {
+// YAMLSourceParser compiles all event match expressions once and reuses them.
+type YAMLSourceParser struct {
 	sourceID       string
-	events         []compiledYAML09Event
-	journalTrust   *YAML09JournalTrust
+	events         []compiledYAMLEvent
+	journalTrust   *YAMLJournalTrust
 	needsTimestamp bool
 }
 
-type YAML09JournalTrust struct {
+type YAMLJournalTrust struct {
 	UID      string
 	Units    []string
 	Commands []string
@@ -60,14 +60,14 @@ type JournalRecord struct {
 	Message   string
 }
 
-// CompileYAML09Source compiles every event regex and validates capture names.
-func CompileYAML09Source(sourceID string, definitions map[string]YAML09EventDefinition) (*YAML09SourceParser, error) {
-	return compileYAML09Source(sourceID, definitions, true)
+// CompileYAMLSource compiles every event regex and validates capture names.
+func CompileYAMLSource(sourceID string, definitions map[string]YAMLEventDefinition) (*YAMLSourceParser, error) {
+	return compileYAMLSource(sourceID, definitions, true)
 }
 
-// CompileYAML09JournalSource compiles MESSAGE event templates with timestamp
+// CompileYAMLJournalSource compiles MESSAGE event templates with timestamp
 // supplied by the journal envelope and requires trusted service metadata.
-func CompileYAML09JournalSource(sourceID string, definitions map[string]YAML09EventDefinition, trust YAML09JournalTrust) (*YAML09SourceParser, error) {
+func CompileYAMLJournalSource(sourceID string, definitions map[string]YAMLEventDefinition, trust YAMLJournalTrust) (*YAMLSourceParser, error) {
 	if len(trust.Units) == 0 {
 		return nil, fmt.Errorf("source %q journald trusted units are required", sourceID)
 	}
@@ -81,22 +81,22 @@ func CompileYAML09JournalSource(sourceID string, definitions map[string]YAML09Ev
 			return nil, fmt.Errorf("source %q journald UID must be numeric", sourceID)
 		}
 	}
-	compiled, err := compileYAML09Source(sourceID, definitions, false)
+	compiled, err := compileYAMLSource(sourceID, definitions, false)
 	if err != nil {
 		return nil, err
 	}
-	compiled.journalTrust = &YAML09JournalTrust{UID: trust.UID, Units: append([]string(nil), trust.Units...), Commands: append([]string(nil), trust.Commands...)}
+	compiled.journalTrust = &YAMLJournalTrust{UID: trust.UID, Units: append([]string(nil), trust.Units...), Commands: append([]string(nil), trust.Commands...)}
 	return compiled, nil
 }
 
-func compileYAML09Source(sourceID string, definitions map[string]YAML09EventDefinition, needsTimestamp bool) (*YAML09SourceParser, error) {
+func compileYAMLSource(sourceID string, definitions map[string]YAMLEventDefinition, needsTimestamp bool) (*YAMLSourceParser, error) {
 	if sourceID == "" {
 		return nil, fmt.Errorf("source ID is required")
 	}
 	if len(definitions) == 0 {
 		return nil, fmt.Errorf("source %q must define at least one event", sourceID)
 	}
-	parser := &YAML09SourceParser{sourceID: sourceID, needsTimestamp: needsTimestamp}
+	parser := &YAMLSourceParser{sourceID: sourceID, needsTimestamp: needsTimestamp}
 	ids := make([]string, 0, len(definitions))
 	for id := range definitions {
 		ids = append(ids, id)
@@ -133,18 +133,18 @@ func compileYAML09Source(sourceID string, definitions map[string]YAML09EventDefi
 			if name == "timestamp" || name == "ip" || name == definition.IP {
 				return nil, fmt.Errorf("source %q event %q field capture %q is reserved", sourceID, id, name)
 			}
-			if !validUniversalFieldType(fieldType) {
+			if !validEventFieldType(fieldType) {
 				return nil, fmt.Errorf("source %q event %q field %q has unsupported type %q", sourceID, id, name, fieldType)
 			}
 		}
-		parser.events = append(parser.events, compiledYAML09Event{id: id, pattern: pattern, definition: definition})
+		parser.events = append(parser.events, compiledYAMLEvent{id: id, pattern: pattern, definition: definition})
 	}
 	return parser, nil
 }
 
-// YAML09RecordParse contains the successful event fan-out and template-local
+// YAMLRecordParse contains the successful event fan-out and template-local
 // failures for one source line. A bad template does not discard valid siblings.
-type YAML09RecordParse struct {
+type YAMLRecordParse struct {
 	Events  []request.Event
 	Matched bool
 	Errors  []error
@@ -153,11 +153,11 @@ type YAML09RecordParse struct {
 // ParseRecords evaluates all event templates in sorted event-ID order. Lines
 // matching no template are marked unmatched; each matching template is parsed
 // independently so one invalid capture cannot discard valid sibling events.
-func (parser *YAML09SourceParser) ParseRecords(line string, context YAML09ParseContext) YAML09RecordParse {
+func (parser *YAMLSourceParser) ParseRecords(line string, context YAMLParseContext) YAMLRecordParse {
 	if parser == nil {
-		return YAML09RecordParse{Errors: []error{fmt.Errorf("YAML 0.9 source parser is nil")}}
+		return YAMLRecordParse{Errors: []error{fmt.Errorf("YAML 0.9 source parser is nil")}}
 	}
-	result := YAML09RecordParse{Events: make([]request.Event, 0, len(parser.events))}
+	result := YAMLRecordParse{Events: make([]request.Event, 0, len(parser.events))}
 	for index := range parser.events {
 		event := &parser.events[index]
 		indexes := event.pattern.FindStringSubmatchIndex(line)
@@ -165,7 +165,7 @@ func (parser *YAML09SourceParser) ParseRecords(line string, context YAML09ParseC
 			continue
 		}
 		result.Matched = true
-		parsed, err := parseYAML09MatchedEventAt(parser.sourceID, event, line, indexes, context, nil)
+		parsed, err := parseYAMLMatchedEventAt(parser.sourceID, event, line, indexes, context, nil)
 		if err != nil {
 			result.Errors = append(result.Errors, err)
 			continue
@@ -178,8 +178,8 @@ func (parser *YAML09SourceParser) ParseRecords(line string, context YAML09ParseC
 // ParseJournalRecords trusts metadata before parsing MESSAGE and fans out each
 // matching template independently. Timestamp is journald's exact microsecond
 // realtime value; raw remains MESSAGE only.
-func (parser *YAML09SourceParser) ParseJournalRecords(record JournalRecord, context YAML09ParseContext) YAML09RecordParse {
-	result := YAML09RecordParse{Events: make([]request.Event, 0, len(parser.events))}
+func (parser *YAMLSourceParser) ParseJournalRecords(record JournalRecord, context YAMLParseContext) YAMLRecordParse {
+	result := YAMLRecordParse{Events: make([]request.Event, 0, len(parser.events))}
 	trust := parser.journalTrust
 	if trust == nil || record.Message == "" || record.Cursor == "" || record.Unit == "" || !slices.Contains(trust.Units, record.Unit) ||
 		(trust.UID != "" && record.UID != trust.UID) ||
@@ -199,7 +199,7 @@ func (parser *YAML09SourceParser) ParseJournalRecords(record JournalRecord, cont
 			continue
 		}
 		result.Matched = true
-		parsed, parseErr := parseYAML09MatchedEventAt(parser.sourceID, event, record.Message, indexes, context, &timestamp)
+		parsed, parseErr := parseYAMLMatchedEventAt(parser.sourceID, event, record.Message, indexes, context, &timestamp)
 		if parseErr != nil {
 			result.Errors = append(result.Errors, parseErr)
 			continue
@@ -211,7 +211,7 @@ func (parser *YAML09SourceParser) ParseJournalRecords(record JournalRecord, cont
 
 // ParseRecord is a compatibility helper for callers expecting one event. New
 // fan-out consumers should use ParseRecords.
-func (parser *YAML09SourceParser) ParseRecord(line string, context YAML09ParseContext) (request.Event, error) {
+func (parser *YAMLSourceParser) ParseRecord(line string, context YAMLParseContext) (request.Event, error) {
 	result := parser.ParseRecords(line, context)
 	if !result.Matched {
 		if len(result.Errors) > 0 {
@@ -231,11 +231,11 @@ func (parser *YAML09SourceParser) ParseRecord(line string, context YAML09ParseCo
 	return request.Event{}, fmt.Errorf("YAML 0.9 record matched no valid event")
 }
 
-func parseYAML09MatchedEvent(sourceID string, match *compiledYAML09Event, line string, captureIndexes []int, context YAML09ParseContext) (request.Event, error) {
-	return parseYAML09MatchedEventAt(sourceID, match, line, captureIndexes, context, nil)
+func parseYAMLMatchedEvent(sourceID string, match *compiledYAMLEvent, line string, captureIndexes []int, context YAMLParseContext) (request.Event, error) {
+	return parseYAMLMatchedEventAt(sourceID, match, line, captureIndexes, context, nil)
 }
 
-func parseYAML09MatchedEventAt(sourceID string, match *compiledYAML09Event, line string, captureIndexes []int, context YAML09ParseContext, timestampOverride *time.Time) (request.Event, error) {
+func parseYAMLMatchedEventAt(sourceID string, match *compiledYAMLEvent, line string, captureIndexes []int, context YAMLParseContext, timestampOverride *time.Time) (request.Event, error) {
 	named := make(map[string]string)
 	for index, name := range match.pattern.SubexpNames() {
 		if index > 0 && name != "" && captureIndexes[index*2] >= 0 {
@@ -252,7 +252,7 @@ func parseYAML09MatchedEventAt(sourceID string, match *compiledYAML09Event, line
 			return request.Event{}, fmt.Errorf("event %q captured no timestamp", match.id)
 		}
 		var err error
-		timestamp, err = parseYAML09Timestamp(timestampText, match.definition.TimestampFormat, context)
+		timestamp, err = parseYAMLTimestamp(timestampText, match.definition.TimestampFormat, context)
 		if err != nil {
 			return request.Event{}, fmt.Errorf("event %q timestamp: %w", match.id, err)
 		}
@@ -272,7 +272,7 @@ func parseYAML09MatchedEventAt(sourceID string, match *compiledYAML09Event, line
 		if !exists { // absent optional capture remains absent; empty capture is retained below
 			continue
 		}
-		value, parseErr := parseYAML09Field(raw, fieldType, context)
+		value, parseErr := parseYAMLField(raw, fieldType, context)
 		if parseErr != nil {
 			return request.Event{}, fmt.Errorf("event %q field %q: %w", match.id, name, parseErr)
 		}
@@ -287,7 +287,7 @@ func parseYAML09MatchedEventAt(sourceID string, match *compiledYAML09Event, line
 	return event, nil
 }
 
-func validUniversalFieldType(kind request.FieldType) bool {
+func validEventFieldType(kind request.FieldType) bool {
 	switch kind {
 	case request.FieldString, request.FieldInt, request.FieldFloat, request.FieldBool, request.FieldIP, request.FieldDateTime:
 		return true
@@ -296,7 +296,7 @@ func validUniversalFieldType(kind request.FieldType) bool {
 	}
 }
 
-func parseYAML09Field(raw string, kind request.FieldType, context YAML09ParseContext) (any, error) {
+func parseYAMLField(raw string, kind request.FieldType, context YAMLParseContext) (any, error) {
 	switch kind {
 	case request.FieldString:
 		return raw, nil
@@ -318,13 +318,13 @@ func parseYAML09Field(raw string, kind request.FieldType, context YAML09ParseCon
 		}
 		return address, err
 	case request.FieldDateTime:
-		return parseYAML09Timestamp(raw, "", context)
+		return parseYAMLTimestamp(raw, "", context)
 	default:
 		return nil, fmt.Errorf("unsupported field type %q", kind)
 	}
 }
 
-func parseYAML09Timestamp(raw, format string, context YAML09ParseContext) (time.Time, error) {
+func parseYAMLTimestamp(raw, format string, context YAMLParseContext) (time.Time, error) {
 	if format == "unix_msec" {
 		return parseExactUnixMillis(raw)
 	}

@@ -55,9 +55,9 @@ func NewJournal(id string, logger *slog.Logger, once bool) *Journal {
 	return &Journal{source: id, logger: logger, once: once}
 }
 
-// NewJournalUniversal follows journald with a durable cursor sidecar. The
+// NewJournalEvent follows journald with a durable cursor sidecar. The
 // cursor filename is derived by the caller from the database path and source ID.
-func NewJournalUniversal(id, cursorPath string, logger *slog.Logger, once bool) *Journal {
+func NewJournalEvent(id, cursorPath string, logger *slog.Logger, once bool) *Journal {
 	return &Journal{source: id, logger: logger, once: once, cursorPath: cursorPath, decode: true}
 }
 func (*Journal) Close() {}
@@ -91,7 +91,7 @@ func (j *Journal) follow(ctx context.Context, lines chan<- Line) error {
 	if err := CheckJournal(); err != nil {
 		return err
 	}
-	// Legacy mode retains its old envelope behavior. Universal mode resumes from
+	// Legacy mode retains its old envelope behavior. Event mode resumes from
 	// the last atomically persisted cursor, or follows from the current position.
 	args := journalFollowArgs(j.cursor, j.decode, time.Now())
 	if j.decode {

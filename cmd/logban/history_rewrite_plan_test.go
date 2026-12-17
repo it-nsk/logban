@@ -50,7 +50,7 @@ func TestHistoryRewritePlanUnionsSourcesAndDoesNotReleaseWhenDisabled(t *testing
 	if err != nil {
 		t.Fatalf("history rewrite-plan: %v\n%s", err, output.String())
 	}
-	var plan history.UniversalRewritePlan
+	var plan history.EventRewritePlan
 	if err := json.Unmarshal(output.Bytes(), &plan); err != nil {
 		t.Fatalf("decode plan %q: %v", output.String(), err)
 	}
@@ -70,7 +70,7 @@ func TestHistoryRewritePlanUnionsSourcesAndDoesNotReleaseWhenDisabled(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	var artifact history.UniversalRewritePlanArtifact
+	var artifact history.EventRewritePlanArtifact
 	if err := json.Unmarshal(artifactJSON, &artifact); err != nil {
 		t.Fatalf("decode plan artifact: %v", err)
 	}
@@ -94,7 +94,7 @@ func TestHistoryRewritePlanUnionsSourcesAndDoesNotReleaseWhenDisabled(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	var secondArtifact history.UniversalRewritePlanArtifact
+	var secondArtifact history.EventRewritePlanArtifact
 	if err := json.Unmarshal(secondJSON, &secondArtifact); err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +185,7 @@ func TestHistoryRewritePlanReleasesIPWithExpiredHistoricalDetection(t *testing.T
 	if err != nil {
 		t.Fatalf("history rewrite-plan: %v\n%s", err, output.String())
 	}
-	var plan history.UniversalRewritePlan
+	var plan history.EventRewritePlan
 	if err := json.Unmarshal(output.Bytes(), &plan); err != nil {
 		t.Fatalf("decode plan %q: %v", output.String(), err)
 	}
@@ -475,14 +475,14 @@ func (fixture *rewritePlanFixture) args(extra ...string) []string {
 	return append(args, extra...)
 }
 
-func (fixture *rewritePlanFixture) saveArtifact(t *testing.T) (string, history.UniversalRewritePlanArtifact) {
+func (fixture *rewritePlanFixture) saveArtifact(t *testing.T) (string, history.EventRewritePlanArtifact) {
 	t.Helper()
 	path := filepath.Join(fixture.root, "rewrite-plan.json")
 	var output bytes.Buffer
 	if err := historyCommand(context.Background(), fixture.args("--out", path), &output); err != nil {
 		t.Fatalf("save artifact: %v\n%s", err, output.String())
 	}
-	artifact, err := history.ReadUniversalRewritePlanArtifact(path)
+	artifact, err := history.ReadEventRewritePlanArtifact(path)
 	if err != nil {
 		t.Fatal(err)
 	}

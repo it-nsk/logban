@@ -112,7 +112,7 @@ func TestOpenAddsDetectionDetailsWithoutLosingExistingRows(t *testing.T) {
 	}
 }
 
-func TestRecordUniversalSecurityDetectionPersistsTypedFieldsWithoutHTTPValues(t *testing.T) {
+func TestRecordEventSecurityDetectionPersistsTypedFieldsWithoutHTTPValues(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "universal-detection.sqlite")
 	store, err := Open(path)
 	if err != nil {
@@ -173,7 +173,7 @@ func TestRecordUniversalSecurityDetectionPersistsTypedFieldsWithoutHTTPValues(t 
 	}
 }
 
-func TestUniversalHistoryBatchPublishAndRewriteKeepFieldsAndProvenance(t *testing.T) {
+func TestEventHistoryBatchPublishAndRewriteKeepFieldsAndProvenance(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	when := time.Date(2026, 12, 16, 9, 10, 12, 0, time.UTC)
@@ -246,7 +246,7 @@ func TestUniversalHistoryBatchPublishAndRewriteKeepFieldsAndProvenance(t *testin
 	if err != nil || len(oldRows) != 1 {
 		t.Fatalf("published history rows=%+v err=%v", oldRows, err)
 	}
-	assertUniversalHistoryRow := func(detectionID int64, expectedReason string) {
+	assertEventHistoryRow := func(detectionID int64, expectedReason string) {
 		t.Helper()
 		var sourceID, eventID, fieldsJSON, raw string
 		var isVoid sql.NullInt64
@@ -257,7 +257,7 @@ func TestUniversalHistoryBatchPublishAndRewriteKeepFieldsAndProvenance(t *testin
 			t.Fatalf("universal history detection source=%q event=%q fields=%q raw=%q is_void=%+v", sourceID, eventID, fieldsJSON, raw, isVoid)
 		}
 	}
-	assertUniversalHistoryRow(oldRows[0].ID, "old reason")
+	assertEventHistoryRow(oldRows[0].ID, "old reason")
 
 	newResult := filepath.Join(root, "rewrite-result.sqlite")
 	makeResult(newResult, "rewrite-import", "rewritten reason")
@@ -268,7 +268,7 @@ func TestUniversalHistoryBatchPublishAndRewriteKeepFieldsAndProvenance(t *testin
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("rewritten history rows=%+v err=%v", rows, err)
 	}
-	assertUniversalHistoryRow(rows[0].ID, "rewritten reason")
+	assertEventHistoryRow(rows[0].ID, "rewritten reason")
 	var remaining int
 	if err := live.db.QueryRow(`SELECT COUNT(*) FROM detections WHERE rule_id='ssh-fail' AND event_time_unix_ns=?`, when.UnixNano()).Scan(&remaining); err != nil || remaining != 1 {
 		t.Fatalf("post-rewrite detection count=%d err=%v", remaining, err)

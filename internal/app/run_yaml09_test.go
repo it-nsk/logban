@@ -24,7 +24,22 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 )
 
-func TestRunYAML09VoidPersistsTypedDetectionAndDedupe(t *testing.T) {
+func TestRunRejectsLegacyJSONConfiguration(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(configPath, []byte(`{"database_path":"/tmp/legacy.sqlite"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := Run(context.Background(), RunOptions{Config: configPath, Once: true}, slog.Default())
+	if err == nil || !strings.Contains(err.Error(), "decode YAML") {
+		t.Fatalf("Run accepted the legacy JSON configuration: %v", err)
+	}
+}
+
+func nginxLine(timestamp time.Time, ip, path string) string {
+	return fmt.Sprintf(`%s - - [%s] "GET %s HTTP/1.1" 200 123 "-" "test-agent"`, ip, timestamp.Format("02/Jan/2006:15:04:05 -0700"), path)
+}
+
+func TestRunYAMLVoidPersistsTypedDetectionAndDedupe(t *testing.T) {
 	directory := t.TempDir()
 	databasePath := filepath.Join(directory, "state.sqlite")
 	logPath := filepath.Join(directory, "access.log")
@@ -68,7 +83,7 @@ func TestRunYAML09VoidPersistsTypedDetectionAndDedupe(t *testing.T) {
 	}
 }
 
-func TestRunYAML09FanoutCountsSourceLineOnce(t *testing.T) {
+func TestRunYAMLFanoutCountsSourceLineOnce(t *testing.T) {
 	directory := t.TempDir()
 	databasePath := filepath.Join(directory, "state.sqlite")
 	logPath := filepath.Join(directory, "events.log")
@@ -108,7 +123,7 @@ func TestRunYAML09FanoutCountsSourceLineOnce(t *testing.T) {
 	}
 }
 
-func TestRunYAML09JournaldOnceFailsClearlyWithoutOpeningJournal(t *testing.T) {
+func TestRunYAMLJournaldOnceFailsClearlyWithoutOpeningJournal(t *testing.T) {
 	databasePath := filepath.Join(t.TempDir(), "state.sqlite")
 	lines := []string{
 		"system:", "  database: " + databasePath, "  whitelist: []", "  rewrite_history: false", "  release_missing: false",
@@ -125,7 +140,7 @@ func TestRunYAML09JournaldOnceFailsClearlyWithoutOpeningJournal(t *testing.T) {
 	}
 }
 
-func TestRunYAML09PipeProcessesEventBeforeReturningEOF(t *testing.T) {
+func TestRunYAMLPipeProcessesEventBeforeReturningEOF(t *testing.T) {
 	if os.Getenv("LOGBAN_PIPE_APP_HELPER") == "1" {
 		fmt.Fprintln(os.Stdout, `203.0.113.7 - - [16/Dec/2026:10:00:00 +0000] "GET / HTTP/1.1" 200 12 "-" "pipe-fixture" "application"`)
 		os.Exit(0)
@@ -150,7 +165,7 @@ func TestRunYAML09PipeProcessesEventBeforeReturningEOF(t *testing.T) {
 		}
 	}
 	document = strings.Join(filtered, "\n")
-	document = strings.Replace(document, "    type: file\n    path: /var/log/nginx/site_logban.log", fmt.Sprintf("    type: pipe\n    command:\n      - %q\n      - %q\n      - %q", executable, "-test.run=^TestRunYAML09PipeProcessesEventBeforeReturningEOF$", "arg with spaces"), 1)
+	document = strings.Replace(document, "    type: file\n    path: /var/log/nginx/site_logban.log", fmt.Sprintf("    type: pipe\n    command:\n      - %q\n      - %q\n      - %q", executable, "-test.run=^TestRunYAMLPipeProcessesEventBeforeReturningEOF$", "arg with spaces"), 1)
 	document = strings.Replace(document, "    threshold: 8\n", "    threshold: 1\n", 1)
 	document = strings.Replace(document, "    action: challenge_1\n", "    action: observe\n", 1)
 	configPath := filepath.Join(directory, "config.yaml")
@@ -178,7 +193,7 @@ func TestRunYAML09PipeProcessesEventBeforeReturningEOF(t *testing.T) {
 	}
 }
 
-func TestRunYAML09CountsNoIPAndKeepsSecurityFieldsTyped(t *testing.T) {
+func TestRunYAMLCountsNoIPAndKeepsSecurityFieldsTyped(t *testing.T) {
 	directory := t.TempDir()
 	databasePath := filepath.Join(directory, "state.sqlite")
 	httpPath := filepath.Join(directory, "http.log")
@@ -242,7 +257,7 @@ func TestRunYAML09CountsNoIPAndKeepsSecurityFieldsTyped(t *testing.T) {
 	}
 }
 
-func TestRunYAML09ChallengePublishesCookieSettingsAndLease(t *testing.T) {
+func TestRunYAMLChallengePublishesCookieSettingsAndLease(t *testing.T) {
 	directory := t.TempDir()
 	databasePath := filepath.Join(directory, "challenge.sqlite")
 	logPath := filepath.Join(directory, "access.log")
@@ -328,7 +343,7 @@ func TestRunYAML09ChallengePublishesCookieSettingsAndLease(t *testing.T) {
 	}
 }
 
-func TestRunYAML09RequiresSupportedSockets(t *testing.T) {
+func TestRunYAMLRequiresSupportedSockets(t *testing.T) {
 	directory := t.TempDir()
 	logPath := filepath.Join(directory, "access.log")
 	if err := os.WriteFile(logPath, nil, 0o600); err != nil {
@@ -356,7 +371,7 @@ func TestRunYAML09RequiresSupportedSockets(t *testing.T) {
 	}
 }
 
-func TestRunYAML09WebControl(t *testing.T) {
+func TestRunYAMLWebControl(t *testing.T) {
 	t.Setenv("LOGBAN_AUTO_APPLY", "0")
 
 	directory := t.TempDir()
@@ -404,9 +419,9 @@ func TestRunYAML09WebControl(t *testing.T) {
 		t.Fatal("database runtime lock was available while app.Run was active")
 	}
 	threshold := 9
-	updated, err := client.SaveYAML09Rule(context.Background(), "site-soft", configservice.YAML09RuleUpdate{
+	updated, err := client.SaveYAMLRule(context.Background(), "site-soft", configservice.YAMLRuleUpdate{
 		Revision: preview.Revision,
-		Patch:    configservice.YAML09RulePatch{Threshold: &threshold},
+		Patch:    configservice.YAMLRulePatch{Threshold: &threshold},
 	})
 	if err != nil || updated.Revision == preview.Revision {
 		t.Fatalf("YAML rule update through preview socket: revision %q err=%v", updated.Revision, err)
@@ -452,7 +467,7 @@ func TestRunYAML09WebControl(t *testing.T) {
 	}
 }
 
-func TestRunYAML09FirewallUsesConfiguredBackendPortsAndRepeatTTL(t *testing.T) {
+func TestRunYAMLFirewallUsesConfiguredBackendPortsAndRepeatTTL(t *testing.T) {
 	directory := t.TempDir()
 	databasePath := filepath.Join(directory, "firewall.sqlite")
 	logPath := filepath.Join(directory, "access.log")
@@ -492,7 +507,7 @@ func TestRunYAML09FirewallUsesConfiguredBackendPortsAndRepeatTTL(t *testing.T) {
 			return ipTables
 		},
 	}
-	err = runYAML09WithBackendFactory(context.Background(), RunOptions{
+	err = runYAMLWithBackendFactory(context.Background(), RunOptions{
 		Config: configPath, ControlSocketPath: filepath.Join(directory, "control.sock"), FromStart: true, Once: true,
 	}, slog.New(slog.NewTextHandler(os.Stderr, nil)), []byte(document), factory)
 	if err != nil {
@@ -524,7 +539,7 @@ func TestRunYAML09FirewallUsesConfiguredBackendPortsAndRepeatTTL(t *testing.T) {
 	}
 }
 
-func TestRunYAML09PermanentFirewallUsesNftablesLease(t *testing.T) {
+func TestRunYAMLPermanentFirewallUsesNftablesLease(t *testing.T) {
 	directory := t.TempDir()
 	databasePath := filepath.Join(directory, "permanent.sqlite")
 	logPath := filepath.Join(directory, "access.log")
@@ -550,7 +565,7 @@ func TestRunYAML09PermanentFirewallUsesNftablesLease(t *testing.T) {
 		nftables: func([]uint16) action.Action { nftFactories++; return nftables },
 		iptables: func([]uint16) action.Action { iptablesFactories++; return &yaml09TestBackend{} },
 	}
-	err = runYAML09WithBackendFactory(context.Background(), RunOptions{
+	err = runYAMLWithBackendFactory(context.Background(), RunOptions{
 		Config: configPath, ControlSocketPath: filepath.Join(directory, "control.sock"), FromStart: true, Once: true,
 	}, slog.New(slog.NewTextHandler(os.Stderr, nil)), []byte(document), factory)
 	if err != nil {
@@ -564,15 +579,15 @@ func TestRunYAML09PermanentFirewallUsesNftablesLease(t *testing.T) {
 	}
 }
 
-func TestYAML09ManualBlockRoutesToPreferredFirewallBackend(t *testing.T) {
+func TestYAMLManualBlockRoutesToPreferredFirewallBackend(t *testing.T) {
 	// Put iptables first by sorted rule ID, while ensuring manual operations
 	// still follow the legacy preference for nftables when it is configured.
 	cfg := config.Config{
-		Rules: map[string]config.YAML09Rule{
+		Rules: map[string]config.YAMLRule{
 			"a-iptables": {Action: "iptables-action"},
 			"z-nftables": {Action: "nft-action"},
 		},
-		Actions: map[string]config.YAML09Action{
+		Actions: map[string]config.YAMLAction{
 			"iptables-action": {Type: "firewall", Backend: "iptables"},
 			"nft-action":      {Type: "firewall", Backend: "nftables"},
 		},
@@ -580,7 +595,7 @@ func TestYAML09ManualBlockRoutesToPreferredFirewallBackend(t *testing.T) {
 	var factoryOrder []string
 	ipTables := &yaml09TestBackend{}
 	nftables := &yaml09TestBackend{}
-	blockAction, _ := buildUniversalFirewallAction(cfg, universalBackendFactory{
+	blockAction, _ := buildEventFirewallAction(cfg, universalBackendFactory{
 		nftables: func([]uint16) action.Action {
 			factoryOrder = append(factoryOrder, "nftables")
 			return nftables

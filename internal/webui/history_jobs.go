@@ -375,7 +375,7 @@ func (m *historyJobs) rewriteRuleYAML(ruleID string, cfg config.Config) (History
 		return HistoryJob{}, err
 	}
 	request.ComparisonRule = ruleID
-	cfg.Rules = map[string]config.YAML09Rule{ruleID: rule}
+	cfg.Rules = map[string]config.YAMLRule{ruleID: rule}
 	return m.startYAML(request, cfg)
 }
 func (m *historyJobs) get(id string) (HistoryJob, bool) {
@@ -695,7 +695,7 @@ func (m *historyJobs) runYAML(ctx context.Context, id string, request HistoryJob
 	var result history.ImportResult
 	if err == nil {
 		lastProgressSave := time.Time{}
-		result, err = history.ImportUniversal(ctx, history.UniversalImportOptions{YAMLConfig: cfg, ImportOptions: history.ImportOptions{
+		result, err = history.ImportEvent(ctx, history.EventImportOptions{YAMLConfig: cfg, ImportOptions: history.ImportOptions{
 			SourceID: request.SourceID, Directory: request.Directory, OutputPath: output, AllowedRoots: m.archiveRoots(request.Directory),
 			NameRegex: request.NameRegex, Order: request.Order, Location: location, SyslogYear: request.SyslogYear,
 			MaxFiles: 1000, MaxInputBytes: 100 << 30, MaxExpandedBytes: 200 << 30, MaxLineBytes: 1 << 20,

@@ -122,9 +122,9 @@ type YAMLPreviewAction struct {
 	Backend string `json:"backend,omitempty"`
 }
 
-// PreviewYAML09 validates the complete file with the strict YAML 0.9 decoder
+// PreviewYAML validates the complete file with the strict YAML 0.9 decoder
 // and returns a safe summary suitable for a read-only configuration preview.
-func (s *Service) PreviewYAML09() (YAMLPreview, error) {
+func (s *Service) PreviewYAML() (YAMLPreview, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	data, _, err := s.read()
@@ -139,10 +139,10 @@ func (s *Service) PreviewYAML09() (YAMLPreview, error) {
 	if err != nil {
 		return YAMLPreview{}, fmt.Errorf("invalid YAML 0.9 configuration: %w", err)
 	}
-	return summarizeYAML09(data, cfg), nil
+	return summarizeYAML(data, cfg), nil
 }
 
-func summarizeYAML09(data []byte, cfg config.Config) YAMLPreview {
+func summarizeYAML(data []byte, cfg config.Config) YAMLPreview {
 	preview := YAMLPreview{Format: "yaml09", Revision: revision(data), Sources: []YAMLPreviewSource{}, Rules: []YAMLPreviewRule{}, Actions: []YAMLPreviewAction{}, WhitelistEntries: len(cfg.System.Whitelist), SoftBlockSites: []string{}}
 	for id, source := range cfg.Sources {
 		eventIDs := make([]string, 0, len(source.Events))
@@ -170,10 +170,10 @@ func summarizeYAML09(data []byte, cfg config.Config) YAMLPreview {
 	return preview
 }
 
-// IsYAML09 reports whether the file has the YAML 0.9 document form. It only
+// IsYAML reports whether the file has the YAML 0.9 document form. It only
 // identifies the format; callers that need to trust the document must also
-// call PreviewYAML09, which performs strict validation.
-func (s *Service) IsYAML09() (bool, error) {
+// call PreviewYAML, which performs strict validation.
+func (s *Service) IsYAML() (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	data, _, err := s.read()

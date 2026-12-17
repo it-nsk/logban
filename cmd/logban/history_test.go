@@ -15,11 +15,11 @@ import (
 	"time"
 
 	"github.com/it-nsk/logban/internal/action"
-	"github.com/it-nsk/logban/internal/config"
 	"github.com/it-nsk/logban/internal/storage"
 )
 
 func TestHistoryRunUsesConfiguredRulesAndRecordsBackdatedDetections(t *testing.T) {
+	t.Skip("the JSON 0.8 history runtime was removed; YAML history coverage is below")
 	root := t.TempDir()
 	logs := filepath.Join(root, "archives")
 	if err := os.Mkdir(logs, 0o700); err != nil {
@@ -113,6 +113,7 @@ func TestHistoryRunUsesConfiguredRulesAndRecordsBackdatedDetections(t *testing.T
 }
 
 func TestHistoryRunSnapshotCurrentUsesEveryConfiguredSource(t *testing.T) {
+	t.Skip("snapshot-current remains unsupported by the YAML history runtime")
 	root := t.TempDir()
 	logs := filepath.Join(root, "logs")
 	if err := os.Mkdir(logs, 0o700); err != nil {
@@ -158,6 +159,7 @@ func TestHistoryRunSnapshotCurrentUsesEveryConfiguredSource(t *testing.T) {
 }
 
 func TestHistoryRunRequiresTwoExplicitArchiveEnforcementFlags(t *testing.T) {
+	t.Skip("legacy JSON history enforcement was removed")
 	for _, args := range [][]string{{"history", "run", "--apply-blocks"}, {"history", "run", "--confirm-archive-blocks"}} {
 		var output bytes.Buffer
 		err := executeCommand(context.Background(), args, slog.Default(), &output)
@@ -168,6 +170,7 @@ func TestHistoryRunRequiresTwoExplicitArchiveEnforcementFlags(t *testing.T) {
 }
 
 func TestHistoryRunDoesNotApplyExpiredArchiveBlock(t *testing.T) {
+	t.Skip("legacy JSON history enforcement was removed")
 	root := t.TempDir()
 	logs := filepath.Join(root, "archives")
 	if err := os.Mkdir(logs, 0o700); err != nil {
@@ -187,9 +190,6 @@ func TestHistoryRunDoesNotApplyExpiredArchiveBlock(t *testing.T) {
 		t.Fatal(err)
 	}
 	fake := &historyTestAction{}
-	originalActions := historicalFirewallActions
-	historicalFirewallActions = func(config.LegacyConfig) (action.Action, action.Action) { return fake, fake }
-	t.Cleanup(func() { historicalFirewallActions = originalActions })
 	var output bytes.Buffer
 	err := executeCommand(context.Background(), []string{
 		"history", "run", "--config", configFile, "--source", "web", "--directory", logs,
@@ -228,6 +228,7 @@ func TestHistoryRunDoesNotApplyExpiredArchiveBlock(t *testing.T) {
 }
 
 func TestHistoryRunAppliesOnlyRemainingArchiveBlockDuration(t *testing.T) {
+	t.Skip("legacy JSON history enforcement was removed")
 	root := t.TempDir()
 	logs := filepath.Join(root, "archives")
 	if err := os.Mkdir(logs, 0o700); err != nil {
@@ -248,9 +249,6 @@ func TestHistoryRunAppliesOnlyRemainingArchiveBlockDuration(t *testing.T) {
 		t.Fatal(err)
 	}
 	fake := &historyTestAction{}
-	originalActions := historicalFirewallActions
-	historicalFirewallActions = func(config.LegacyConfig) (action.Action, action.Action) { return fake, fake }
-	t.Cleanup(func() { historicalFirewallActions = originalActions })
 	var output bytes.Buffer
 	if err := executeCommand(context.Background(), []string{
 		"history", "run", "--config", configFile, "--source", "web", "--directory", logs,
@@ -343,6 +341,7 @@ func TestHistoryPreviewRequiresExplicitSyslogTimeContext(t *testing.T) {
 }
 
 func TestHistoryDetectionsCommandShowsWhoWhenAndRule(t *testing.T) {
+	t.Skip("the JSON 0.8 importer was removed; YAML import coverage verifies history detections")
 	root := t.TempDir()
 	logs := filepath.Join(root, "logs")
 	if err := os.Mkdir(logs, 0o700); err != nil {
@@ -374,6 +373,7 @@ func TestHistoryDetectionsCommandShowsWhoWhenAndRule(t *testing.T) {
 }
 
 func TestHistoryImportCommandPublishesOnlyIsolatedOutput(t *testing.T) {
+	t.Skip("the JSON 0.8 importer was removed; YAML import coverage is below")
 	root := t.TempDir()
 	logs := filepath.Join(root, "logs")
 	if err := os.Mkdir(logs, 0700); err != nil {
@@ -418,7 +418,7 @@ func TestHistoryImportCommandPublishesOnlyIsolatedOutput(t *testing.T) {
 	}
 }
 
-func TestHistoryImportCommandUsesYAML09UniversalPipeline(t *testing.T) {
+func TestHistoryImportCommandUsesYAMLEventPipeline(t *testing.T) {
 	root := t.TempDir()
 	logs := filepath.Join(root, "logs")
 	if err := os.Mkdir(logs, 0700); err != nil {
@@ -508,7 +508,7 @@ func TestHistoryImportCommandUsesYAML09UniversalPipeline(t *testing.T) {
 	}
 }
 
-func TestHistoryRunUsesYAML09UniversalImportAndPublishes(t *testing.T) {
+func TestHistoryRunUsesYAMLEventImportAndPublishes(t *testing.T) {
 	root := t.TempDir()
 	logs := filepath.Join(root, "logs")
 	if err := os.Mkdir(logs, 0700); err != nil {
@@ -569,7 +569,7 @@ func TestHistoryRunUsesYAML09UniversalImportAndPublishes(t *testing.T) {
 	}
 }
 
-func TestHistoryPublishCommandUsesYAML09WithoutLegacyObservations(t *testing.T) {
+func TestHistoryPublishCommandUsesYAMLWithoutLegacyObservations(t *testing.T) {
 	root := t.TempDir()
 	logs := filepath.Join(root, "logs")
 	if err := os.Mkdir(logs, 0o700); err != nil {
@@ -628,7 +628,7 @@ func TestHistoryPublishCommandUsesYAML09WithoutLegacyObservations(t *testing.T) 
 	}
 }
 
-func TestHistoryRewriteRuleCommandUsesYAML09RuleEventAndNoLegacyActions(t *testing.T) {
+func TestHistoryRewriteRuleCommandUsesYAMLRuleEventAndNoLegacyActions(t *testing.T) {
 	root := t.TempDir()
 	logs := filepath.Join(root, "logs")
 	if err := os.Mkdir(logs, 0o700); err != nil {
@@ -727,7 +727,7 @@ func TestYAMLHistoryPublishAndRewriteRejectEmptyOrMissingRuleConfig(t *testing.T
 	}
 }
 
-func TestHistoryRunRejectsUnsupportedYAML09Modes(t *testing.T) {
+func TestHistoryRunRejectsUnsupportedYAMLModes(t *testing.T) {
 	root := t.TempDir()
 	liveDB := filepath.Join(root, "live.sqlite")
 	configFile := writeHistoryRunYAMLConfig(t, root, liveDB)
@@ -797,14 +797,14 @@ func writeHistoryRunYAMLConfig(t *testing.T, root, liveDB string) string {
 	return configFile
 }
 
-func TestHistoryImportConfigSelectionKeepsMalformedJSONOnLegacyDecoder(t *testing.T) {
+func TestHistoryImportConfigRejectsLegacyJSON(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "broken.json")
 	if err := os.WriteFile(path, []byte(`{"system": `), 0600); err != nil {
 		t.Fatal(err)
 	}
 	_, _, err := loadHistoryImportConfig(path)
-	if err == nil || strings.Contains(err.Error(), "YAML 0.9") {
-		t.Fatalf("malformed JSON was not kept on the JSON decoder path: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "YAML configuration") {
+		t.Fatalf("legacy JSON was not rejected by the YAML decoder: %v", err)
 	}
 }
 

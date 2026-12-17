@@ -26,10 +26,10 @@ import (
 	"github.com/it-nsk/logban/internal/storage"
 )
 
-// UniversalImportOptions configures an isolated history replay using the YAML
+// EventImportOptions configures an isolated history replay using the YAML
 // 0.9 event and rule model. The embedded options carry archive/resource bounds;
 // their legacy Config field is ignored.
-type UniversalImportOptions struct {
+type EventImportOptions struct {
 	ImportOptions
 	YAMLConfig config.Config
 }
@@ -53,7 +53,7 @@ type universalLineKey struct {
 
 type universalLineState struct {
 	Remaining int
-	Metrics   metrics.UniversalLineMetrics
+	Metrics   metrics.EventLineMetrics
 	Matched   bool
 	Eligible  bool
 }
@@ -80,12 +80,12 @@ func (items *universalMergeHeap) Pop() any {
 	return last
 }
 
-// ImportUniversal runs YAML 0.9 replay into a new isolated SQLite result.
+// ImportEvent runs YAML 0.9 replay into a new isolated SQLite result.
 // It shares discovery, limits, and atomic publication rules with Import while
 // keeping Event payloads in a JSON codec for the external sort.
-func ImportUniversal(ctx context.Context, options UniversalImportOptions) (ImportResult, error) {
+func ImportEvent(ctx context.Context, options EventImportOptions) (ImportResult, error) {
 	base := options.ImportOptions
-	if err := validateUniversalImportOptions(base, options.YAMLConfig.System.Database); err != nil {
+	if err := validateEventImportOptions(base, options.YAMLConfig.System.Database); err != nil {
 		return ImportResult{}, err
 	}
 	source, ok := options.YAMLConfig.Sources[base.SourceID]
@@ -170,7 +170,7 @@ func ImportUniversal(ctx context.Context, options UniversalImportOptions) (Impor
 	}
 	defer os.RemoveAll(sortDirectory)
 	result := ImportResult{OutputPath: base.OutputPath, Files: int64(len(files))}
-	chunks, manifestFiles, err := buildUniversalSortChunks(ctx, files, compiledParser, nil, false, preview, base, sortDirectory, &result)
+	chunks, manifestFiles, err := buildEventSortChunks(ctx, files, compiledParser, nil, false, preview, base, sortDirectory, &result)
 	if err != nil {
 		return ImportResult{}, err
 	}
@@ -191,18 +191,18 @@ func ImportUniversal(ctx context.Context, options UniversalImportOptions) (Impor
 	}
 	selected := struct {
 		Source struct {
-			Type   string                        `json:"type"`
-			Path   string                        `json:"path"`
-			Events map[string]config.YAML09Event `json:"events"`
+			Type   string                      `json:"type"`
+			Path   string                      `json:"path"`
+			Events map[string]config.YAMLEvent `json:"events"`
 		} `json:"source"`
-		Rules     map[string]config.YAML09Rule   `json:"rules"`
-		Actions   map[string]config.YAML09Action `json:"actions"`
-		Whitelist []string                       `json:"whitelist"`
+		Rules     map[string]config.YAMLRule   `json:"rules"`
+		Actions   map[string]config.YAMLAction `json:"actions"`
+		Whitelist []string                     `json:"whitelist"`
 	}{
 		Source: struct {
-			Type   string                        `json:"type"`
-			Path   string                        `json:"path"`
-			Events map[string]config.YAML09Event `json:"events"`
+			Type   string                      `json:"type"`
+			Path   string                      `json:"path"`
+			Events map[string]config.YAMLEvent `json:"events"`
 		}{source.Type, source.Path, source.Events},
 		Rules: options.YAMLConfig.Rules, Actions: options.YAMLConfig.Actions,
 		Whitelist: canonicalStrings(options.YAMLConfig.System.Whitelist),
@@ -224,7 +224,7 @@ func ImportUniversal(ctx context.Context, options UniversalImportOptions) (Impor
 		Version: "history-import-v5-universal", SourceID: base.SourceID, ComparisonRule: base.ComparisonRule,
 		ParentImportID: base.ParentImportID, Format: "yaml09", NameRegex: base.NameRegex,
 		AnalysisConfigID: analysisConfigID, GlobalIgnoreIPs: canonicalStrings(options.YAMLConfig.System.Whitelist),
-		Files: manifestFiles, WarmupComplete: result.WarmupComplete, UniversalConfig: configSnapshot,
+		Files: manifestFiles, WarmupComplete: result.WarmupComplete, EventConfig: configSnapshot,
 		Rules: universalManifestRules(options.YAMLConfig),
 	}
 	if !result.From.IsZero() {
@@ -247,10 +247,10 @@ func ImportUniversal(ctx context.Context, options UniversalImportOptions) (Impor
 	if err != nil {
 		return ImportResult{}, fmt.Errorf("encode import manifest: %w", err)
 	}
-	return finishUniversalImport(ctx, base, ruleEngine, result, chunks, manifestDocument, analysisConfigID)
+	return finishEventImport(ctx, base, ruleEngine, result, chunks, manifestDocument, analysisConfigID)
 }
 
-func validateUniversalImportOptions(options ImportOptions, configuredDatabase string) error {
+func validateEventImportOptions(options ImportOptions, configuredDatabase string) error {
 	if options.SourceID == "" {
 		return fmt.Errorf("source ID must not be empty")
 	}
@@ -298,12 +298,12 @@ func universalManifestRules(cfg config.Config) []manifestRule {
 	return result
 }
 
-func universalRuleJSON(rule config.YAML09Rule) string {
+func universalRuleJSON(rule config.YAMLRule) string {
 	data, _ := json.Marshal(rule)
 	return string(data)
 }
 
-func buildUniversalSortChunks(ctx context.Context, files []candidate, logParser *parser.YAML09SourceParser, sourceParsers map[string]*parser.YAML09SourceParser, strictParsing bool, preview PreviewOptions, options ImportOptions, directory string, result *ImportResult) ([]string, []manifestFile, error) {
+func buildEventSortChunks(ctx context.Context, files []candidate, logParser *parser.YAMLSourceParser, sourceParsers map[string]*parser.YAMLSourceParser, strictParsing bool, preview PreviewOptions, options ImportOptions, directory string, result *ImportResult) ([]string, []manifestFile, error) {
 	var records []universalSortRecord
 	var memoryBytes, diskBytes int64
 	var chunks []string
@@ -314,7 +314,7 @@ func buildUniversalSortChunks(ctx context.Context, files []candidate, logParser 
 			return nil
 		}
 		sort.Slice(records, func(i, j int) bool { return universalRecordLess(records[i], records[j]) })
-		path, size, err := writeUniversalChunk(directory, records)
+		path, size, err := writeEventChunk(directory, records)
 		if err != nil {
 			return err
 		}
@@ -391,7 +391,7 @@ func buildUniversalSortChunks(ctx context.Context, files []candidate, logParser 
 				return nil, nil, err
 			}
 			line := scanner.Text()
-			parsed := fileParser.ParseRecords(line, parser.YAML09ParseContext{Location: options.Location, Year: options.SyslogYear})
+			parsed := fileParser.ParseRecords(line, parser.YAMLParseContext{Location: options.Location, Year: options.SyslogYear})
 			if !parsed.Matched {
 				result.Ignored++
 				continue
@@ -408,7 +408,7 @@ func buildUniversalSortChunks(ctx context.Context, files []candidate, logParser 
 				}
 				continue
 			}
-			lineMetrics, metricsErr := metrics.ResolveUniversalLineMetrics(parsed.Events)
+			lineMetrics, metricsErr := metrics.ResolveEventLineMetrics(parsed.Events)
 			if metricsErr != nil {
 				closeOpened()
 				return nil, nil, fmt.Errorf("resolve line metrics at %s:%d: %w", file.path, lineNumber, metricsErr)
@@ -509,7 +509,7 @@ func universalRecordLess(a, b universalSortRecord) bool {
 	return a.ParserID < b.ParserID
 }
 
-func writeUniversalChunk(directory string, records []universalSortRecord) (string, int64, error) {
+func writeEventChunk(directory string, records []universalSortRecord) (string, int64, error) {
 	file, err := os.CreateTemp(directory, "chunk-universal-*.gob")
 	if err != nil {
 		return "", 0, err
@@ -542,7 +542,7 @@ func writeUniversalChunk(directory string, records []universalSortRecord) (strin
 	return path, info.Size(), nil
 }
 
-func mergeUniversalChunks(ctx context.Context, paths []string, consume func(universalSortRecord) error) error {
+func mergeEventChunks(ctx context.Context, paths []string, consume func(universalSortRecord) error) error {
 	streams := make([]*universalChunkStream, 0, len(paths))
 	queue := universalMergeHeap{}
 	defer func() {
@@ -584,7 +584,7 @@ func mergeUniversalChunks(ctx context.Context, paths []string, consume func(univ
 	return nil
 }
 
-func finishUniversalImport(ctx context.Context, options ImportOptions, ruleEngine *engine.Engine, result ImportResult, chunks []string, manifestDocument []byte, analysisConfigID string) (ImportResult, error) {
+func finishEventImport(ctx context.Context, options ImportOptions, ruleEngine *engine.Engine, result ImportResult, chunks []string, manifestDocument []byte, analysisConfigID string) (ImportResult, error) {
 	stagingPath, err := newStagingPath(options.OutputPath)
 	if err != nil {
 		return ImportResult{}, err
@@ -611,7 +611,7 @@ func finishUniversalImport(ctx context.Context, options ImportOptions, ruleEngin
 	if maxPendingLines < 1024 {
 		maxPendingLines = 1024
 	}
-	processErr := mergeUniversalChunks(ctx, chunks, func(record universalSortRecord) error {
+	processErr := mergeEventChunks(ctx, chunks, func(record universalSortRecord) error {
 		var event request.Event
 		if err := json.Unmarshal(record.EventJSON, &event); err != nil {
 			return fmt.Errorf("decode universal sorted event: %w", err)
@@ -625,7 +625,7 @@ func finishUniversalImport(ctx context.Context, options ImportOptions, ruleEngin
 			if len(lineStates) >= maxPendingLines {
 				return fmt.Errorf("universal source-line metric window exceeded bounded pending limit (%d); reduce timestamp spread among fan-out events or increase sort memory", maxPendingLines)
 			}
-			var lineMetrics metrics.UniversalLineMetrics
+			var lineMetrics metrics.EventLineMetrics
 			if err := json.Unmarshal(record.LineMetricsJSON, &lineMetrics); err != nil {
 				return fmt.Errorf("decode universal source-line metrics: %w", err)
 			}
@@ -639,7 +639,7 @@ func finishUniversalImport(ctx context.Context, options ImportOptions, ruleEngin
 			}
 			if state.Remaining == 0 {
 				if state.Eligible {
-					collector.AddUniversalLineMetrics(state.Metrics, state.Matched)
+					collector.AddEventLineMetrics(state.Metrics, state.Matched)
 				}
 				delete(lineStates, key)
 			}

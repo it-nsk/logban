@@ -45,66 +45,37 @@ func nginxSnippetCommand(args []string, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("read config: %w", err)
 	}
-	if isYAML09Document(data) {
-		cfg, err := config.Decode(strings.NewReader(string(data)))
-		if err != nil {
-			return fmt.Errorf("load YAML 0.9 config: %w", err)
-		}
-		if cfg.SoftBlock == nil {
-			return fmt.Errorf("soft-block site %q is not configured", siteID)
-		}
-		configuredSite, ok := cfg.SoftBlock.Sites[siteID]
-		if !ok {
-			return fmt.Errorf("soft-block site %q is not configured", siteID)
-		}
-		site := config.SiteConfig{ID: siteID, Hosts: configuredSite.Hosts, LogSources: configuredSite.LogSources}
-		sources := make([]config.LogSourceConfig, 0, len(site.LogSources))
-		for _, sourceID := range site.LogSources {
-			source, ok := cfg.Sources[sourceID]
-			if !ok {
-				return fmt.Errorf("site %q references missing log source %q", siteID, sourceID)
-			}
-			tracksOrigin := false
-			for _, event := range source.Events {
-				if event.Parse.Fields["response_origin"] == "string" {
-					tracksOrigin = true
-					break
-				}
-			}
-			if !tracksOrigin {
-				return fmt.Errorf("source %q must parse response_origin as a string before generating CAPTCHA Nginx snippets", sourceID)
-			}
-			sources = append(sources, config.LogSourceConfig{ID: sourceID, Path: source.Path, Format: config.LogFormatNginxCustom, LogFormat: source.LogFormat})
-		}
-		return renderNginxSnippet(site, sources, absoluteOutput, write, out)
-	}
-	cfg, err := config.LoadLegacy(configFile)
+	cfg, err := config.Decode(strings.NewReader(string(data)))
 	if err != nil {
-		return fmt.Errorf("load config: %w", err)
+		return fmt.Errorf("load YAML config: %w", err)
 	}
-	var site *config.SiteConfig
-	for i := range cfg.SoftBlock.Sites {
-		if cfg.SoftBlock.Sites[i].ID == siteID {
-			site = &cfg.SoftBlock.Sites[i]
-			break
-		}
-	}
-	if site == nil {
+	if cfg.SoftBlock == nil {
 		return fmt.Errorf("soft-block site %q is not configured", siteID)
 	}
-	sourceByID := make(map[string]config.LogSourceConfig, len(cfg.LogSources))
-	for _, source := range cfg.LogSources {
-		sourceByID[source.ID] = source
+	configuredSite, ok := cfg.SoftBlock.Sites[siteID]
+	if !ok {
+		return fmt.Errorf("soft-block site %q is not configured", siteID)
 	}
+	site := config.SiteConfig{ID: siteID, Hosts: configuredSite.Hosts, LogSources: configuredSite.LogSources}
 	sources := make([]config.LogSourceConfig, 0, len(site.LogSources))
 	for _, sourceID := range site.LogSources {
-		source, ok := sourceByID[sourceID]
+		source, ok := cfg.Sources[sourceID]
 		if !ok {
 			return fmt.Errorf("site %q references missing log source %q", siteID, sourceID)
 		}
-		sources = append(sources, source)
+		tracksOrigin := false
+		for _, event := range source.Events {
+			if event.Parse.Fields["response_origin"] == "string" {
+				tracksOrigin = true
+				break
+			}
+		}
+		if !tracksOrigin {
+			return fmt.Errorf("source %q must parse response_origin as a string before generating CAPTCHA Nginx snippets", sourceID)
+		}
+		sources = append(sources, config.LogSourceConfig{ID: sourceID, Path: source.Path, Format: config.LogFormatNginxCustom, LogFormat: source.LogFormat})
 	}
-	return renderNginxSnippet(*site, sources, absoluteOutput, write, out)
+	return renderNginxSnippet(site, sources, absoluteOutput, write, out)
 }
 
 func renderNginxSnippet(site config.SiteConfig, sources []config.LogSourceConfig, absoluteOutput string, write bool, out io.Writer) error {

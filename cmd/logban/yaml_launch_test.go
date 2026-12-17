@@ -54,13 +54,13 @@ func TestMakeYAMLLaunchPlanSelectsFirewallBackendsAndCapabilities(t *testing.T) 
 	}
 }
 
-func TestLaunchYAML09DoesNotInitializeBackendForVoidOrChallenge(t *testing.T) {
+func TestLaunchYAMLDoesNotInitializeBackendForVoidOrChallenge(t *testing.T) {
 	cfg := yamlLaunchConfig()
-	cfg.Actions = map[string]config.YAML09Action{
+	cfg.Actions = map[string]config.YAMLAction{
 		"void-action":      {Type: "void", DedupeFor: 1},
 		"challenge-action": {Type: "challenge"},
 	}
-	cfg.Rules = map[string]config.YAML09Rule{
+	cfg.Rules = map[string]config.YAMLRule{
 		"void-rule":      {Action: "void-action"},
 		"challenge-rule": {Action: "challenge-action"},
 	}
@@ -103,7 +103,7 @@ func TestLaunchYAML09DoesNotInitializeBackendForVoidOrChallenge(t *testing.T) {
 			return nil
 		},
 	}
-	if err := launchYAML09(context.Background(), nil, runOptions{Config: "config.yaml"}, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), hooks); err != nil {
+	if err := launchYAML(context.Background(), nil, runOptions{Config: "config.yaml"}, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), hooks); err != nil {
 		t.Fatal(err)
 	}
 	if initialized != 0 || execCalls != 1 {
@@ -114,7 +114,7 @@ func TestLaunchYAML09DoesNotInitializeBackendForVoidOrChallenge(t *testing.T) {
 	}
 }
 
-func TestLaunchYAML09PassesWebSocket(t *testing.T) {
+func TestLaunchYAMLPassesWebSocket(t *testing.T) {
 	cfg := yamlLaunchConfig("nftables", "iptables")
 	webPath := "/tmp/config-preview.sock"
 	var got app.RunOptions
@@ -124,7 +124,7 @@ func TestLaunchYAML09PassesWebSocket(t *testing.T) {
 		reconcileDisabled: func(context.Context, config.LegacyConfig, action.Action, *slog.Logger) error { return nil },
 		run:               func(_ context.Context, options app.RunOptions, _ *slog.Logger) error { got = options; return nil },
 	}
-	if err := launchYAML09(context.Background(), nil, runOptions{Config: "config.yaml", WebSocket: webPath}, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), hooks); err != nil {
+	if err := launchYAML(context.Background(), nil, runOptions{Config: "config.yaml", WebSocket: webPath}, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), hooks); err != nil {
 		t.Fatal(err)
 	}
 	if got.WebSocketPath != webPath {
@@ -132,7 +132,7 @@ func TestLaunchYAML09PassesWebSocket(t *testing.T) {
 	}
 }
 
-func TestLaunchYAML09NftablesPreflightAndSetprivPlan(t *testing.T) {
+func TestLaunchYAMLNftablesPreflightAndSetprivPlan(t *testing.T) {
 	cfg := yamlLaunchConfig("nftables")
 	var initPorts []uint16
 	var execPath string
@@ -150,7 +150,7 @@ func TestLaunchYAML09NftablesPreflightAndSetprivPlan(t *testing.T) {
 		run: func(context.Context, app.RunOptions, *slog.Logger) error { runCalls++; return nil },
 	}
 	args := []string{"--config", "config.yaml", "--once"}
-	if err := launchYAML09(context.Background(), args, runOptions{Config: "config.yaml", Once: true}, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), hooks); err != nil {
+	if err := launchYAML(context.Background(), args, runOptions{Config: "config.yaml", Once: true}, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), hooks); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(initPorts, []uint16{80, 443}) {
@@ -168,7 +168,7 @@ func TestLaunchYAML09NftablesPreflightAndSetprivPlan(t *testing.T) {
 	}
 }
 
-func TestLaunchYAML09IPTablesAndHybridPreflight(t *testing.T) {
+func TestLaunchYAMLIPTablesAndHybridPreflight(t *testing.T) {
 	for _, backends := range [][]string{{"iptables"}, {"iptables", "nftables"}} {
 		cfg := yamlLaunchConfig(backends...)
 		var initialized []string
@@ -205,7 +205,7 @@ func TestLaunchYAML09IPTablesAndHybridPreflight(t *testing.T) {
 				return nil
 			},
 		}
-		if err := launchYAML09(context.Background(), nil, runOptions{Config: "config.yaml", SoftFeedSocket: "/tmp/yaml-feed.sock", SoftFeedGroup: "test-feed"}, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), hooks); err != nil {
+		if err := launchYAML(context.Background(), nil, runOptions{Config: "config.yaml", SoftFeedSocket: "/tmp/yaml-feed.sock", SoftFeedGroup: "test-feed"}, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), hooks); err != nil {
 			t.Fatal(err)
 		}
 		wantInitialized := backends
@@ -225,12 +225,12 @@ func TestLaunchYAML09IPTablesAndHybridPreflight(t *testing.T) {
 
 func yamlLaunchConfig(backends ...string) config.Config {
 	cfg := config.Config{
-		System: config.YAML09System{Database: "/tmp/yaml-launch.sqlite", BlockDuration: 5 * time.Minute, BlockTCPPorts: []uint16{80, 443}},
-		Actions: map[string]config.YAML09Action{
+		System: config.YAMLSystem{Database: "/tmp/yaml-launch.sqlite", BlockDuration: 5 * time.Minute, BlockTCPPorts: []uint16{80, 443}},
+		Actions: map[string]config.YAMLAction{
 			"void-action":      {Type: "void", DedupeFor: 1},
 			"challenge-action": {Type: "challenge"},
 		},
-		Rules: map[string]config.YAML09Rule{
+		Rules: map[string]config.YAMLRule{
 			"void-rule":      {Action: "void-action"},
 			"challenge-rule": {Action: "challenge-action"},
 		},
@@ -238,8 +238,8 @@ func yamlLaunchConfig(backends ...string) config.Config {
 	for _, backend := range backends {
 		actionID := backend + "-action"
 		ruleID := backend + "-rule"
-		cfg.Actions[actionID] = config.YAML09Action{Type: "firewall", Backend: backend}
-		cfg.Rules[ruleID] = config.YAML09Rule{Action: actionID}
+		cfg.Actions[actionID] = config.YAMLAction{Type: "firewall", Backend: backend}
+		cfg.Rules[ruleID] = config.YAMLRule{Action: actionID}
 	}
 	return cfg
 }

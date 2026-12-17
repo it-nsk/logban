@@ -134,14 +134,14 @@ func NewEngine(rules []Rule, options Options) (*Engine, error) {
 	result := &Engine{whitelist: whitelist, rules: make([]compiledRule, 0, len(rules)), liveClock: options.LiveClock}
 	seen := make(map[string]bool, len(rules))
 	for index, rule := range rules {
-		if !validUniversalID(rule.ID) {
+		if !validEventID(rule.ID) {
 			return nil, fmt.Errorf("rule[%d].id must match %q", index, universalIDPattern.String())
 		}
 		if seen[rule.ID] {
 			return nil, fmt.Errorf("rule[%d]: duplicate id %q", index, rule.ID)
 		}
 		seen[rule.ID] = true
-		if !validUniversalID(rule.Action) {
+		if !validEventID(rule.Action) {
 			return nil, fmt.Errorf("rule[%q].action must match %q", rule.ID, universalIDPattern.String())
 		}
 		repeatMultiplier := rule.RepeatBlockMultiplier
@@ -200,7 +200,7 @@ func NewEngine(rules []Rule, options Options) (*Engine, error) {
 			return nil, fmt.Errorf("rule[%q] action type is required for firewall policy", rule.ID)
 		}
 		parts := strings.Split(rule.Event, ".")
-		if len(parts) != 2 || !validUniversalID(parts[0]) || !validUniversalID(parts[1]) {
+		if len(parts) != 2 || !validEventID(parts[0]) || !validEventID(parts[1]) {
 			return nil, fmt.Errorf("rule[%q].event must be source_id.event_id", rule.ID)
 		}
 		if rule.Window <= 0 {
@@ -239,7 +239,7 @@ func NewEngine(rules []Rule, options Options) (*Engine, error) {
 	return result, nil
 }
 
-func validUniversalID(value string) bool { return universalIDPattern.MatchString(value) }
+func validEventID(value string) bool { return universalIDPattern.MatchString(value) }
 
 func compileCondition(condition Condition) (compiledCondition, error) {
 	if condition.Field == "" {
@@ -262,7 +262,7 @@ func compileCondition(condition Condition) (compiledCondition, error) {
 			return compiledCondition{}, fmt.Errorf("invalid regex %q: %w", pattern, err)
 		}
 	case "equals":
-		if !validUniversalScalar(condition.Value) {
+		if !validEventScalar(condition.Value) {
 			return compiledCondition{}, fmt.Errorf("equals value must be a supported scalar")
 		}
 		compiled.value = condition.Value
@@ -273,7 +273,7 @@ func compileCondition(condition Condition) (compiledCondition, error) {
 		}
 		valueType := request.FieldType("")
 		for _, value := range values {
-			if !validUniversalScalar(value) {
+			if !validEventScalar(value) {
 				return compiledCondition{}, fmt.Errorf("in values must be supported scalars")
 			}
 			currentType := universalFieldType(value)
@@ -289,7 +289,7 @@ func compileCondition(condition Condition) (compiledCondition, error) {
 	return compiled, nil
 }
 
-func validUniversalScalar(value any) bool {
+func validEventScalar(value any) bool {
 	switch value := value.(type) {
 	case string, int64, bool:
 		return true

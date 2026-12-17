@@ -84,7 +84,7 @@ type Backend interface {
 	ReadYAMLDocument(context.Context) (configservice.YAMLDocument, error)
 	SaveYAMLDocument(context.Context, configservice.YAMLDocumentUpdate) (configservice.YAMLPreview, error)
 	SaveRules(context.Context, configservice.Update) (webcontrol.ConfigState, error)
-	SaveYAML09Rule(context.Context, string, configservice.YAML09RuleUpdate) (configservice.YAMLPreview, error)
+	SaveYAMLRule(context.Context, string, configservice.YAMLRuleUpdate) (configservice.YAMLPreview, error)
 	ChallengeStatus(context.Context) (challengeadmin.Status, error)
 	ChallengeMetrics(context.Context, time.Time, time.Time, int) ([]challengeadmin.Metric, error)
 	SoftBlocks(context.Context, int) ([]storage.SoftBlockLease, error)
@@ -157,7 +157,7 @@ func New(o Options, auth *webauth.Store, backend Backend, logger *slog.Logger) (
 	mux.HandleFunc("PUT /api/config/rules", s.protected(true, s.saveConfig))
 	mux.HandleFunc("GET /api/config/yaml", s.protected(true, s.readYAMLDocument))
 	mux.HandleFunc("PUT /api/config/yaml", s.protected(true, s.saveYAMLDocument))
-	mux.HandleFunc("PUT /api/config/rules/{id}", s.protected(true, s.saveYAML09Rule))
+	mux.HandleFunc("PUT /api/config/rules/{id}", s.protected(true, s.saveYAMLRule))
 	mux.HandleFunc("GET /api/users", s.protected(true, s.users))
 	mux.HandleFunc("GET /api/history/jobs", s.protected(true, s.historyList))
 	mux.HandleFunc("GET /api/history/rewrite-status", s.protected(true, s.historyRewriteStatus))
@@ -834,13 +834,13 @@ func (s *Server) getConfigPreview(w http.ResponseWriter, r *http.Request, v weba
 	}
 	writeJSON(w, 200, preview)
 }
-func (s *Server) saveYAML09Rule(w http.ResponseWriter, r *http.Request, v webauth.Session) {
-	var update configservice.YAML09RuleUpdate
+func (s *Server) saveYAMLRule(w http.ResponseWriter, r *http.Request, v webauth.Session) {
+	var update configservice.YAMLRuleUpdate
 	if err := body(w, r, &update); err != nil {
 		fail(w, 400, err.Error())
 		return
 	}
-	preview, err := s.backend.SaveYAML09Rule(r.Context(), r.PathValue("id"), update)
+	preview, err := s.backend.SaveYAMLRule(r.Context(), r.PathValue("id"), update)
 	if err != nil {
 		var remote *webcontrol.RemoteError
 		if errors.As(err, &remote) && (remote.Status == http.StatusConflict || remote.Status == http.StatusBadRequest) {

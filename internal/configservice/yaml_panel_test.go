@@ -12,14 +12,14 @@ import (
 	"github.com/it-nsk/logban/internal/config"
 )
 
-func TestReadYAML09ReturnsPanelConfigShape(t *testing.T) {
+func TestReadYAMLReturnsPanelConfigShape(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	content := strings.Replace(yamlEditFixture, "fields: {path: string, flag: bool}", "fields: {path: string, flag: bool, bytes: int}", 1)
 	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
 		t.Fatal(err)
 	}
 	s := &Service{Path: path}
-	doc, err := s.ReadYAML09()
+	doc, err := s.ReadYAML()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,21 +34,21 @@ func TestReadYAML09ReturnsPanelConfigShape(t *testing.T) {
 	}
 }
 
-func TestSaveYAML09PanelChangesPreservesArbitraryConditions(t *testing.T) {
+func TestSaveYAMLPanelChangesPreservesArbitraryConditions(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	content := strings.Replace(yamlEditFixture, "threshold: 2 # preserve field comment", "threshold: 2 # preserve field comment\n    # untouched condition metadata\n", 1)
 	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
 		t.Fatal(err)
 	}
 	s := &Service{Path: path}
-	before, err := s.ReadYAML09()
+	before, err := s.ReadYAML()
 	if err != nil {
 		t.Fatal(err)
 	}
 	ips := []string{"192.0.2.10", "198.51.100.0/24"}
 	window := "15s"
 	threshold := 8
-	updated, err := s.SaveYAML09(Update{
+	updated, err := s.SaveYAML(Update{
 		Revision:  before.Revision,
 		IgnoreIPs: &ips,
 		Rules:     map[string]RuleUpdate{"home": {Window: &window, Threshold: &threshold}},
@@ -71,18 +71,18 @@ func TestSaveYAML09PanelChangesPreservesArbitraryConditions(t *testing.T) {
 	if _, err := config.Decode(bytes.NewReader(after)); err != nil {
 		t.Fatalf("saved config is invalid: %v", err)
 	}
-	if _, err := s.SaveYAML09(Update{Revision: before.Revision, IgnoreIPs: &ips}); !errors.Is(err, ErrConflict) {
+	if _, err := s.SaveYAML(Update{Revision: before.Revision, IgnoreIPs: &ips}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale revision error = %v", err)
 	}
 }
 
-func TestSaveYAML09PanelAddsAndDeletesRulesThroughExistingForm(t *testing.T) {
+func TestSaveYAMLPanelAddsAndDeletesRulesThroughExistingForm(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(path, []byte(yamlEditFixture), 0600); err != nil {
 		t.Fatal(err)
 	}
 	s := &Service{Path: path}
-	before, err := s.ReadYAML09()
+	before, err := s.ReadYAML()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,11 +95,11 @@ func TestSaveYAML09PanelAddsAndDeletesRulesThroughExistingForm(t *testing.T) {
 			GroupBy: "ip", RepeatBlockMultiplier: 1,
 		}},
 	}
-	if _, err := s.SaveYAML09(update); !errors.Is(err, ErrFirewallConfirmation) {
+	if _, err := s.SaveYAML(update); !errors.Is(err, ErrFirewallConfirmation) {
 		t.Fatalf("new firewall rule without confirmation = %v", err)
 	}
 	update.ConfirmRealBlocks = true
-	updated, err := s.SaveYAML09(update)
+	updated, err := s.SaveYAML(update)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,13 +123,13 @@ func TestSaveYAML09PanelAddsAndDeletesRulesThroughExistingForm(t *testing.T) {
 	}
 }
 
-func TestSaveYAML09PanelEditsActionAndLeaseFields(t *testing.T) {
+func TestSaveYAMLPanelEditsActionAndLeaseFields(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(path, []byte(yamlEditFixture), 0600); err != nil {
 		t.Fatal(err)
 	}
 	s := &Service{Path: path}
-	before, err := s.ReadYAML09()
+	before, err := s.ReadYAML()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,11 +137,11 @@ func TestSaveYAML09PanelEditsActionAndLeaseFields(t *testing.T) {
 	actionUpdate := Update{Revision: before.Revision, Rules: map[string]RuleUpdate{
 		"home": {Action: &action, BlockDuration: &duration, RepeatBlockMultiplier: &multiplier, RepeatBlockMaxDuration: &maximum},
 	}}
-	if _, err = s.SaveYAML09(actionUpdate); !errors.Is(err, ErrFirewallConfirmation) {
+	if _, err = s.SaveYAML(actionUpdate); !errors.Is(err, ErrFirewallConfirmation) {
 		t.Fatalf("firewall action change without confirmation = %v", err)
 	}
 	actionUpdate.ConfirmRealBlocks = true
-	_, err = s.SaveYAML09(actionUpdate)
+	_, err = s.SaveYAML(actionUpdate)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,19 +159,19 @@ func TestSaveYAML09PanelEditsActionAndLeaseFields(t *testing.T) {
 	}
 }
 
-func TestSaveYAML09PanelUpdatesCaptchaCookieTTL(t *testing.T) {
+func TestSaveYAMLPanelUpdatesCaptchaCookieTTL(t *testing.T) {
 	content := strings.Replace(yamlEditFixture, "actions:\n", "soft_block:\n  cookie_ttl: 30m\n  sites:\n    main:\n      hosts: [example.test]\n      log_sources: [access]\nactions:\n", 1)
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
 		t.Fatal(err)
 	}
 	s := &Service{Path: path}
-	before, err := s.ReadYAML09()
+	before, err := s.ReadYAML()
 	if err != nil {
 		t.Fatal(err)
 	}
 	ttl := "45m"
-	if _, err := s.SaveYAML09(Update{Revision: before.Revision, CookieTTL: &ttl}); err != nil {
+	if _, err := s.SaveYAML(Update{Revision: before.Revision, CookieTTL: &ttl}); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(path)
@@ -187,7 +187,7 @@ func TestSaveYAML09PanelUpdatesCaptchaCookieTTL(t *testing.T) {
 	}
 }
 
-func TestSaveYAML09PanelEditsTypedConditions(t *testing.T) {
+func TestSaveYAMLPanelEditsTypedConditions(t *testing.T) {
 	content := `system: {database: /tmp/state.sqlite, whitelist: [], rewrite_history: false, release_missing: false}
 sources:
   access:
@@ -215,12 +215,12 @@ rules:
 		t.Fatal(err)
 	}
 	s := &Service{Path: path}
-	before, err := s.ReadYAML09()
+	before, err := s.ReadYAML()
 	if err != nil {
 		t.Fatal(err)
 	}
 	query, methods, statuses := `^admin=`, []string{"GET", "HEAD"}, []int{403, 500}
-	if _, err := s.SaveYAML09(Update{Revision: before.Revision, Rules: map[string]RuleUpdate{
+	if _, err := s.SaveYAML(Update{Revision: before.Revision, Rules: map[string]RuleUpdate{
 		"home": {QueryRegex: &query, Methods: &methods, Statuses: &statuses},
 	}}); err != nil {
 		t.Fatal(err)
@@ -246,7 +246,7 @@ rules:
 	}
 }
 
-func TestSaveYAML09PanelChangesRuleSource(t *testing.T) {
+func TestSaveYAMLPanelChangesRuleSource(t *testing.T) {
 	content := strings.Replace(yamlEditFixture, "actions:\n", `  second:
     type: file
     path: /tmp/second.log
@@ -264,12 +264,12 @@ actions:
 		t.Fatal(err)
 	}
 	s := &Service{Path: path}
-	before, err := s.ReadYAML09()
+	before, err := s.ReadYAML()
 	if err != nil {
 		t.Fatal(err)
 	}
 	source := "second"
-	updated, err := s.SaveYAML09(Update{Revision: before.Revision, Rules: map[string]RuleUpdate{
+	updated, err := s.SaveYAML(Update{Revision: before.Revision, Rules: map[string]RuleUpdate{
 		"home": {LogSource: &source},
 	}})
 	if err != nil {
@@ -319,19 +319,19 @@ func TestYAMLDocumentReadSaveValidatesAndChecksRevision(t *testing.T) {
 	}
 }
 
-func TestSaveYAML09PanelRejectsUnsupportedMutationWithoutWriting(t *testing.T) {
+func TestSaveYAMLPanelRejectsUnsupportedMutationWithoutWriting(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(path, []byte(yamlEditFixture), 0600); err != nil {
 		t.Fatal(err)
 	}
 	s := &Service{Path: path}
-	doc, err := s.ReadYAML09()
+	doc, err := s.ReadYAML()
 	if err != nil {
 		t.Fatal(err)
 	}
 	before, _ := os.ReadFile(path)
 	group := "path"
-	_, err = s.SaveYAML09(Update{Revision: doc.Revision, Rules: map[string]RuleUpdate{"home": {GroupBy: &group}}})
+	_, err = s.SaveYAML(Update{Revision: doc.Revision, Rules: map[string]RuleUpdate{"home": {GroupBy: &group}}})
 	if err == nil {
 		t.Fatal("unsupported grouping change accepted")
 	}

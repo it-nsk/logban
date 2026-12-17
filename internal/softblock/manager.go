@@ -191,7 +191,7 @@ func (manager *Manager) Process(ctx context.Context, detection engine.LegacyDete
 	return manager.process(ctx, detection.RuleID, detection.LogSource, detection.SiteID, address, now)
 }
 
-func (manager *Manager) ProcessUniversal(ctx context.Context, detection engine.Detection, now time.Time) (Outcome, error) {
+func (manager *Manager) ProcessEvent(ctx context.Context, detection engine.Detection, now time.Time) (Outcome, error) {
 	if detection.ActionType != "challenge" {
 		return OutcomeSkipped, nil
 	}

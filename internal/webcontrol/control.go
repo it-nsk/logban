@@ -65,7 +65,7 @@ func (s *Service) effectiveSources(document configservice.Document) configservic
 func (s *Service) state() (ConfigState, error) {
 	read := s.Config.Read
 	if s.YAML {
-		read = s.Config.ReadYAML09
+		read = s.Config.ReadYAML
 	}
 	document, err := read()
 	if err != nil {
@@ -107,12 +107,12 @@ func (s *Service) handler() http.Handler {
 			writeJSON(w, http.StatusOK, preview)
 		})
 		mux.HandleFunc("PUT /v1/config/rules/{id}", func(w http.ResponseWriter, r *http.Request) {
-			var update configservice.YAML09RuleUpdate
+			var update configservice.YAMLRuleUpdate
 			if err := decodeBody(w, r, &update); err != nil {
 				writeError(w, http.StatusBadRequest, err)
 				return
 			}
-			preview, err := s.Config.SaveYAML09Rule(r.PathValue("id"), update)
+			preview, err := s.Config.SaveYAMLRule(r.PathValue("id"), update)
 			if err != nil {
 				status := http.StatusBadRequest
 				if errors.Is(err, configservice.ErrConflict) {
@@ -195,7 +195,7 @@ func (s *Service) handler() http.Handler {
 		writeJSON(w, http.StatusOK, state)
 	})
 	mux.HandleFunc("GET /v1/config/preview", func(w http.ResponseWriter, r *http.Request) {
-		preview, err := s.Config.PreviewYAML09()
+		preview, err := s.Config.PreviewYAML()
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err)
 			return
@@ -210,7 +210,7 @@ func (s *Service) handler() http.Handler {
 		}
 		save := s.Config.Save
 		if s.YAML {
-			save = s.Config.SaveYAML09
+			save = s.Config.SaveYAML
 		}
 		document, err := save(update)
 		if err != nil {
@@ -517,7 +517,7 @@ func (c *Client) SaveYAMLDocument(ctx context.Context, update configservice.YAML
 	return result, err
 }
 
-func (c *Client) SaveYAML09Rule(ctx context.Context, ruleID string, update configservice.YAML09RuleUpdate) (configservice.YAMLPreview, error) {
+func (c *Client) SaveYAMLRule(ctx context.Context, ruleID string, update configservice.YAMLRuleUpdate) (configservice.YAMLPreview, error) {
 	var result configservice.YAMLPreview
 	err := c.request(ctx, http.MethodPut, "/v1/config/rules/"+url.PathEscape(ruleID), update, &result)
 	return result, err

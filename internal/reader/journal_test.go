@@ -9,9 +9,9 @@ import (
 	"time"
 )
 
-func TestUniversalJournalCursorSidecar(t *testing.T) {
+func TestEventJournalCursorSidecar(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state", "auth.cursor")
-	journal := NewJournalUniversal("auth", path, nil, false)
+	journal := NewJournalEvent("auth", path, nil, false)
 	if cursor, err := journal.loadCursor(); err != nil || cursor != "" {
 		t.Fatalf("initial cursor = %q, %v", cursor, err)
 	}
@@ -36,7 +36,7 @@ func TestUniversalJournalCursorSidecar(t *testing.T) {
 	}
 }
 
-func TestUniversalJournalResumeUsesCursorWithoutTimeFallback(t *testing.T) {
+func TestEventJournalResumeUsesCursorWithoutTimeFallback(t *testing.T) {
 	now := time.Unix(1700000000, 0)
 	initial := strings.Join(journalFollowArgs("", true, now), " ")
 	if strings.Contains(initial, "--since") || strings.Contains(initial, "--after-cursor") || !strings.Contains(initial, "--lines=0") || strings.Contains(initial, "--no-tail") {
@@ -52,7 +52,7 @@ func TestUniversalJournalResumeUsesCursorWithoutTimeFallback(t *testing.T) {
 	}
 }
 
-func TestUniversalJournalCursorWaitsForApplicationAck(t *testing.T) {
+func TestEventJournalCursorWaitsForApplicationAck(t *testing.T) {
 	lines := make(chan Line, 1)
 	persisted := false
 	done := make(chan error, 1)

@@ -7,16 +7,13 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net/netip"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"text/tabwriter"
 	"time"
 
-	"github.com/it-nsk/logban/internal/action"
 	"github.com/it-nsk/logban/internal/config"
 	"github.com/it-nsk/logban/internal/engine"
 	"github.com/it-nsk/logban/internal/history"
@@ -47,21 +44,9 @@ against the full path. Matching is not implicitly anchored; use ^ and $ when a
 whole-name match is required. Preview is read-only and never opens the live
 database or invokes blocking actions.
 
-Run snapshots the source parser and enabled rules from the normal config,
-analyzes all matching archives in event-time order, and atomically appends the
-backdated traffic and dry-run detections to the configured database. By default
-eligible IP detections are kept as historical observation records; no firewall
-or soft-block action is invoked unless both --apply-blocks and
---confirm-archive-blocks are set.
-
-With --snapshot-current, the selected source's active log is read through one
-open file descriptor up to its size at command start. Appends after that point
-are excluded and no duplicate snapshot file is created.
+Run and import parse archived files with the configured YAML source and event definitions.
+They publish historical traffic and detections without invoking firewall or challenge actions.
 `
-
-var historicalFirewallActions = func(cfg config.LegacyConfig) (action.Action, action.Action) {
-	return &action.NFTables{BlockTCPPorts: cfg.BlockTCPPorts}, &action.IPTables{BlockTCPPorts: cfg.BlockTCPPorts}
-}
 
 func historyCommand(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
@@ -138,213 +123,31 @@ func historyRunCommand(ctx context.Context, args []string, out io.Writer) error 
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected arguments: %v", f.Args())
 	}
-	yamlConfig, loadErr := loadHistoryRunYAML09(configFile)
-	if loadErr != nil {
-		return loadErr
+	cfg, err := loadHistoryRunYAML(configFile)
+	if err != nil {
+		return err
 	}
-	if yamlConfig != nil {
-		if applyBlocks || confirmArchiveBlocks {
-			return fmt.Errorf("YAML 0.9 history run does not support --apply-blocks or --confirm-archive-blocks yet")
-		}
-		if snapshotCurrent {
-			return fmt.Errorf("YAML 0.9 history run does not support --snapshot-current yet")
-		}
-		from, to, err := parseHistoryPeriod(fromText, toText)
-		if err != nil {
-			return err
-		}
-		return historyRunUniversal(ctx, *yamlConfig, sourceID, directory, nameRegex, resultPath, workDirectory, order, timezone, syslogYear, maxFiles, maxLineBytes, maxInputBytes, maxExpandedBytes, sortMemoryBytes, maxSortBytes, allowMalformed, from, to, out)
+	if applyBlocks || confirmArchiveBlocks {
+		return fmt.Errorf("--apply-blocks and --confirm-archive-blocks are not available in the YAML runtime")
 	}
-	if applyBlocks != confirmArchiveBlocks {
-		return fmt.Errorf("historical enforcement requires both --apply-blocks and --confirm-archive-blocks")
+	if snapshotCurrent {
+		return fmt.Errorf("--snapshot-current is not supported yet")
 	}
 	from, to, err := parseHistoryPeriod(fromText, toText)
 	if err != nil {
 		return err
 	}
-	cfg, err := config.LoadLegacy(configFile)
-	if err != nil {
-		return err
-	}
-	if sourceID == "" {
-		if snapshotCurrent && len(cfg.LogSources) > 1 {
-			if resultPath != "" {
-				return fmt.Errorf("--result requires an explicit --source when analyzing multiple sources")
-			}
-			for _, source := range cfg.LogSources {
-				if source.Format == config.LogFormatJournal {
-					continue
-				}
-				sourceArgs := append(append([]string(nil), args...), "--source", source.ID)
-				if err := historyRunCommand(ctx, sourceArgs, out); err != nil {
-					if strings.Contains(err.Error(), "no supported events were parsed") {
-						fmt.Fprintf(out, "Skipped source %s: no supported events in its current log/rotations.\n", source.ID)
-						continue
-					}
-					return err
-				}
-			}
-			return nil
-		}
-		if len(cfg.LogSources) != 1 {
-			return fmt.Errorf("--source is required when the config has %d log sources", len(cfg.LogSources))
-		}
-		sourceID = cfg.LogSources[0].ID
-	}
-	currentSnapshotPath := ""
-	if snapshotCurrent {
-		var selectedSource *config.LogSourceConfig
-		for index := range cfg.LogSources {
-			if cfg.LogSources[index].ID == sourceID {
-				selectedSource = &cfg.LogSources[index]
-				break
-			}
-		}
-		if selectedSource == nil {
-			return fmt.Errorf("unknown configured source %q", sourceID)
-		}
-		currentSnapshotPath = selectedSource.Path
-		if currentSnapshotPath == "" {
-			return fmt.Errorf("source %q has no active path to snapshot", sourceID)
-		}
-		if directory == "" {
-			directory = filepath.Dir(currentSnapshotPath)
-		}
-		if nameRegex == "" {
-			nameRegex = "^" + regexp.QuoteMeta(filepath.Base(currentSnapshotPath)) + `\.[0-9]+(\.gz)?$`
-		}
-		if (selectedSource.Format == config.LogFormatSyslogSSHD || selectedSource.Format == config.LogFormatNetfilterLog) && timezone == "" {
-			timezone = time.Local.String()
-			if syslogYear == 0 {
-				syslogYear = time.Now().Year()
-			}
-			fmt.Fprintf(out, "Current-log defaults: timezone=%s syslog-year=%d.\n", timezone, syslogYear)
-		}
-	}
-	if workDirectory == "" {
-		workDirectory = filepath.Dir(cfg.DatabasePath)
-	}
-	if !filepath.IsAbs(workDirectory) {
-		return fmt.Errorf("work directory must be absolute")
-	}
-	keepResult := resultPath != ""
-	if resultPath == "" {
-		resultPath, err = reserveHistoryResultPath(workDirectory)
-		if err != nil {
-			return err
-		}
-	}
-	var location *time.Location
-	if timezone != "" {
-		location, err = time.LoadLocation(timezone)
-		if err != nil {
-			return fmt.Errorf("load timezone %q: %w", timezone, err)
-		}
-	}
-	ruleIDs := make([]string, 0)
-	for _, rule := range cfg.Engine.Rules {
-		if rule.LogSource == sourceID && !rule.ExplicitlyDisabled {
-			ruleIDs = append(ruleIDs, rule.ID)
-		}
-	}
-	sort.Strings(ruleIDs)
-	fmt.Fprintf(out, "Historical analysis: source=%s files=%s/%s rules=%s target=%s\n", sourceID, directory, nameRegex, strings.Join(ruleIDs, ","), cfg.DatabasePath)
-	if applyBlocks {
-		fmt.Fprintln(out, "Historical enforcement is enabled: eligible historical detections will create firewall blocks from now.")
-	} else {
-		fmt.Fprintln(out, "Enforcement is disabled: no real blocks, soft-block decisions, or notifications will be created; eligible IP detections will be recorded as observations.")
-	}
-	if snapshotCurrent {
-		fmt.Fprintf(out, "Current log snapshot enabled: %s (streamed to its starting byte boundary; no copy is created).\n", currentSnapshotPath)
-	}
-	result, err := history.Import(ctx, history.ImportOptions{
-		Config: cfg, SourceID: sourceID, Directory: directory, NameRegex: nameRegex, OutputPath: resultPath,
-		Order: order, Location: location, SyslogYear: syslogYear, MaxFiles: maxFiles,
-		MaxInputBytes: maxInputBytes, MaxExpandedBytes: maxExpandedBytes, MaxLineBytes: maxLineBytes,
-		SortMemoryBytes: sortMemoryBytes, MaxSortBytes: maxSortBytes, TempDirectory: workDirectory, AllowMalformed: allowMalformed,
-		From: from, To: to,
-		CurrentSnapshotPath: currentSnapshotPath,
-		Progress: func(progress history.ImportProgress) {
-			if progress.Stage == "read-sort" {
-				fmt.Fprintf(out, "Read/sorted files: %d; lines: %d; parsed: %d\n", progress.Files, progress.Lines, progress.Parsed)
-			} else {
-				fmt.Fprintf(out, "Analyzed: %d/%d events; detections: %d\n", progress.Processed, progress.Parsed, progress.Detections)
-			}
-		},
-	})
-	if err != nil {
-		return err
-	}
-	published, err := history.PublishToDatabase(ctx, result.OutputPath, cfg.DatabasePath, result.ImportID)
-	if err != nil {
-		if applyBlocks && strings.Contains(err.Error(), "overlaps existing source traffic") {
-			count, blockErr := applyHistoricalBlocks(ctx, cfg, result.ImportID, result.OutputPath)
-			if blockErr != nil {
-				return blockErr
-			}
-			fmt.Fprintf(out, "Historical traffic/detections were not republished because they overlap existing history; %d new firewall blocks were applied from the isolated result.\n", count)
-			return nil
-		}
-		fmt.Fprintf(out, "Isolated result retained for review/retry: %s (import %s)\n", result.OutputPath, result.ImportID)
-		return fmt.Errorf("publish historical analysis: %w", err)
-	}
-	if applyBlocks {
-		count, err := applyHistoricalBlocks(ctx, cfg, result.ImportID, "")
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(out, "Historical enforcement applied: %d new firewall blocks; each uses its remaining event-time duration.\n", count)
-	} else {
-		count, err := recordHistoricalObservations(ctx, cfg, result.ImportID)
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(out, "Historical observations recorded: %d eligible IP detections; firewall unchanged.\n", count)
-	}
-	if !keepResult {
-		removeHistoryResultFiles(result.OutputPath)
-	}
-	if published.AlreadyPublished {
-		fmt.Fprintf(out, "Historical analysis was already recorded: import=%s source=%s period=[%s, %s); no rows were duplicated.\n",
-			result.ImportID, sourceID, formatHistoryTime(published.Entry.From), formatHistoryTime(published.Entry.To))
-	} else {
-		fmt.Fprintf(out, "Historical analysis recorded: import=%s source=%s events=%d detections=%d period=[%s, %s) warm-up-complete=%t\n",
-			result.ImportID, sourceID, result.Published, published.Detections, formatHistoryTime(published.Entry.From), formatHistoryTime(published.Entry.To), result.WarmupComplete)
-	}
-	if !result.WarmupComplete {
-		fmt.Fprintln(out, "Warning: no earlier archive events were available to warm the first rule window; detections near the beginning may be undercounted.")
-	}
-	if keepResult {
-		fmt.Fprintf(out, "Isolated result retained: %s\n", result.OutputPath)
-	}
-	return nil
+	return historyRunEvent(ctx, *cfg, sourceID, directory, nameRegex, resultPath, workDirectory, order, timezone, syslogYear, maxFiles, maxLineBytes, maxInputBytes, maxExpandedBytes, sortMemoryBytes, maxSortBytes, allowMalformed, from, to, out)
 }
 
-func loadHistoryRunYAML09(path string) (*config.Config, error) {
+func loadHistoryRunYAML(path string) (*config.Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		// Preserve the legacy loader's error and precedence for JSON configs.
-		return nil, nil
-	}
-	trimmed := bytes.TrimSpace(data)
-	if len(trimmed) == 0 {
-		return nil, nil
-	}
-	if trimmed[0] == '{' {
-		if !json.Valid(trimmed) {
-			return nil, nil
-		}
-		var topLevel map[string]json.RawMessage
-		if err := json.Unmarshal(trimmed, &topLevel); err != nil {
-			return nil, nil
-		}
-		if _, ok := topLevel["system"]; !ok {
-			return nil, nil
-		}
+		return nil, fmt.Errorf("read YAML config %q: %w", path, err)
 	}
 	cfg, err := config.Decode(bytes.NewReader(data))
 	if err != nil {
-		return nil, fmt.Errorf("load YAML 0.9 configuration %q: %w", path, err)
+		return nil, fmt.Errorf("load YAML configuration %q: %w", path, err)
 	}
 	return &cfg, nil
 }
@@ -364,7 +167,7 @@ func reserveHistoryResultPath(directory string) (string, error) {
 	return path, nil
 }
 
-func historyRunUniversal(
+func historyRunEvent(
 	ctx context.Context,
 	cfg config.Config,
 	sourceID, directory, nameRegex, resultPath, workDirectory, order, timezone string,
@@ -428,7 +231,7 @@ func historyRunUniversal(
 			}
 		},
 	}
-	result, err := history.ImportUniversal(ctx, history.UniversalImportOptions{ImportOptions: options, YAMLConfig: cfg})
+	result, err := history.ImportEvent(ctx, history.EventImportOptions{ImportOptions: options, YAMLConfig: cfg})
 	if err != nil {
 		return err
 	}
@@ -456,137 +259,6 @@ func historyRunUniversal(
 		fmt.Fprintf(out, "Isolated result retained: %s\n", result.OutputPath)
 	}
 	return nil
-}
-
-func applyHistoricalBlocks(ctx context.Context, cfg config.LegacyConfig, importID, detectionDatabase string) (int, error) {
-	store, err := storage.Open(cfg.DatabasePath)
-	if err != nil {
-		return 0, err
-	}
-	defer store.Close()
-	detectionStore := store
-	if detectionDatabase != "" {
-		detectionStore, err = storage.Open(detectionDatabase)
-		if err != nil {
-			return 0, err
-		}
-		defer detectionStore.Close()
-	}
-	detections, err := detectionStore.HistoricalDetectionsForImport(ctx, importID)
-	if err != nil {
-		return 0, fmt.Errorf("read historical detections: %w", err)
-	}
-	rules := make(map[string]config.RuleConfig, len(cfg.Engine.Rules))
-	for _, rule := range cfg.Engine.Rules {
-		rules[rule.ID] = rule
-	}
-	nft, ipt := historicalFirewallActions(cfg)
-	now := time.Now()
-	applied := 0
-	for _, detection := range detections {
-		rule, ok := rules[detection.RuleID]
-		if !ok || rule.GroupBy != "ip" {
-			continue
-		}
-		mode := config.EffectiveRuleAction(cfg.BlockMode, rule)
-		var backend action.Action
-		switch mode {
-		case config.RuleActionNFTables:
-			backend = nft
-		case config.RuleActionIPTables:
-			backend = ipt
-		default:
-			continue
-		}
-		ip, err := netip.ParseAddr(detection.TriggerIP)
-		if err != nil {
-			continue
-		}
-		ip = ip.Unmap()
-		if ignoredHistoricalIP(cfg, rule, ip) {
-			continue
-		}
-		duration := cfg.BlockDuration
-		if rule.BlockDuration != 0 {
-			duration = rule.BlockDuration
-		}
-		// Historical enforcement must not turn an old archive record into a
-		// fresh ban. The original lease is anchored to the event timestamp, so
-		// only its remaining duration can reach the firewall.
-		expires := detection.EventTime.Add(duration)
-		if rule.BlockPermanent {
-			expires = time.Date(9999, time.December, 31, 23, 59, 59, 0, time.UTC)
-		}
-		// Both firewall backends require at least one full second of lease time.
-		if !expires.After(now.Add(time.Second)) {
-			continue
-		}
-		result := backend.Apply(ctx, action.BlockRequest{IP: ip, RuleID: rule.ID, ExpiresAt: expires})
-		if result.Status == action.StatusApplied {
-			if err := store.RecordBlockWithAction(ctx, ip, rule.ID, mode, now, expires); err != nil {
-				return applied, err
-			}
-			applied++
-		} else if result.Status != action.StatusAlreadyActive {
-			return applied, fmt.Errorf("apply historical block %s for rule %s: %v", ip, rule.ID, result.Err)
-		}
-	}
-	return applied, nil
-}
-
-// recordHistoricalObservations writes a provenance-keyed audit projection for
-// archive detections.  Historical timestamps stay historical, and this path
-// never creates a lease or invokes an action backend.
-func recordHistoricalObservations(ctx context.Context, cfg config.LegacyConfig, importID string) (int, error) {
-	store, err := storage.Open(cfg.DatabasePath)
-	if err != nil {
-		return 0, err
-	}
-	defer store.Close()
-	detections, err := store.HistoricalDetectionsForImport(ctx, importID)
-	if err != nil {
-		return 0, fmt.Errorf("read historical detections for observation: %w", err)
-	}
-	rules := make(map[string]config.RuleConfig, len(cfg.Engine.Rules))
-	for _, rule := range cfg.Engine.Rules {
-		rules[rule.ID] = rule
-	}
-	recorded := 0
-	for _, detection := range detections {
-		rule, ok := rules[detection.RuleID]
-		if !ok || rule.GroupBy != "ip" {
-			continue
-		}
-		ip, err := netip.ParseAddr(detection.TriggerIP)
-		if err != nil || ignoredHistoricalIP(cfg, rule, ip.Unmap()) {
-			continue
-		}
-		duration := cfg.BlockDuration
-		if rule.BlockDuration != 0 {
-			duration = rule.BlockDuration
-		}
-		expires := detection.EventTime.Add(duration)
-		if rule.BlockPermanent {
-			expires = time.Date(9999, time.December, 31, 23, 59, 59, 0, time.UTC)
-		}
-		created, err := store.RecordHistoricalObservation(ctx, importID, detection.ID, ip.Unmap(), rule.ID, detection.EventTime, expires)
-		if err != nil {
-			return recorded, err
-		}
-		if created {
-			recorded++
-		}
-	}
-	return recorded, nil
-}
-
-func ignoredHistoricalIP(cfg config.LegacyConfig, rule config.RuleConfig, ip netip.Addr) bool {
-	for _, value := range append(append([]string{}, cfg.Engine.IgnoreIPs...), rule.IgnoreIPs...) {
-		if candidate, err := netip.ParseAddr(value); err == nil && candidate.Unmap() == ip {
-			return true
-		}
-	}
-	return false
 }
 
 func removeHistoryResultFiles(path string) {
@@ -675,35 +347,20 @@ func historyPublishCommand(ctx context.Context, args []string, out io.Writer) er
 	if flags.NArg() != 0 || resultPath == "" || confirmImport == "" {
 		return fmt.Errorf("usage: logban history publish --config FILE --database FILE --confirm-import ID")
 	}
-	cfg, yamlConfig, err := loadHistoryImportConfig(configPath)
+	_, yamlConfig, err := loadHistoryImportConfig(configPath)
 	if err != nil {
 		return err
 	}
-	databasePath := cfg.DatabasePath
-	if yamlConfig != nil {
-		databasePath = yamlConfig.System.Database
-	}
+	databasePath := yamlConfig.System.Database
 	result, err := history.PublishToDatabase(ctx, resultPath, databasePath, confirmImport)
 	if err != nil {
 		return err
 	}
-	if yamlConfig != nil {
-		if result.AlreadyPublished {
-			_, err = fmt.Fprintf(out, "Already published: import=%s; YAML action-policy records were not written.\n", result.Entry.ImportID)
-			return err
-		}
-		_, err = fmt.Fprintf(out, "Published historical result: import=%s source=%s period=[%s, %s) traffic samples=%d detections=%d; YAML action-policy records were not written.\n", result.Entry.ImportID, result.Entry.SourceID, formatHistoryTime(result.Entry.From), formatHistoryTime(result.Entry.To), result.TrafficSamples, result.Detections)
-		return err
-	}
-	count, observeErr := recordHistoricalObservations(ctx, cfg, result.Entry.ImportID)
-	if observeErr != nil {
-		return observeErr
-	}
 	if result.AlreadyPublished {
-		_, err = fmt.Fprintf(out, "Already published: import=%s; historical observations added: %d\n", result.Entry.ImportID, count)
+		_, err = fmt.Fprintf(out, "Already published: import=%s; YAML action-policy records were not written.\n", result.Entry.ImportID)
 		return err
 	}
-	_, err = fmt.Fprintf(out, "Published historical result: import=%s source=%s period=[%s, %s) traffic samples=%d detections=%d; %d historical observations were recorded, with no real blocks or soft-block decisions.\n", result.Entry.ImportID, result.Entry.SourceID, formatHistoryTime(result.Entry.From), formatHistoryTime(result.Entry.To), result.TrafficSamples, result.Detections, count)
+	_, err = fmt.Fprintf(out, "Published historical result: import=%s source=%s period=[%s, %s) traffic samples=%d detections=%d; YAML action-policy records were not written.\n", result.Entry.ImportID, result.Entry.SourceID, formatHistoryTime(result.Entry.From), formatHistoryTime(result.Entry.To), result.TrafficSamples, result.Detections)
 	return err
 }
 
@@ -727,39 +384,26 @@ func historyRewriteRuleCommand(ctx context.Context, args []string, out io.Writer
 	if err != nil {
 		return err
 	}
-	cfg, yamlConfig, err := loadHistoryImportConfig(configPath)
+	_, yamlConfig, err := loadHistoryImportConfig(configPath)
 	if err != nil {
 		return err
 	}
-	sourceID := ""
-	if yamlConfig != nil {
-		rule, exists := yamlConfig.Rules[ruleID]
-		if !exists {
-			return fmt.Errorf("configured rule %q not found", ruleID)
-		}
-		parts := strings.SplitN(rule.Event, ".", 2)
-		if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-			return fmt.Errorf("configured rule %q has invalid event reference %q", ruleID, rule.Event)
-		}
-		sourceID = parts[0]
-		if _, exists := yamlConfig.Sources[sourceID]; !exists {
-			return fmt.Errorf("configured rule %q references unknown source %q", ruleID, sourceID)
-		}
-	} else {
-		for _, rule := range cfg.Engine.Rules {
-			if rule.ID == ruleID {
-				sourceID = rule.LogSource
-				break
-			}
-		}
+	rule, exists := yamlConfig.Rules[ruleID]
+	if !exists {
+		return fmt.Errorf("configured rule %q not found", ruleID)
+	}
+	parts := strings.SplitN(rule.Event, ".", 2)
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return fmt.Errorf("configured rule %q has invalid event reference %q", ruleID, rule.Event)
+	}
+	sourceID := parts[0]
+	if _, exists := yamlConfig.Sources[sourceID]; !exists {
+		return fmt.Errorf("configured rule %q references unknown source %q", ruleID, sourceID)
 	}
 	if sourceID == "" {
 		return fmt.Errorf("configured rule %q not found", ruleID)
 	}
-	databasePath := cfg.DatabasePath
-	if yamlConfig != nil {
-		databasePath = yamlConfig.System.Database
-	}
+	databasePath := yamlConfig.System.Database
 	store, err := storage.OpenHistoricalPublisher(databasePath)
 	if err != nil {
 		return err
@@ -769,18 +413,7 @@ func historyRewriteRuleCommand(ctx context.Context, args []string, out io.Writer
 	if err != nil {
 		return fmt.Errorf("rewrite historical rule: %w", err)
 	}
-	if yamlConfig != nil {
-		_, err = fmt.Fprintf(out, "Rewrote historical detections: rule=%s source=%s period=[%s, %s) detections=%d; YAML action-policy records were not written.\n", ruleID, sourceID, formatHistoryTime(from), formatHistoryTime(to), count)
-		return err
-	}
-	if err := store.DeleteHistoricalObservations(ctx, importID, ruleID, from, to); err != nil {
-		return err
-	}
-	observations, err := recordHistoricalObservations(ctx, cfg, importID)
-	if err != nil {
-		return err
-	}
-	_, err = fmt.Fprintf(out, "Rewrote historical detections: rule=%s source=%s period=[%s, %s) detections=%d; traffic aggregates were preserved; historical observations added=%d.\n", ruleID, sourceID, formatHistoryTime(from), formatHistoryTime(to), count, observations)
+	_, err = fmt.Fprintf(out, "Rewrote historical detections: rule=%s source=%s period=[%s, %s) detections=%d; YAML action-policy records were not written.\n", ruleID, sourceID, formatHistoryTime(from), formatHistoryTime(to), count)
 	return err
 }
 
@@ -826,9 +459,6 @@ func historyRewritePlanCommand(ctx context.Context, args []string, out io.Writer
 	if err != nil {
 		return err
 	}
-	if yamlConfig == nil {
-		return fmt.Errorf("history rewrite-plan requires YAML 0.9 configuration")
-	}
 	manifest := make(map[string][]string, len(sourceFiles))
 	for _, value := range sourceFiles {
 		sourceID, path, ok := strings.Cut(value, "=")
@@ -857,9 +487,9 @@ func historyRewritePlanCommand(ctx context.Context, args []string, out io.Writer
 			return err
 		}
 	}
-	var verifiedArtifact *history.UniversalRewritePlanArtifact
+	var verifiedArtifact *history.EventRewritePlanArtifact
 	if verifyPlanPath != "" {
-		stored, err := history.ReadUniversalRewritePlanArtifact(verifyPlanPath)
+		stored, err := history.ReadEventRewritePlanArtifact(verifyPlanPath)
 		if err != nil {
 			return err
 		}
@@ -867,7 +497,7 @@ func historyRewritePlanCommand(ctx context.Context, args []string, out io.Writer
 	}
 
 	asOf := time.Now().UTC()
-	artifact, err := buildUniversalRewriteArtifact(ctx, *yamlConfig, manifest, tempDirectory, asOf)
+	artifact, err := buildEventRewriteArtifact(ctx, *yamlConfig, manifest, tempDirectory, asOf)
 	if err != nil {
 		return err
 	}
@@ -884,7 +514,7 @@ func historyRewritePlanCommand(ctx context.Context, args []string, out io.Writer
 			_, err = fmt.Fprintf(out, "Plan is current: %s\n", artifact.PlanID)
 			return err
 		}
-		if err := history.WriteUniversalRewritePlanArtifact(artifactPath, artifact); err != nil {
+		if err := history.WriteEventRewritePlanArtifact(artifactPath, artifact); err != nil {
 			return err
 		}
 		_, err = fmt.Fprintf(out, "Plan saved: %s\n", artifact.PlanID)
@@ -900,31 +530,31 @@ func historyRewritePlanCommand(ctx context.Context, args []string, out io.Writer
 	return err
 }
 
-// buildUniversalRewriteArtifact is shared by preview and apply so confirmation
+// buildEventRewriteArtifact is shared by preview and apply so confirmation
 // always covers the same replay, exact lease diff, and current DB snapshot.
-func buildUniversalRewriteArtifact(ctx context.Context, cfg config.Config, manifest map[string][]string, tempDirectory string, asOf time.Time) (history.UniversalRewritePlanArtifact, error) {
-	projector, err := history.NewUniversalHistoricalLeaseProjector(cfg, asOf)
+func buildEventRewriteArtifact(ctx context.Context, cfg config.Config, manifest map[string][]string, tempDirectory string, asOf time.Time) (history.EventRewritePlanArtifact, error) {
+	projector, err := history.NewEventHistoricalLeaseProjector(cfg, asOf)
 	if err != nil {
-		return history.UniversalRewritePlanArtifact{}, fmt.Errorf("initialize historical lease projection: %w", err)
+		return history.EventRewritePlanArtifact{}, fmt.Errorf("initialize historical lease projection: %w", err)
 	}
-	snapshot, err := history.ReplayUniversalSnapshot(ctx, history.UniversalSnapshotOptions{YAMLConfig: cfg, SourceFiles: manifest, TempDirectory: tempDirectory, MaxFiles: 1000, MaxInputBytes: 100 << 30, MaxExpandedBytes: 200 << 30, MaxLineBytes: 1 << 20, SortMemoryBytes: 256 << 20, MaxSortBytes: 50 << 30, Consume: func(_ context.Context, d engine.Detection) error { return projector.Add(d) }})
+	snapshot, err := history.ReplayEventSnapshot(ctx, history.EventSnapshotOptions{YAMLConfig: cfg, SourceFiles: manifest, TempDirectory: tempDirectory, MaxFiles: 1000, MaxInputBytes: 100 << 30, MaxExpandedBytes: 200 << 30, MaxLineBytes: 1 << 20, SortMemoryBytes: 256 << 20, MaxSortBytes: 50 << 30, Consume: func(_ context.Context, d engine.Detection) error { return projector.Add(d) }})
 	if err != nil {
-		return history.UniversalRewritePlanArtifact{}, fmt.Errorf("rewrite snapshot incomplete; no plan produced: %w", err)
+		return history.EventRewritePlanArtifact{}, fmt.Errorf("rewrite snapshot incomplete; no plan produced: %w", err)
 	}
 	if !snapshot.Complete {
-		return history.UniversalRewritePlanArtifact{}, fmt.Errorf("rewrite snapshot incomplete; no plan produced")
+		return history.EventRewritePlanArtifact{}, fmt.Errorf("rewrite snapshot incomplete; no plan produced")
 	}
 	database, err := storage.OpenReader(cfg.System.Database)
 	if err != nil {
-		return history.UniversalRewritePlanArtifact{}, fmt.Errorf("read current active firewall leases: %w", err)
+		return history.EventRewritePlanArtifact{}, fmt.Errorf("read current active firewall leases: %w", err)
 	}
 	defer database.Close()
 	current, err := database.ActiveBlocks(ctx, asOf, 1000)
 	if err != nil {
-		return history.UniversalRewritePlanArtifact{}, fmt.Errorf("read current active firewall leases: %w", err)
+		return history.EventRewritePlanArtifact{}, fmt.Errorf("read current active firewall leases: %w", err)
 	}
 	if len(current) == 1000 {
-		return history.UniversalRewritePlanArtifact{}, fmt.Errorf("current firewall lease set reached the 1000-row read limit; refusing to produce a potentially incomplete plan")
+		return history.EventRewritePlanArtifact{}, fmt.Errorf("current firewall lease set reached the 1000-row read limit; refusing to produce a potentially incomplete plan")
 	}
 	backends := make(map[string]string, len(cfg.Rules))
 	for ruleID, rule := range cfg.Rules {
@@ -934,13 +564,13 @@ func buildUniversalRewriteArtifact(ctx context.Context, cfg config.Config, manif
 		}
 	}
 	projection := projector.Projection()
-	plan, err := history.PlanUniversalRewriteLeases(projection.Firewall, current, backends, snapshot.Complete, cfg.System.ReleaseMissing)
+	plan, err := history.PlanEventRewriteLeases(projection.Firewall, current, backends, snapshot.Complete, cfg.System.ReleaseMissing)
 	if err != nil {
-		return history.UniversalRewritePlanArtifact{}, fmt.Errorf("plan firewall rewrite: %w", err)
+		return history.EventRewritePlanArtifact{}, fmt.Errorf("plan firewall rewrite: %w", err)
 	}
 	plan.AsOf = asOf
 	plan.DesiredChallengeLeases = projection.Challenges
-	return history.NewUniversalRewritePlanArtifact(cfg, snapshot, current, plan)
+	return history.NewEventRewritePlanArtifact(cfg, snapshot, current, plan)
 }
 
 func validateRewritePlanOutput(output string, protected []string) error {
@@ -1350,12 +980,7 @@ func historyImportCommand(ctx context.Context, args []string, out io.Writer) err
 			}
 		},
 	}
-	var result history.ImportResult
-	if yamlConfig != nil {
-		result, err = history.ImportUniversal(ctx, history.UniversalImportOptions{ImportOptions: importOptions, YAMLConfig: *yamlConfig})
-	} else {
-		result, err = history.Import(ctx, importOptions)
-	}
+	result, err := history.ImportEvent(ctx, history.EventImportOptions{ImportOptions: importOptions, YAMLConfig: *yamlConfig})
 	if err != nil {
 		return err
 	}
@@ -1377,24 +1002,9 @@ func loadHistoryImportConfig(path string) (config.LegacyConfig, *config.Config, 
 	if err != nil {
 		return config.LegacyConfig{}, nil, fmt.Errorf("read configuration %q: %w", path, err)
 	}
-	trimmed := bytes.TrimSpace(data)
-	if len(trimmed) > 0 && trimmed[0] == '{' {
-		if !json.Valid(trimmed) {
-			legacy, err := config.LoadLegacy(path)
-			return legacy, nil, err
-		}
-		var topLevel map[string]json.RawMessage
-		if err := json.Unmarshal(trimmed, &topLevel); err != nil {
-			return config.LegacyConfig{}, nil, fmt.Errorf("inspect configuration %q: %w", path, err)
-		}
-		if _, isYAML09 := topLevel["system"]; !isYAML09 {
-			legacy, err := config.LoadLegacy(path)
-			return legacy, nil, err
-		}
-	}
 	yamlConfig, err := config.Decode(bytes.NewReader(data))
 	if err != nil {
-		return config.LegacyConfig{}, nil, fmt.Errorf("load YAML 0.9 configuration %q: %w", path, err)
+		return config.LegacyConfig{}, nil, fmt.Errorf("load YAML configuration %q: %w", path, err)
 	}
 	return config.LegacyConfig{}, &yamlConfig, nil
 }

@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestYAML09PreviewIsStrictAndRedactsCommandAndValues(t *testing.T) {
+func TestYAMLPreviewIsStrictAndRedactsCommandAndValues(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	content := `system:
   database: /tmp/state.sqlite
@@ -42,7 +42,7 @@ actions:
 		t.Fatal(err)
 	}
 	s := &Service{Path: path}
-	preview, err := s.PreviewYAML09()
+	preview, err := s.PreviewYAML()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,14 +56,14 @@ actions:
 	if strings.Contains(string(encoded), "do-not-return") || strings.Contains(string(encoded), "secret-value") {
 		t.Fatalf("preview leaked command/value: %s", encoded)
 	}
-	if ok, err := s.IsYAML09(); err != nil || !ok {
-		t.Fatalf("IsYAML09 = %v, %v", ok, err)
+	if ok, err := s.IsYAML(); err != nil || !ok {
+		t.Fatalf("IsYAML = %v, %v", ok, err)
 	}
 	invalid := strings.Replace(content, "observe: {type: void, dedupe_for: 1m}", "observe: {type: void, dedupe_for: 1m, unknown: true}", 1)
 	if err := os.WriteFile(path, []byte(invalid), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.PreviewYAML09(); err == nil {
+	if _, err := s.PreviewYAML(); err == nil {
 		t.Fatal("strict preview accepted unknown YAML field")
 	}
 }

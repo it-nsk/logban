@@ -25,14 +25,14 @@ var yaml09IDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 // document. It is intentionally separate from Config, which remains the JSON
 // 0.8 runtime configuration until a later integration stage.
 type Config struct {
-	System    YAML09System            `yaml:"system"`
-	SoftBlock *YAML09SoftBlock        `yaml:"soft_block,omitempty"`
-	Sources   map[string]YAML09Source `yaml:"sources"`
-	Rules     map[string]YAML09Rule   `yaml:"rules"`
-	Actions   map[string]YAML09Action `yaml:"actions"`
+	System    YAMLSystem            `yaml:"system"`
+	SoftBlock *YAMLSoftBlock        `yaml:"soft_block,omitempty"`
+	Sources   map[string]YAMLSource `yaml:"sources"`
+	Rules     map[string]YAMLRule   `yaml:"rules"`
+	Actions   map[string]YAMLAction `yaml:"actions"`
 }
 
-type YAML09System struct {
+type YAMLSystem struct {
 	Database       string        `yaml:"database"`
 	Whitelist      []string      `yaml:"whitelist"`
 	RewriteHistory bool          `yaml:"rewrite_history"`
@@ -41,69 +41,69 @@ type YAML09System struct {
 	BlockTCPPorts  []uint16      `yaml:"block_tcp_ports,omitempty"`
 }
 
-type YAML09SoftBlock struct {
-	CookieTTL time.Duration         `yaml:"cookie_ttl"`
-	Sites     map[string]YAML09Site `yaml:"sites"`
+type YAMLSoftBlock struct {
+	CookieTTL time.Duration       `yaml:"cookie_ttl"`
+	Sites     map[string]YAMLSite `yaml:"sites"`
 }
 
-type YAML09Site struct {
+type YAMLSite struct {
 	Hosts      []string `yaml:"hosts"`
 	LogSources []string `yaml:"log_sources"`
 }
 
-type YAML09Source struct {
-	Type          string                 `yaml:"type"`
-	Path          string                 `yaml:"path"`
-	LogFormat     string                 `yaml:"log_format,omitempty"`
-	Command       []string               `yaml:"command,omitempty"`
-	StartPosition string                 `yaml:"start_position"`
-	Journal       *YAML09Journal         `yaml:"journal,omitempty"`
-	Events        map[string]YAML09Event `yaml:"events"`
+type YAMLSource struct {
+	Type          string               `yaml:"type"`
+	Path          string               `yaml:"path"`
+	LogFormat     string               `yaml:"log_format,omitempty"`
+	Command       []string             `yaml:"command,omitempty"`
+	StartPosition string               `yaml:"start_position"`
+	Journal       *YAMLJournal         `yaml:"journal,omitempty"`
+	Events        map[string]YAMLEvent `yaml:"events"`
 }
 
-type YAML09Journal struct {
+type YAMLJournal struct {
 	UID      string   `yaml:"uid,omitempty"`
 	Units    []string `yaml:"units"`
 	Commands []string `yaml:"commands,omitempty"`
 }
 
-type YAML09Event struct {
-	Match string      `yaml:"match"`
-	Parse YAML09Parse `yaml:"parse"`
+type YAMLEvent struct {
+	Match string    `yaml:"match"`
+	Parse YAMLParse `yaml:"parse"`
 }
 
-type YAML09Parse struct {
-	Timestamp YAML09Timestamp              `yaml:"timestamp"`
+type YAMLParse struct {
+	Timestamp YAMLTimestamp                `yaml:"timestamp"`
 	IP        string                       `yaml:"ip,omitempty"`
 	Fields    map[string]request.FieldType `yaml:"fields"`
 }
 
-type YAML09Timestamp struct {
+type YAMLTimestamp struct {
 	Type   string `yaml:"type"`
 	Format string `yaml:"format,omitempty"`
 }
 
-type YAML09Rule struct {
-	Event                  string            `yaml:"event"`
-	Conditions             []YAML09Condition `yaml:"conditions"`
-	Window                 time.Duration     `yaml:"window"`
-	Threshold              int               `yaml:"threshold"`
-	GroupBy                []string          `yaml:"group_by"`
-	UniqueBy               string            `yaml:"unique_by,omitempty"`
-	Action                 string            `yaml:"action"`
-	BlockDuration          time.Duration     `yaml:"block_duration,omitempty"`
-	BlockPermanent         bool              `yaml:"block_permanent,omitempty"`
-	RepeatBlockMultiplier  int               `yaml:"repeat_block_multiplier,omitempty"`
-	RepeatBlockMaxDuration time.Duration     `yaml:"repeat_block_max_duration,omitempty"`
+type YAMLRule struct {
+	Event                  string          `yaml:"event"`
+	Conditions             []YAMLCondition `yaml:"conditions"`
+	Window                 time.Duration   `yaml:"window"`
+	Threshold              int             `yaml:"threshold"`
+	GroupBy                []string        `yaml:"group_by"`
+	UniqueBy               string          `yaml:"unique_by,omitempty"`
+	Action                 string          `yaml:"action"`
+	BlockDuration          time.Duration   `yaml:"block_duration,omitempty"`
+	BlockPermanent         bool            `yaml:"block_permanent,omitempty"`
+	RepeatBlockMultiplier  int             `yaml:"repeat_block_multiplier,omitempty"`
+	RepeatBlockMaxDuration time.Duration   `yaml:"repeat_block_max_duration,omitempty"`
 }
 
-type YAML09Condition struct {
+type YAMLCondition struct {
 	Field    string `yaml:"field"`
 	Operator string `yaml:"operator"`
 	Value    any    `yaml:"value,omitempty"`
 }
 
-type YAML09Action struct {
+type YAMLAction struct {
 	Type      string        `yaml:"type"`
 	DedupeFor time.Duration `yaml:"dedupe_for,omitempty"`
 	Backend   string        `yaml:"backend,omitempty"`
@@ -247,10 +247,10 @@ func Decode(input io.Reader) (Config, error) {
 		}
 		return Config{}, fmt.Errorf("decode YAML 0.9 config: %w", err)
 	}
-	return validateYAML09(raw)
+	return validateYAML(raw)
 }
 
-func validateYAML09(raw yaml09Raw) (Config, error) {
+func validateYAML(raw yaml09Raw) (Config, error) {
 	if raw.System == nil {
 		return Config{}, fmt.Errorf("system is required")
 	}
@@ -288,7 +288,7 @@ func validateYAML09(raw yaml09Raw) (Config, error) {
 		blockTCPPorts = append(blockTCPPorts, uint16(port))
 	}
 	sort.Slice(blockTCPPorts, func(i, j int) bool { return blockTCPPorts[i] < blockTCPPorts[j] })
-	whitelist, err := canonicalYAML09Whitelist(*system.Whitelist)
+	whitelist, err := canonicalYAMLWhitelist(*system.Whitelist)
 	if err != nil {
 		return Config{}, err
 	}
@@ -303,14 +303,14 @@ func validateYAML09(raw yaml09Raw) (Config, error) {
 	}
 
 	result := Config{
-		System: YAML09System{
+		System: YAMLSystem{
 			Database: filepath.Clean(system.Database), Whitelist: whitelist,
 			RewriteHistory: *system.RewriteHistory, ReleaseMissing: *system.ReleaseMissing,
 			BlockDuration: blockDuration, BlockTCPPorts: blockTCPPorts,
 		},
-		Sources: make(map[string]YAML09Source, len(raw.Sources)),
-		Rules:   make(map[string]YAML09Rule, len(raw.Rules)),
-		Actions: make(map[string]YAML09Action, len(raw.Actions)),
+		Sources: make(map[string]YAMLSource, len(raw.Sources)),
+		Rules:   make(map[string]YAMLRule, len(raw.Rules)),
+		Actions: make(map[string]YAMLAction, len(raw.Actions)),
 	}
 	allPaths := make(map[string]string)
 	allEventIDs := make(map[string]string)
@@ -321,7 +321,7 @@ func validateYAML09(raw yaml09Raw) (Config, error) {
 	sort.Strings(sourceIDs)
 	for _, sourceID := range sourceIDs {
 		source := raw.Sources[sourceID]
-		if err := validateYAML09ID(sourceID); err != nil {
+		if err := validateYAMLID(sourceID); err != nil {
 			return Config{}, fmt.Errorf("sources key %q: %w", sourceID, err)
 		}
 		if source.Type != "file" && source.Type != "journald" && source.Type != "pipe" {
@@ -338,7 +338,7 @@ func validateYAML09(raw yaml09Raw) (Config, error) {
 		path := ""
 		var command []string
 		startPosition := source.StartPosition
-		var journal *YAML09Journal
+		var journal *YAMLJournal
 		if source.Type == "file" {
 			if source.Journal != nil || len(source.Command) > 0 {
 				return Config{}, fmt.Errorf("sources[%q]: journal and command are only valid for their source types", sourceID)
@@ -367,10 +367,10 @@ func validateYAML09(raw yaml09Raw) (Config, error) {
 			if source.Journal == nil || len(source.Journal.Units) == 0 {
 				return Config{}, fmt.Errorf("sources[%q].journal.units must contain at least one trusted unit", sourceID)
 			}
-			if err := validateYAML09Journal(sourceID, *source.Journal); err != nil {
+			if err := validateYAMLJournal(sourceID, *source.Journal); err != nil {
 				return Config{}, err
 			}
-			journal = &YAML09Journal{UID: source.Journal.UID, Units: append([]string(nil), source.Journal.Units...), Commands: append([]string(nil), source.Journal.Commands...)}
+			journal = &YAMLJournal{UID: source.Journal.UID, Units: append([]string(nil), source.Journal.Units...), Commands: append([]string(nil), source.Journal.Commands...)}
 		} else {
 			if source.Path != "" || startPosition != "" || source.Journal != nil {
 				return Config{}, fmt.Errorf("sources[%q]: pipe accepts command only, with no path, start_position, or journal", sourceID)
@@ -385,7 +385,7 @@ func validateYAML09(raw yaml09Raw) (Config, error) {
 			}
 			command = append([]string(nil), source.Command...)
 		}
-		events := make(map[string]YAML09Event, len(source.Events))
+		events := make(map[string]YAMLEvent, len(source.Events))
 		eventIDs := make([]string, 0, len(source.Events))
 		for eventID := range source.Events {
 			eventIDs = append(eventIDs, eventID)
@@ -393,27 +393,27 @@ func validateYAML09(raw yaml09Raw) (Config, error) {
 		sort.Strings(eventIDs)
 		for _, eventID := range eventIDs {
 			event := source.Events[eventID]
-			if err := validateYAML09ID(eventID); err != nil {
+			if err := validateYAMLID(eventID); err != nil {
 				return Config{}, fmt.Errorf("sources[%q].events key %q: %w", sourceID, eventID, err)
 			}
 			if owner, exists := allEventIDs[eventID]; exists {
 				return Config{}, fmt.Errorf("event ID %q is already defined by sources[%q]; event IDs must be globally unique", eventID, owner)
 			}
 			allEventIDs[eventID] = sourceID
-			parsed, err := validateYAML09Event(sourceID, eventID, event, source.Type == "journald")
+			parsed, err := validateYAMLEvent(sourceID, eventID, event, source.Type == "journald")
 			if err != nil {
 				return Config{}, err
 			}
 			events[eventID] = parsed
 		}
-		result.Sources[sourceID] = YAML09Source{Type: source.Type, Path: path, LogFormat: source.LogFormat, Command: command, StartPosition: startPosition, Journal: journal, Events: events}
+		result.Sources[sourceID] = YAMLSource{Type: source.Type, Path: path, LogFormat: source.LogFormat, Command: command, StartPosition: startPosition, Journal: journal, Events: events}
 	}
 
 	for actionID, action := range raw.Actions {
-		if err := validateYAML09ID(actionID); err != nil {
+		if err := validateYAMLID(actionID); err != nil {
 			return Config{}, fmt.Errorf("actions key %q: %w", actionID, err)
 		}
-		parsed, err := validateYAML09Action(actionID, action)
+		parsed, err := validateYAMLAction(actionID, action)
 		if err != nil {
 			return Config{}, err
 		}
@@ -421,7 +421,7 @@ func validateYAML09(raw yaml09Raw) (Config, error) {
 	}
 
 	if raw.SoftBlock != nil {
-		softBlock, err := validateYAML09SoftBlock(*raw.SoftBlock, result.Sources)
+		softBlock, err := validateYAMLSoftBlock(*raw.SoftBlock, result.Sources)
 		if err != nil {
 			return Config{}, err
 		}
@@ -429,10 +429,10 @@ func validateYAML09(raw yaml09Raw) (Config, error) {
 	}
 
 	for ruleID, rule := range raw.Rules {
-		if err := validateYAML09ID(ruleID); err != nil {
+		if err := validateYAMLID(ruleID); err != nil {
 			return Config{}, fmt.Errorf("rules key %q: %w", ruleID, err)
 		}
-		parsed, sourceID, err := validateYAML09Rule(ruleID, rule, result)
+		parsed, sourceID, err := validateYAMLRule(ruleID, rule, result)
 		if err != nil {
 			return Config{}, err
 		}
@@ -449,57 +449,57 @@ func validateYAML09(raw yaml09Raw) (Config, error) {
 	return result, nil
 }
 
-func validateYAML09Event(sourceID, eventID string, event yaml09RawEvent, journal bool) (YAML09Event, error) {
+func validateYAMLEvent(sourceID, eventID string, event yaml09RawEvent, journal bool) (YAMLEvent, error) {
 	if event.Match == "" {
-		return YAML09Event{}, fmt.Errorf("sources[%q].events[%q].match is required", sourceID, eventID)
+		return YAMLEvent{}, fmt.Errorf("sources[%q].events[%q].match is required", sourceID, eventID)
 	}
 	if err := validateRegexSyntax(event.Match); err != nil {
-		return YAML09Event{}, fmt.Errorf("sources[%q].events[%q].match: %w", sourceID, eventID, err)
+		return YAMLEvent{}, fmt.Errorf("sources[%q].events[%q].match: %w", sourceID, eventID, err)
 	}
 	if event.Parse == nil || (!journal && event.Parse.Timestamp == nil) {
-		return YAML09Event{}, fmt.Errorf("sources[%q].events[%q].parse is required", sourceID, eventID)
+		return YAMLEvent{}, fmt.Errorf("sources[%q].events[%q].parse is required", sourceID, eventID)
 	}
 	if !journal && event.Parse.Timestamp.Type != "datetime" {
-		return YAML09Event{}, fmt.Errorf("sources[%q].events[%q].parse.timestamp.type must be datetime", sourceID, eventID)
+		return YAMLEvent{}, fmt.Errorf("sources[%q].events[%q].parse.timestamp.type must be datetime", sourceID, eventID)
 	}
 	if journal && event.Parse.Timestamp != nil {
-		return YAML09Event{}, fmt.Errorf("sources[%q].events[%q].parse.timestamp is supplied by journald and must be omitted", sourceID, eventID)
+		return YAMLEvent{}, fmt.Errorf("sources[%q].events[%q].parse.timestamp is supplied by journald and must be omitted", sourceID, eventID)
 	}
 	if !journal && event.Parse.Timestamp.Format != "" && strings.TrimSpace(event.Parse.Timestamp.Format) == "" {
-		return YAML09Event{}, fmt.Errorf("sources[%q].events[%q].parse.timestamp.format must not be blank", sourceID, eventID)
+		return YAMLEvent{}, fmt.Errorf("sources[%q].events[%q].parse.timestamp.format must not be blank", sourceID, eventID)
 	}
 	if event.Parse.IP != "" && event.Parse.IP != "ip" {
-		return YAML09Event{}, fmt.Errorf("sources[%q].events[%q].parse.ip must be %q when present", sourceID, eventID, "ip")
+		return YAMLEvent{}, fmt.Errorf("sources[%q].events[%q].parse.ip must be %q when present", sourceID, eventID, "ip")
 	}
 	fields := make(map[string]request.FieldType, len(event.Parse.Fields))
 	for name, rawType := range event.Parse.Fields {
-		if err := validateYAML09ID(name); err != nil {
-			return YAML09Event{}, fmt.Errorf("sources[%q].events[%q].parse.fields key %q: %w", sourceID, eventID, name, err)
+		if err := validateYAMLID(name); err != nil {
+			return YAMLEvent{}, fmt.Errorf("sources[%q].events[%q].parse.fields key %q: %w", sourceID, eventID, name, err)
 		}
 		if name == "ip" || name == "timestamp" {
-			return YAML09Event{}, fmt.Errorf("sources[%q].events[%q].parse.fields[%q] is reserved", sourceID, eventID, name)
+			return YAMLEvent{}, fmt.Errorf("sources[%q].events[%q].parse.fields[%q] is reserved", sourceID, eventID, name)
 		}
 		fieldType := request.FieldType(rawType)
-		if !validYAML09FieldType(fieldType) {
-			return YAML09Event{}, fmt.Errorf("sources[%q].events[%q].parse.fields[%q] has unsupported type %q", sourceID, eventID, name, rawType)
+		if !validYAMLFieldType(fieldType) {
+			return YAMLEvent{}, fmt.Errorf("sources[%q].events[%q].parse.fields[%q] has unsupported type %q", sourceID, eventID, name, rawType)
 		}
 		fields[name] = fieldType
 	}
-	return YAML09Event{
+	return YAMLEvent{
 		Match: event.Match,
-		Parse: YAML09Parse{
-			Timestamp: func() YAML09Timestamp {
+		Parse: YAMLParse{
+			Timestamp: func() YAMLTimestamp {
 				if event.Parse.Timestamp == nil {
-					return YAML09Timestamp{}
+					return YAMLTimestamp{}
 				}
-				return YAML09Timestamp{Type: event.Parse.Timestamp.Type, Format: event.Parse.Timestamp.Format}
+				return YAMLTimestamp{Type: event.Parse.Timestamp.Type, Format: event.Parse.Timestamp.Format}
 			}(),
 			IP: event.Parse.IP, Fields: fields,
 		},
 	}, nil
 }
 
-func validateYAML09Journal(sourceID string, journal yaml09RawJournal) error {
+func validateYAMLJournal(sourceID string, journal yaml09RawJournal) error {
 	for i, unit := range journal.Units {
 		if strings.TrimSpace(unit) == "" {
 			return fmt.Errorf("sources[%q].journal.units[%d] must not be blank", sourceID, i)
@@ -518,38 +518,38 @@ func validateYAML09Journal(sourceID string, journal yaml09RawJournal) error {
 	return nil
 }
 
-func validateYAML09Rule(ruleID string, raw yaml09RawRule, config Config) (YAML09Rule, string, error) {
+func validateYAMLRule(ruleID string, raw yaml09RawRule, config Config) (YAMLRule, string, error) {
 	parts := strings.Split(raw.Event, ".")
-	if len(parts) != 2 || validateYAML09ID(parts[0]) != nil || validateYAML09ID(parts[1]) != nil {
-		return YAML09Rule{}, "", fmt.Errorf("rules[%q].event must reference source_id.event_id", ruleID)
+	if len(parts) != 2 || validateYAMLID(parts[0]) != nil || validateYAMLID(parts[1]) != nil {
+		return YAMLRule{}, "", fmt.Errorf("rules[%q].event must reference source_id.event_id", ruleID)
 	}
 	source, exists := config.Sources[parts[0]]
 	if !exists {
-		return YAML09Rule{}, "", fmt.Errorf("rules[%q] references unknown source %q", ruleID, parts[0])
+		return YAMLRule{}, "", fmt.Errorf("rules[%q] references unknown source %q", ruleID, parts[0])
 	}
 	event, exists := source.Events[parts[1]]
 	if !exists {
-		return YAML09Rule{}, "", fmt.Errorf("rules[%q] references unknown event %q on source %q", ruleID, parts[1], parts[0])
+		return YAMLRule{}, "", fmt.Errorf("rules[%q] references unknown event %q on source %q", ruleID, parts[1], parts[0])
 	}
 	window, err := ParseDuration(raw.Window)
 	if err != nil || window <= 0 {
-		return YAML09Rule{}, "", fmt.Errorf("rules[%q].window must be a positive duration", ruleID)
+		return YAMLRule{}, "", fmt.Errorf("rules[%q].window must be a positive duration", ruleID)
 	}
 	if raw.Threshold < 1 {
-		return YAML09Rule{}, "", fmt.Errorf("rules[%q].threshold must be at least 1", ruleID)
+		return YAMLRule{}, "", fmt.Errorf("rules[%q].threshold must be at least 1", ruleID)
 	}
 	if len(raw.GroupBy) != 1 || raw.GroupBy[0] != "ip" {
-		return YAML09Rule{}, "", fmt.Errorf("rules[%q].group_by must contain exactly [ip]", ruleID)
+		return YAMLRule{}, "", fmt.Errorf("rules[%q].group_by must contain exactly [ip]", ruleID)
 	}
 	if raw.UniqueBy != "" {
 		fieldType, ok := event.Parse.Fields[raw.UniqueBy]
 		if !ok || (fieldType != request.FieldString && fieldType != request.FieldInt && fieldType != request.FieldBool) {
-			return YAML09Rule{}, "", fmt.Errorf("rules[%q].unique_by must reference a string, int, or bool field in its event", ruleID)
+			return YAMLRule{}, "", fmt.Errorf("rules[%q].unique_by must reference a string, int, or bool field in its event", ruleID)
 		}
 	}
 	action, exists := config.Actions[raw.Action]
 	if !exists {
-		return YAML09Rule{}, "", fmt.Errorf("rules[%q] references unknown action %q", ruleID, raw.Action)
+		return YAMLRule{}, "", fmt.Errorf("rules[%q] references unknown action %q", ruleID, raw.Action)
 	}
 	blockDuration := time.Duration(0)
 	blockPermanent := false
@@ -558,7 +558,7 @@ func validateYAML09Rule(ruleID string, raw yaml09RawRule, config Config) (YAML09
 	} else if raw.BlockDuration != "" {
 		blockDuration, err = ParseDuration(raw.BlockDuration)
 		if err != nil || blockDuration < time.Second {
-			return YAML09Rule{}, "", fmt.Errorf("rules[%q].block_duration must be permanent or a positive duration", ruleID)
+			return YAMLRule{}, "", fmt.Errorf("rules[%q].block_duration must be permanent or a positive duration", ruleID)
 		}
 	}
 	repeatMultiplier := 1
@@ -566,25 +566,25 @@ func validateYAML09Rule(ruleID string, raw yaml09RawRule, config Config) (YAML09
 		repeatMultiplier = *raw.RepeatBlockMultiplier
 	}
 	if repeatMultiplier < 1 || repeatMultiplier > 16 {
-		return YAML09Rule{}, "", fmt.Errorf("rules[%q].repeat_block_multiplier must be between 1 and 16", ruleID)
+		return YAMLRule{}, "", fmt.Errorf("rules[%q].repeat_block_multiplier must be between 1 and 16", ruleID)
 	}
 	repeatMax := time.Duration(0)
 	if raw.RepeatBlockMaxDuration != "" {
 		repeatMax, err = ParseDuration(raw.RepeatBlockMaxDuration)
 		if err != nil || repeatMax < time.Second {
-			return YAML09Rule{}, "", fmt.Errorf("rules[%q].repeat_block_max_duration must be a positive duration", ruleID)
+			return YAMLRule{}, "", fmt.Errorf("rules[%q].repeat_block_max_duration must be a positive duration", ruleID)
 		}
 	}
 	usesFirewallPolicy := raw.BlockDuration != "" || raw.RepeatBlockMultiplier != nil || raw.RepeatBlockMaxDuration != ""
 	if usesFirewallPolicy && action.Type != "firewall" {
-		return YAML09Rule{}, "", fmt.Errorf("rules[%q] firewall duration/escalation fields require a firewall action", ruleID)
+		return YAMLRule{}, "", fmt.Errorf("rules[%q] firewall duration/escalation fields require a firewall action", ruleID)
 	}
 	if action.Type == "firewall" {
 		if blockPermanent && action.Backend != "nftables" {
-			return YAML09Rule{}, "", fmt.Errorf("rules[%q].block_duration permanent requires nftables", ruleID)
+			return YAMLRule{}, "", fmt.Errorf("rules[%q].block_duration permanent requires nftables", ruleID)
 		}
 		if repeatMultiplier > 1 && repeatMax == 0 {
-			return YAML09Rule{}, "", fmt.Errorf("rules[%q].repeat_block_max_duration is required when repeat_block_multiplier is greater than 1", ruleID)
+			return YAMLRule{}, "", fmt.Errorf("rules[%q].repeat_block_max_duration is required when repeat_block_multiplier is greater than 1", ruleID)
 		}
 		if action.Backend == "iptables" {
 			effectiveDuration := config.System.BlockDuration
@@ -592,15 +592,15 @@ func validateYAML09Rule(ruleID string, raw yaml09RawRule, config Config) (YAML09
 				effectiveDuration = blockDuration
 			}
 			if effectiveDuration > IPSetMaxTimeout {
-				return YAML09Rule{}, "", fmt.Errorf("rules[%q].block_duration exceeds iptables+ipset maximum %s; use nftables", ruleID, IPSetMaxTimeout)
+				return YAMLRule{}, "", fmt.Errorf("rules[%q].block_duration exceeds iptables+ipset maximum %s; use nftables", ruleID, IPSetMaxTimeout)
 			}
 			if repeatMax > IPSetMaxTimeout {
-				return YAML09Rule{}, "", fmt.Errorf("rules[%q].repeat_block_max_duration exceeds iptables+ipset maximum %s", ruleID, IPSetMaxTimeout)
+				return YAMLRule{}, "", fmt.Errorf("rules[%q].repeat_block_max_duration exceeds iptables+ipset maximum %s", ruleID, IPSetMaxTimeout)
 			}
 		}
 	}
 	if len(raw.Conditions) == 0 {
-		return YAML09Rule{}, "", fmt.Errorf("rules[%q].conditions must contain at least one condition", ruleID)
+		return YAMLRule{}, "", fmt.Errorf("rules[%q].conditions must contain at least one condition", ruleID)
 	}
 	fieldTypes := make(map[string]request.FieldType, len(event.Parse.Fields)+2)
 	fieldTypes["timestamp"] = request.FieldDateTime
@@ -610,15 +610,15 @@ func validateYAML09Rule(ruleID string, raw yaml09RawRule, config Config) (YAML09
 	for field, fieldType := range event.Parse.Fields {
 		fieldTypes[field] = fieldType
 	}
-	conditions := make([]YAML09Condition, 0, len(raw.Conditions))
+	conditions := make([]YAMLCondition, 0, len(raw.Conditions))
 	for index, condition := range raw.Conditions {
-		parsed, err := validateYAML09Condition(ruleID, index, condition, fieldTypes)
+		parsed, err := validateYAMLCondition(ruleID, index, condition, fieldTypes)
 		if err != nil {
-			return YAML09Rule{}, "", err
+			return YAMLRule{}, "", err
 		}
 		conditions = append(conditions, parsed)
 	}
-	return YAML09Rule{
+	return YAMLRule{
 		Event: raw.Event, Conditions: conditions, Window: window, Threshold: raw.Threshold,
 		GroupBy: append([]string(nil), raw.GroupBy...), UniqueBy: raw.UniqueBy, Action: raw.Action,
 		BlockDuration: blockDuration, BlockPermanent: blockPermanent,
@@ -626,52 +626,52 @@ func validateYAML09Rule(ruleID string, raw yaml09RawRule, config Config) (YAML09
 	}, parts[0], nil
 }
 
-func validateYAML09Condition(ruleID string, index int, raw yaml09RawCondition, fields map[string]request.FieldType) (YAML09Condition, error) {
+func validateYAMLCondition(ruleID string, index int, raw yaml09RawCondition, fields map[string]request.FieldType) (YAMLCondition, error) {
 	fieldType, exists := fields[raw.Field]
 	if !exists || raw.Field == "" {
-		return YAML09Condition{}, fmt.Errorf("rules[%q].conditions[%d] references unknown event field %q", ruleID, index, raw.Field)
+		return YAMLCondition{}, fmt.Errorf("rules[%q].conditions[%d] references unknown event field %q", ruleID, index, raw.Field)
 	}
 	switch raw.Operator {
 	case "exists":
 		if raw.HasValue {
-			return YAML09Condition{}, fmt.Errorf("rules[%q].conditions[%d] exists operator must not have value", ruleID, index)
+			return YAMLCondition{}, fmt.Errorf("rules[%q].conditions[%d] exists operator must not have value", ruleID, index)
 		}
-		return YAML09Condition{Field: raw.Field, Operator: raw.Operator}, nil
+		return YAMLCondition{Field: raw.Field, Operator: raw.Operator}, nil
 	case "regex":
 		if fieldType != request.FieldString {
-			return YAML09Condition{}, fmt.Errorf("rules[%q].conditions[%d] regex requires a string field", ruleID, index)
+			return YAMLCondition{}, fmt.Errorf("rules[%q].conditions[%d] regex requires a string field", ruleID, index)
 		}
 		value, err := yaml09Scalar(raw.Value, request.FieldString)
 		if err != nil {
-			return YAML09Condition{}, fmt.Errorf("rules[%q].conditions[%d].value: %w", ruleID, index, err)
+			return YAMLCondition{}, fmt.Errorf("rules[%q].conditions[%d].value: %w", ruleID, index, err)
 		}
 		pattern := value.(string)
 		if err := validateRegexSyntax(pattern); err != nil {
-			return YAML09Condition{}, fmt.Errorf("rules[%q].conditions[%d].value: %w", ruleID, index, err)
+			return YAMLCondition{}, fmt.Errorf("rules[%q].conditions[%d].value: %w", ruleID, index, err)
 		}
-		return YAML09Condition{Field: raw.Field, Operator: raw.Operator, Value: pattern}, nil
+		return YAMLCondition{Field: raw.Field, Operator: raw.Operator, Value: pattern}, nil
 	case "equals":
 		value, err := yaml09Scalar(raw.Value, fieldType)
 		if err != nil {
-			return YAML09Condition{}, fmt.Errorf("rules[%q].conditions[%d].value: %w", ruleID, index, err)
+			return YAMLCondition{}, fmt.Errorf("rules[%q].conditions[%d].value: %w", ruleID, index, err)
 		}
-		return YAML09Condition{Field: raw.Field, Operator: raw.Operator, Value: value}, nil
+		return YAMLCondition{Field: raw.Field, Operator: raw.Operator, Value: value}, nil
 	case "in":
 		valuesRaw, ok := raw.Value.([]any)
 		if !raw.HasValue || !ok || len(valuesRaw) == 0 {
-			return YAML09Condition{}, fmt.Errorf("rules[%q].conditions[%d].value for in must be a non-empty list", ruleID, index)
+			return YAMLCondition{}, fmt.Errorf("rules[%q].conditions[%d].value for in must be a non-empty list", ruleID, index)
 		}
 		values := make([]any, 0, len(valuesRaw))
 		for valueIndex, valueRaw := range valuesRaw {
 			value, err := yaml09Scalar(valueRaw, fieldType)
 			if err != nil {
-				return YAML09Condition{}, fmt.Errorf("rules[%q].conditions[%d].value[%d]: %w", ruleID, index, valueIndex, err)
+				return YAMLCondition{}, fmt.Errorf("rules[%q].conditions[%d].value[%d]: %w", ruleID, index, valueIndex, err)
 			}
 			values = append(values, value)
 		}
-		return YAML09Condition{Field: raw.Field, Operator: raw.Operator, Value: values}, nil
+		return YAMLCondition{Field: raw.Field, Operator: raw.Operator, Value: values}, nil
 	default:
-		return YAML09Condition{}, fmt.Errorf("rules[%q].conditions[%d] has unsupported operator %q", ruleID, index, raw.Operator)
+		return YAMLCondition{}, fmt.Errorf("rules[%q].conditions[%d] has unsupported operator %q", ruleID, index, raw.Operator)
 	}
 }
 
@@ -745,95 +745,95 @@ func yaml09Scalar(raw any, fieldType request.FieldType) (any, error) {
 	}
 }
 
-func validateYAML09Action(actionID string, raw yaml09RawAction) (YAML09Action, error) {
-	result := YAML09Action{Type: raw.Type}
+func validateYAMLAction(actionID string, raw yaml09RawAction) (YAMLAction, error) {
+	result := YAMLAction{Type: raw.Type}
 	switch raw.Type {
 	case "void":
 		if raw.DedupeFor == "" {
-			return YAML09Action{}, fmt.Errorf("actions[%q].dedupe_for is required for void", actionID)
+			return YAMLAction{}, fmt.Errorf("actions[%q].dedupe_for is required for void", actionID)
 		}
 		duration, err := ParseDuration(raw.DedupeFor)
 		if err != nil || duration < time.Millisecond {
-			return YAML09Action{}, fmt.Errorf("actions[%q].dedupe_for must be at least 1ms", actionID)
+			return YAMLAction{}, fmt.Errorf("actions[%q].dedupe_for must be at least 1ms", actionID)
 		}
 		if raw.Backend != "" {
-			return YAML09Action{}, fmt.Errorf("actions[%q].backend is only valid for firewall", actionID)
+			return YAMLAction{}, fmt.Errorf("actions[%q].backend is only valid for firewall", actionID)
 		}
 		result.DedupeFor = duration
 	case "challenge":
 		if raw.DedupeFor != "" || raw.Backend != "" {
-			return YAML09Action{}, fmt.Errorf("actions[%q] challenge does not accept dedupe_for or backend", actionID)
+			return YAMLAction{}, fmt.Errorf("actions[%q] challenge does not accept dedupe_for or backend", actionID)
 		}
 	case "firewall":
 		if raw.DedupeFor != "" {
-			return YAML09Action{}, fmt.Errorf("actions[%q].dedupe_for is only valid for void", actionID)
+			return YAMLAction{}, fmt.Errorf("actions[%q].dedupe_for is only valid for void", actionID)
 		}
 		if raw.Backend != "nftables" && raw.Backend != "iptables" {
-			return YAML09Action{}, fmt.Errorf("actions[%q].backend must be nftables or iptables", actionID)
+			return YAMLAction{}, fmt.Errorf("actions[%q].backend must be nftables or iptables", actionID)
 		}
 		result.Backend = raw.Backend
 	default:
-		return YAML09Action{}, fmt.Errorf("actions[%q].type must be void, challenge, or firewall", actionID)
+		return YAMLAction{}, fmt.Errorf("actions[%q].type must be void, challenge, or firewall", actionID)
 	}
 	return result, nil
 }
 
-func validateYAML09SoftBlock(raw yaml09RawSoftBlock, sources map[string]YAML09Source) (YAML09SoftBlock, error) {
+func validateYAMLSoftBlock(raw yaml09RawSoftBlock, sources map[string]YAMLSource) (YAMLSoftBlock, error) {
 	if raw.CookieTTL == "" {
-		return YAML09SoftBlock{}, fmt.Errorf("soft_block.cookie_ttl is required")
+		return YAMLSoftBlock{}, fmt.Errorf("soft_block.cookie_ttl is required")
 	}
 	ttl, err := ParseDuration(raw.CookieTTL)
 	if err != nil || ttl < time.Minute || ttl > 24*time.Hour {
-		return YAML09SoftBlock{}, fmt.Errorf("soft_block.cookie_ttl must be between 1m and 24h")
+		return YAMLSoftBlock{}, fmt.Errorf("soft_block.cookie_ttl must be between 1m and 24h")
 	}
 	if len(raw.Sites) == 0 || len(raw.Sites) > 32 {
-		return YAML09SoftBlock{}, fmt.Errorf("soft_block.sites must contain between 1 and 32 sites")
+		return YAMLSoftBlock{}, fmt.Errorf("soft_block.sites must contain between 1 and 32 sites")
 	}
-	result := YAML09SoftBlock{CookieTTL: ttl, Sites: make(map[string]YAML09Site, len(raw.Sites))}
+	result := YAMLSoftBlock{CookieTTL: ttl, Sites: make(map[string]YAMLSite, len(raw.Sites))}
 	assignedSources := make(map[string]string)
 	assignedHosts := make(map[string]string)
 	for siteID, site := range raw.Sites {
-		if err := validateYAML09ID(siteID); err != nil {
-			return YAML09SoftBlock{}, fmt.Errorf("soft_block.sites key %q: %w", siteID, err)
+		if err := validateYAMLID(siteID); err != nil {
+			return YAMLSoftBlock{}, fmt.Errorf("soft_block.sites key %q: %w", siteID, err)
 		}
 		if len(site.Hosts) == 0 || len(site.LogSources) == 0 {
-			return YAML09SoftBlock{}, fmt.Errorf("soft_block.sites[%q] requires hosts and log_sources", siteID)
+			return YAMLSoftBlock{}, fmt.Errorf("soft_block.sites[%q] requires hosts and log_sources", siteID)
 		}
 		hostSeen, sourceSeen := map[string]bool{}, map[string]bool{}
 		for _, host := range site.Hosts {
 			if !hostpattern.Valid(host) {
-				return YAML09SoftBlock{}, fmt.Errorf("soft_block.sites[%q] has invalid host %q", siteID, host)
+				return YAMLSoftBlock{}, fmt.Errorf("soft_block.sites[%q] has invalid host %q", siteID, host)
 			}
 			if hostSeen[host] {
-				return YAML09SoftBlock{}, fmt.Errorf("soft_block.sites[%q] repeats host %q", siteID, host)
+				return YAMLSoftBlock{}, fmt.Errorf("soft_block.sites[%q] repeats host %q", siteID, host)
 			}
 			for otherHost, owner := range assignedHosts {
 				if owner != siteID && hostpattern.Overlap(host, otherHost) {
-					return YAML09SoftBlock{}, fmt.Errorf("soft_block host patterns %q and %q overlap across sites", host, otherHost)
+					return YAMLSoftBlock{}, fmt.Errorf("soft_block host patterns %q and %q overlap across sites", host, otherHost)
 				}
 			}
 			hostSeen[host], assignedHosts[host] = true, siteID
 		}
 		for _, sourceID := range site.LogSources {
 			if _, ok := sources[sourceID]; !ok {
-				return YAML09SoftBlock{}, fmt.Errorf("soft_block.sites[%q] references unknown source %q", siteID, sourceID)
+				return YAMLSoftBlock{}, fmt.Errorf("soft_block.sites[%q] references unknown source %q", siteID, sourceID)
 			}
 			if sourceSeen[sourceID] {
-				return YAML09SoftBlock{}, fmt.Errorf("soft_block.sites[%q] repeats source %q", siteID, sourceID)
+				return YAMLSoftBlock{}, fmt.Errorf("soft_block.sites[%q] repeats source %q", siteID, sourceID)
 			}
 			if owner, exists := assignedSources[sourceID]; exists {
-				return YAML09SoftBlock{}, fmt.Errorf("source %q is assigned to both soft_block sites %q and %q", sourceID, owner, siteID)
+				return YAMLSoftBlock{}, fmt.Errorf("source %q is assigned to both soft_block sites %q and %q", sourceID, owner, siteID)
 			}
 			sourceSeen[sourceID], assignedSources[sourceID] = true, siteID
 		}
-		result.Sites[siteID] = YAML09Site{
+		result.Sites[siteID] = YAMLSite{
 			Hosts: append([]string(nil), site.Hosts...), LogSources: append([]string(nil), site.LogSources...),
 		}
 	}
 	return result, nil
 }
 
-func yaml09SiteHasSource(soft YAML09SoftBlock, sourceID string) bool {
+func yaml09SiteHasSource(soft YAMLSoftBlock, sourceID string) bool {
 	for _, site := range soft.Sites {
 		for _, source := range site.LogSources {
 			if source == sourceID {
@@ -844,7 +844,7 @@ func yaml09SiteHasSource(soft YAML09SoftBlock, sourceID string) bool {
 	return false
 }
 
-func canonicalYAML09Whitelist(values []string) ([]string, error) {
+func canonicalYAMLWhitelist(values []string) ([]string, error) {
 	result := make([]string, 0, len(values))
 	seen := make(map[string]bool, len(values))
 	for index, value := range values {
@@ -872,7 +872,7 @@ func canonicalYAML09Whitelist(values []string) ([]string, error) {
 	return result, nil
 }
 
-func validYAML09FieldType(fieldType request.FieldType) bool {
+func validYAMLFieldType(fieldType request.FieldType) bool {
 	switch fieldType {
 	case request.FieldString, request.FieldInt, request.FieldFloat, request.FieldBool, request.FieldIP, request.FieldDateTime:
 		return true
@@ -881,7 +881,7 @@ func validYAML09FieldType(fieldType request.FieldType) bool {
 	}
 }
 
-func validateYAML09ID(id string) error {
+func validateYAMLID(id string) error {
 	if !yaml09IDPattern.MatchString(id) {
 		return fmt.Errorf("ID must match %q", yaml09IDPattern.String())
 	}

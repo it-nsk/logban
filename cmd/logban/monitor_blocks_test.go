@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -34,9 +33,13 @@ func TestMonitorShowsUnexpiredBlockRecords(t *testing.T) {
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	configPath := filepath.Join(directory, "config.json")
-	contents := fmt.Sprintf(`{"log_file":"/var/log/nginx/access.log","database_path":%q}`, databasePath)
-	if err := os.WriteFile(configPath, []byte(contents), 0o600); err != nil {
+	configPath := filepath.Join(directory, "config.yaml")
+	contents, err := os.ReadFile("../../config.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	contents = []byte(strings.Replace(string(contents), "/var/lib/logban/db.sqlite", databasePath, 1))
+	if err := os.WriteFile(configPath, contents, 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -133,8 +136,12 @@ func TestMonitorShowsChallengeStatusAndSurvivesUnavailableChecker(t *testing.T) 
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	configPath := filepath.Join(directory, "config.json")
-	contents := fmt.Sprintf(`{"log_sources":{"web":{"path":"/tmp/access.log","format":"nginx_custom","log_format":"$remote_addr [$time_local] \"$request\" $status $antiddos_response_origin"}},"database_path":%q,"block_mode":"soft_block","soft_block":{"cookie_ttl":"30m","sites":{"main":{"hosts":["example.test"],"log_sources":["web"]}}},"engine":{"rules":[{"id":"r1","log_source":"web","path_regex":"^/$","window":"5s","threshold":5,"group_by":"ip"}]}}`, databasePath)
+	configPath := filepath.Join(directory, "config.yaml")
+	contents, err := os.ReadFile("../../config.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	contents = []byte(strings.Replace(string(contents), "/var/lib/logban/db.sqlite", databasePath, 1))
 	if err := os.WriteFile(configPath, []byte(contents), 0600); err != nil {
 		t.Fatal(err)
 	}

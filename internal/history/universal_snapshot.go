@@ -16,10 +16,10 @@ import (
 	"github.com/it-nsk/logban/internal/request"
 )
 
-// UniversalSnapshotOptions describes a complete, explicit set of file inputs
+// EventSnapshotOptions describes a complete, explicit set of file inputs
 // for a bounded, multi-source replay. Consume receives desired detections only;
 // it must stage them and discard its staging output unless Complete is true.
-type UniversalSnapshotOptions struct {
+type EventSnapshotOptions struct {
 	YAMLConfig       config.Config
 	SourceFiles      map[string][]string
 	AllowedRoots     []string
@@ -35,10 +35,10 @@ type UniversalSnapshotOptions struct {
 	Consume          func(context.Context, engine.Detection) error
 }
 
-// UniversalSnapshotResult reports whether every declared input was read and
+// EventSnapshotResult reports whether every declared input was read and
 // parsed without error. Incomplete results must never be used for release or
 // apply decisions.
-type UniversalSnapshotResult struct {
+type EventSnapshotResult struct {
 	Complete   bool
 	Files      int64
 	Lines      int64
@@ -48,21 +48,21 @@ type UniversalSnapshotResult struct {
 	Detections int64
 	FirstEvent time.Time
 	LastEvent  time.Time
-	Inputs     []UniversalSnapshotFile
+	Inputs     []EventSnapshotFile
 }
 
-// UniversalSnapshotFile is a content fingerprint for one explicit input file.
-type UniversalSnapshotFile struct {
+// EventSnapshotFile is a content fingerprint for one explicit input file.
+type EventSnapshotFile struct {
 	SourceID string `json:"source_id"`
 	Path     string `json:"path"`
 	Size     int64  `json:"size"`
 	SHA256   string `json:"sha256"`
 }
 
-// ReplayUniversalSnapshot analyzes all configured file sources together in a
+// ReplayEventSnapshot analyzes all configured file sources together in a
 // single timestamp-sorted stream and one engine instance. It performs no
 // actions and fails closed on any missing input or parse/read/engine error.
-func ReplayUniversalSnapshot(ctx context.Context, options UniversalSnapshotOptions) (result UniversalSnapshotResult, returnedErr error) {
+func ReplayEventSnapshot(ctx context.Context, options EventSnapshotOptions) (result EventSnapshotResult, returnedErr error) {
 	defer func() {
 		if returnedErr != nil {
 			result.Complete = false
@@ -114,7 +114,7 @@ func ReplayUniversalSnapshot(ctx context.Context, options UniversalSnapshotOptio
 	}
 	sort.Strings(sourceIDs)
 
-	parsers := make(map[string]*parser.YAML09SourceParser, len(sourceIDs))
+	parsers := make(map[string]*parser.YAMLSourceParser, len(sourceIDs))
 	for _, sourceID := range sourceIDs {
 		compiled, err := options.YAMLConfig.Sources[sourceID].CompileParser(sourceID)
 		if err != nil {
@@ -185,20 +185,20 @@ func ReplayUniversalSnapshot(ctx context.Context, options UniversalSnapshotOptio
 	base := ImportOptions{Location: options.Location, SyslogYear: options.SyslogYear, SortMemoryBytes: options.SortMemoryBytes, MaxSortBytes: options.MaxSortBytes}
 	preview := PreviewOptions{MaxLineBytes: options.MaxLineBytes, MaxExpandedBytes: options.MaxExpandedBytes}
 	counts := ImportResult{Files: int64(len(files))}
-	chunks, manifests, err := buildUniversalSortChunks(ctx, files, nil, parsers, true, preview, base, sortDir, &counts)
+	chunks, manifests, err := buildEventSortChunks(ctx, files, nil, parsers, true, preview, base, sortDir, &counts)
 	result.Files, result.Lines, result.Parsed, result.Ignored, result.Malformed = counts.Files, counts.Lines, counts.Parsed, counts.Ignored, counts.Malformed
 	result.FirstEvent, result.LastEvent = counts.FirstEvent, counts.LastEvent
 	if err != nil {
 		return result, err
 	}
-	result.Inputs = make([]UniversalSnapshotFile, 0, len(manifests))
+	result.Inputs = make([]EventSnapshotFile, 0, len(manifests))
 	for index, manifest := range manifests {
-		result.Inputs = append(result.Inputs, UniversalSnapshotFile{
+		result.Inputs = append(result.Inputs, EventSnapshotFile{
 			SourceID: files[index].sourceID, Path: manifest.Path, Size: manifest.Size, SHA256: manifest.SHA256,
 		})
 	}
 	var processed int64
-	processErr := mergeUniversalChunks(ctx, chunks, func(record universalSortRecord) error {
+	processErr := mergeEventChunks(ctx, chunks, func(record universalSortRecord) error {
 		processed++
 		if err := historicalYield(ctx, processed); err != nil {
 			return err
