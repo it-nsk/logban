@@ -539,12 +539,12 @@ func yamlRuntime(document configservice.Document) bool {
 	return false
 }
 
-func (s *Server) readHistoryYAMLConfig(ctx context.Context) (config.YAML09Config, error) {
+func (s *Server) readHistoryYAMLConfig(ctx context.Context) (config.Config, error) {
 	document, err := s.backend.ReadYAMLDocument(ctx)
 	if err != nil {
-		return config.YAML09Config{}, err
+		return config.Config{}, err
 	}
-	return config.DecodeYAML09(strings.NewReader(document.Content))
+	return config.Decode(strings.NewReader(document.Content))
 }
 
 func (s *Server) throttle(key string, limit int, now time.Time) bool {

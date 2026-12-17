@@ -20,7 +20,7 @@ import (
 
 var rewriteApplyRouterFactory = buildRewriteApplyRouter
 
-func buildRewriteApplyRouter(cfg config.YAML09Config) (action.Action, error) {
+func buildRewriteApplyRouter(cfg config.Config) (action.Action, error) {
 	byBackend := map[string]action.Action{}
 	byRule := map[string]action.Action{}
 	backendByRule := map[string]string{}
@@ -181,7 +181,7 @@ func historyRewriteApplyCommand(ctx context.Context, args []string, out io.Write
 	return err
 }
 
-func applyLeaseTarget(l history.HistoricalFirewallLease, cfg config.YAML09Config) storage.FirewallLeaseTarget {
+func applyLeaseTarget(l history.HistoricalFirewallLease, cfg config.Config) storage.FirewallLeaseTarget {
 	actionID := l.ActionID
 	if actionID == "" {
 		if rule, ok := cfg.Rules[l.RuleID]; ok {

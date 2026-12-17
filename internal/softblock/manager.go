@@ -58,13 +58,13 @@ func New(policy *blockpolicy.Policy, store *storage.Store, capacity int) (*Manag
 	return &Manager{policy: policy, store: store, capacity: capacity, active: map[storage.SoftBlockKey]storage.SoftBlockLease{}, sourceSite: map[string]string{}, ruleSource: map[string]string{}, changed: make(chan struct{})}, nil
 }
 
-func (manager *Manager) Configure(cfg config.Config) error {
+func (manager *Manager) Configure(cfg config.LegacyConfig) error {
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
 	return manager.configureLocked(cfg)
 }
 
-func (manager *Manager) configureLocked(cfg config.Config) error {
+func (manager *Manager) configureLocked(cfg config.LegacyConfig) error {
 	rules := make(map[string]string)
 	for _, rule := range cfg.Engine.Rules {
 		if config.EffectiveRuleAction(cfg.BlockMode, rule) == config.RuleActionSoftBlock {
@@ -95,7 +95,7 @@ func (manager *Manager) setSettings(mode string, settings config.SoftBlockConfig
 }
 
 // RestoreChallenges loads only site settings and rules that issue challenges.
-func (manager *Manager) RestoreChallenges(ctx context.Context, cfg config.YAML09Config, now time.Time, isWhitelisted func(netip.Addr, string) bool) error {
+func (manager *Manager) RestoreChallenges(ctx context.Context, cfg config.Config, now time.Time, isWhitelisted func(netip.Addr, string) bool) error {
 	var settings config.SoftBlockConfig
 	if cfg.SoftBlock != nil {
 		settings.CookieTTL = cfg.SoftBlock.CookieTTL
@@ -245,7 +245,7 @@ func (manager *Manager) process(ctx context.Context, ruleID, sourceID, expectedS
 
 // Restore reconciles persistent leases with the current mode, site/rule/source
 // graph, expiry, and caller-provided whitelist policy before publishing them.
-func (manager *Manager) Restore(ctx context.Context, cfg config.Config, now time.Time, isWhitelisted func(netip.Addr, string) bool) error {
+func (manager *Manager) Restore(ctx context.Context, cfg config.LegacyConfig, now time.Time, isWhitelisted func(netip.Addr, string) bool) error {
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
 	if err := manager.configureLocked(cfg); err != nil {

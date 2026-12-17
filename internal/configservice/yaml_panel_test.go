@@ -68,7 +68,7 @@ func TestSaveYAML09PanelChangesPreservesArbitraryConditions(t *testing.T) {
 			t.Fatalf("save lost %q:\n%s", keep, after)
 		}
 	}
-	if _, err := config.DecodeYAML09(bytes.NewReader(after)); err != nil {
+	if _, err := config.Decode(bytes.NewReader(after)); err != nil {
 		t.Fatalf("saved config is invalid: %v", err)
 	}
 	if _, err := s.SaveYAML09(Update{Revision: before.Revision, IgnoreIPs: &ips}); !errors.Is(err, ErrConflict) {
@@ -110,7 +110,7 @@ func TestSaveYAML09PanelAddsAndDeletesRulesThroughExistingForm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := config.DecodeYAML09(bytes.NewReader(data))
+	cfg, err := config.Decode(bytes.NewReader(data))
 	if err != nil {
 		t.Fatalf("saved YAML is invalid: %v", err)
 	}
@@ -149,7 +149,7 @@ func TestSaveYAML09PanelEditsActionAndLeaseFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := config.DecodeYAML09(bytes.NewReader(data))
+	cfg, err := config.Decode(bytes.NewReader(data))
 	if err != nil {
 		t.Fatalf("saved YAML is invalid: %v", err)
 	}
@@ -178,7 +178,7 @@ func TestSaveYAML09PanelUpdatesCaptchaCookieTTL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := config.DecodeYAML09(bytes.NewReader(data))
+	cfg, err := config.Decode(bytes.NewReader(data))
 	if err != nil {
 		t.Fatalf("saved YAML is invalid: %v", err)
 	}
@@ -229,7 +229,7 @@ rules:
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := config.DecodeYAML09(bytes.NewReader(data))
+	cfg, err := config.Decode(bytes.NewReader(data))
 	if err != nil {
 		t.Fatalf("saved YAML is invalid: %v", err)
 	}

@@ -31,13 +31,13 @@ func installSummaryCommand(args []string, out io.Writer) error {
 		if *logFile != "" {
 			return fmt.Errorf("--log-file cannot be used with YAML 0.9; configure sources.<id>.path")
 		}
-		cfg, err := config.DecodeYAML09(strings.NewReader(string(data)))
+		cfg, err := config.Decode(strings.NewReader(string(data)))
 		if err != nil {
 			return err
 		}
 		return printYAMLInstallSummary(out, cfg)
 	}
-	cfg, err := config.LoadWithLogFile(*configPath, *logFile)
+	cfg, err := config.LoadLegacyWithLogFile(*configPath, *logFile)
 	if err != nil {
 		return err
 	}
@@ -84,7 +84,7 @@ func installSummaryCommand(args []string, out io.Writer) error {
 	return nil
 }
 
-func printYAMLInstallSummary(out io.Writer, cfg config.YAML09Config) error {
+func printYAMLInstallSummary(out io.Writer, cfg config.Config) error {
 	sourceIDs := make([]string, 0, len(cfg.Sources))
 	for id := range cfg.Sources {
 		sourceIDs = append(sourceIDs, id)

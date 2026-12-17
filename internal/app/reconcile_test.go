@@ -107,7 +107,7 @@ func TestReconcileDisabledFirewallsRemovesPersistedLeases(t *testing.T) {
 		t.Fatal(err)
 	}
 	recorder := &recordingAction{removeStatus: action.StatusRemoved}
-	cfg := config.Config{DatabasePath: path, BlockDuration: time.Minute, BlockMode: config.BlockModeHybrid, Engine: config.EngineConfig{Rules: []config.RuleConfig{{ID: "observe", Action: config.RuleActionDryRun}}}}
+	cfg := config.LegacyConfig{DatabasePath: path, BlockDuration: time.Minute, BlockMode: config.BlockModeHybrid, Engine: config.EngineConfig{Rules: []config.RuleConfig{{ID: "observe", Action: config.RuleActionDryRun}}}}
 	if err := ReconcileDisabledFirewalls(context.Background(), cfg, recorder, nil); err != nil {
 		t.Fatal(err)
 	}

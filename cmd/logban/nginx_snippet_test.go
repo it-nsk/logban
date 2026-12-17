@@ -70,7 +70,7 @@ func TestNginxSnippetPreviewAndWrite(t *testing.T) {
 	}
 }
 
-func TestNginxSnippetReadsYAML09Configuration(t *testing.T) {
+func TestNginxSnippetReadsConfiguration(t *testing.T) {
 	outputDir := filepath.Join(t.TempDir(), "snippets")
 	var output bytes.Buffer
 	err := executeCommand(context.Background(), []string{

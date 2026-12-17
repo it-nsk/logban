@@ -13,7 +13,7 @@ import (
 	"github.com/it-nsk/logban/internal/request"
 )
 
-func snapshotConfig(sourceType string) config.YAML09Config {
+func snapshotConfig(sourceType string) config.Config {
 	fields := map[string]request.FieldType{"path": request.FieldString}
 	source := func(path string) config.YAML09Source {
 		return config.YAML09Source{Type: sourceType, Path: path, Events: map[string]config.YAML09Event{
@@ -22,7 +22,7 @@ func snapshotConfig(sourceType string) config.YAML09Config {
 			}},
 		}}
 	}
-	return config.YAML09Config{
+	return config.Config{
 		System:  config.YAML09System{Database: "/tmp/snapshot-live.sqlite"},
 		Sources: map[string]config.YAML09Source{"alpha": source("/unused/alpha.log"), "beta": source("/unused/beta.log")},
 		Rules: map[string]config.YAML09Rule{
@@ -72,7 +72,7 @@ func TestReplayUniversalSnapshotFailsClosedForIncompleteInputs(t *testing.T) {
 	consume := func(context.Context, engine.Detection) error { return nil }
 	tests := []struct {
 		name  string
-		cfg   config.YAML09Config
+		cfg   config.Config
 		files map[string][]string
 		want  string
 	}{

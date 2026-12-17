@@ -29,7 +29,7 @@ func TestProcessUsesSiteRuleIPKeyAndDoesNotExtend(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Date(2026, 10, 21, 12, 0, 0, 0, time.UTC)
-	cfg := config.Config{BlockMode: config.BlockModeSoftBlock, SoftBlock: config.SoftBlockConfig{Sites: []config.SiteConfig{{ID: "main", LogSources: []string{"web"}}}}, Engine: config.EngineConfig{Rules: []config.RuleConfig{{ID: "r", LogSource: "web"}, {ID: "r2", LogSource: "web"}}}}
+	cfg := config.LegacyConfig{BlockMode: config.BlockModeSoftBlock, SoftBlock: config.SoftBlockConfig{Sites: []config.SiteConfig{{ID: "main", LogSources: []string{"web"}}}}, Engine: config.EngineConfig{Rules: []config.RuleConfig{{ID: "r", LogSource: "web"}, {ID: "r2", LogSource: "web"}}}}
 	if err := manager.Restore(context.Background(), cfg, now, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestProcessUniversalUsesSourceSiteRuleAndTypedIP(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
-	cfg := config.Config{
+	cfg := config.LegacyConfig{
 		BlockMode: config.BlockModeHybrid,
 		SoftBlock: config.SoftBlockConfig{CookieTTL: 30 * time.Minute, Sites: []config.SiteConfig{{ID: "main", Hosts: []string{"example.test"}, LogSources: []string{"nginx"}}}},
 		Engine:    config.EngineConfig{Rules: []config.RuleConfig{{ID: "captcha-rule", LogSource: "nginx", Action: config.RuleActionSoftBlock}}},
@@ -102,7 +102,7 @@ func TestProcessUniversalUsesSourceSiteRuleAndTypedIP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	settings := config.YAML09Config{
+	settings := config.Config{
 		SoftBlock: &config.YAML09SoftBlock{CookieTTL: 30 * time.Minute, Sites: map[string]config.YAML09Site{
 			"main": {Hosts: []string{"example.test"}, LogSources: []string{"nginx"}},
 		}},
@@ -127,7 +127,7 @@ func TestManagerFeedSnapshotPublishesSettingsAndDecisionsConsistently(t *testing
 	policy, _ := blockpolicy.New(time.Minute)
 	manager, _ := New(policy, store, 100)
 	now := time.Now().UTC()
-	cfg := config.Config{BlockMode: config.BlockModeSoftBlock, SoftBlock: config.SoftBlockConfig{CookieTTL: 30 * time.Minute, Sites: []config.SiteConfig{{ID: "main", Hosts: []string{"example.test"}, LogSources: []string{"web"}}}}, Engine: config.EngineConfig{Rules: []config.RuleConfig{{ID: "r", LogSource: "web"}}}}
+	cfg := config.LegacyConfig{BlockMode: config.BlockModeSoftBlock, SoftBlock: config.SoftBlockConfig{CookieTTL: 30 * time.Minute, Sites: []config.SiteConfig{{ID: "main", Hosts: []string{"example.test"}, LogSources: []string{"web"}}}}, Engine: config.EngineConfig{Rules: []config.RuleConfig{{ID: "r", LogSource: "web"}}}}
 	if err := manager.Restore(context.Background(), cfg, now, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func TestHybridManagerAcceptsOnlySoftBlockRules(t *testing.T) {
 	policy, _ := blockpolicy.New(time.Minute)
 	manager, _ := New(policy, store, 100)
 	now := time.Now().UTC()
-	cfg := config.Config{
+	cfg := config.LegacyConfig{
 		BlockMode: config.BlockModeHybrid,
 		SoftBlock: config.SoftBlockConfig{CookieTTL: 30 * time.Minute, Sites: []config.SiteConfig{{ID: "main", Hosts: []string{"example.test"}, LogSources: []string{"web"}}}},
 		Engine: config.EngineConfig{Rules: []config.RuleConfig{
@@ -199,7 +199,7 @@ func TestRevokeScopesBySiteRuleAndIP(t *testing.T) {
 	policy, _ := blockpolicy.New(time.Minute)
 	manager, _ := New(policy, store, 100)
 	now := time.Now().UTC()
-	cfg := config.Config{BlockMode: config.BlockModeSoftBlock, SoftBlock: config.SoftBlockConfig{Sites: []config.SiteConfig{{ID: "main", LogSources: []string{"web"}}, {ID: "other", LogSources: []string{"web2"}}}}, Engine: config.EngineConfig{Rules: []config.RuleConfig{{ID: "a", LogSource: "web"}, {ID: "b", LogSource: "web"}, {ID: "c", LogSource: "web2"}}}}
+	cfg := config.LegacyConfig{BlockMode: config.BlockModeSoftBlock, SoftBlock: config.SoftBlockConfig{Sites: []config.SiteConfig{{ID: "main", LogSources: []string{"web"}}, {ID: "other", LogSources: []string{"web2"}}}}, Engine: config.EngineConfig{Rules: []config.RuleConfig{{ID: "a", LogSource: "web"}, {ID: "b", LogSource: "web"}, {ID: "c", LogSource: "web2"}}}}
 	if err := manager.Restore(context.Background(), cfg, now, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +236,7 @@ func TestRestoreWhitelistAndModeDisableCancelLeases(t *testing.T) {
 	}
 	policy, _ := blockpolicy.New(time.Minute)
 	manager, _ := New(policy, store, 100)
-	cfg := config.Config{BlockMode: config.BlockModeSoftBlock, SoftBlock: config.SoftBlockConfig{Sites: []config.SiteConfig{{ID: "main", LogSources: []string{"web"}}}}, Engine: config.EngineConfig{Rules: []config.RuleConfig{{ID: "r", LogSource: "web"}, {ID: "r2", LogSource: "web"}}}}
+	cfg := config.LegacyConfig{BlockMode: config.BlockModeSoftBlock, SoftBlock: config.SoftBlockConfig{Sites: []config.SiteConfig{{ID: "main", LogSources: []string{"web"}}}}, Engine: config.EngineConfig{Rules: []config.RuleConfig{{ID: "r", LogSource: "web"}, {ID: "r2", LogSource: "web"}}}}
 	if err := manager.Restore(context.Background(), cfg, now, func(ip netip.Addr, rule string) bool { return ip.String() == "192.0.2.1" && rule == "r" }); err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +267,7 @@ func TestProcessDatabaseErrorDoesNotPublishInMemoryDecision(t *testing.T) {
 	policy, _ := blockpolicy.New(time.Minute)
 	manager, _ := New(policy, store, 100)
 	now := time.Now().UTC()
-	cfg := config.Config{BlockMode: config.BlockModeSoftBlock, SoftBlock: config.SoftBlockConfig{Sites: []config.SiteConfig{{ID: "main", LogSources: []string{"web"}}}}, Engine: config.EngineConfig{Rules: []config.RuleConfig{{ID: "r", LogSource: "web"}}}}
+	cfg := config.LegacyConfig{BlockMode: config.BlockModeSoftBlock, SoftBlock: config.SoftBlockConfig{Sites: []config.SiteConfig{{ID: "main", LogSources: []string{"web"}}}}, Engine: config.EngineConfig{Rules: []config.RuleConfig{{ID: "r", LogSource: "web"}}}}
 	if err := manager.Restore(context.Background(), cfg, now, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -301,7 +301,7 @@ func TestRestoreDropsExpiredAndIncompatibleLeases(t *testing.T) {
 	}
 	policy, _ := blockpolicy.New(time.Minute)
 	manager, _ := New(policy, store, 100)
-	cfg := config.Config{BlockMode: config.BlockModeSoftBlock, SoftBlock: config.SoftBlockConfig{Sites: []config.SiteConfig{{ID: "main", LogSources: []string{"web"}}}}, Engine: config.EngineConfig{Rules: []config.RuleConfig{{ID: "r", LogSource: "web"}}}}
+	cfg := config.LegacyConfig{BlockMode: config.BlockModeSoftBlock, SoftBlock: config.SoftBlockConfig{Sites: []config.SiteConfig{{ID: "main", LogSources: []string{"web"}}}}, Engine: config.EngineConfig{Rules: []config.RuleConfig{{ID: "r", LogSource: "web"}}}}
 	if err := manager.Restore(context.Background(), cfg, now, nil); err != nil {
 		t.Fatal(err)
 	}

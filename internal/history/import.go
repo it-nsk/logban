@@ -32,7 +32,7 @@ import (
 const importAlgorithmVersion = "history-import-v4-response-time-published"
 
 type ImportOptions struct {
-	Config              config.Config
+	Config              config.LegacyConfig
 	SourceID            string
 	Directory           string
 	AllowedRoots        []string
@@ -508,7 +508,7 @@ func canonicalStrings(values []string) []string {
 	return result
 }
 
-func importSourceAndRules(cfg config.Config, sourceID string) (config.LogSourceConfig, []engine.LegacyRule, error) {
+func importSourceAndRules(cfg config.LegacyConfig, sourceID string) (config.LogSourceConfig, []engine.LegacyRule, error) {
 	var source config.LogSourceConfig
 	for _, candidate := range cfg.LogSources {
 		if candidate.ID == sourceID {

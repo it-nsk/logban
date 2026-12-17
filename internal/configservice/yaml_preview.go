@@ -40,7 +40,7 @@ func (s *Service) ReadYAMLDocument() (YAMLDocument, error) {
 	if err != nil {
 		return YAMLDocument{}, err
 	}
-	if _, err := config.DecodeYAML09(bytes.NewReader(data)); err != nil {
+	if _, err := config.Decode(bytes.NewReader(data)); err != nil {
 		return YAMLDocument{}, fmt.Errorf("invalid YAML 0.9 configuration: %w", err)
 	}
 	return YAMLDocument{Revision: revision(data), Content: string(data)}, nil
@@ -64,11 +64,11 @@ func (s *Service) SaveYAMLDocument(update YAMLDocumentUpdate) (YAMLPreview, erro
 	if len(update.Content) == 0 || len(update.Content) > 1<<20 {
 		return YAMLPreview{}, fmt.Errorf("YAML configuration must be between 1 byte and 1 MiB")
 	}
-	currentConfig, err := config.DecodeYAML09(bytes.NewReader(current))
+	currentConfig, err := config.Decode(bytes.NewReader(current))
 	if err != nil {
 		return YAMLPreview{}, fmt.Errorf("invalid current YAML 0.9 configuration: %w", err)
 	}
-	newConfig, err := config.DecodeYAML09(bytes.NewBufferString(update.Content))
+	newConfig, err := config.Decode(bytes.NewBufferString(update.Content))
 	if err != nil {
 		return YAMLPreview{}, fmt.Errorf("invalid YAML 0.9 configuration: %w", err)
 	}
@@ -81,7 +81,7 @@ func (s *Service) SaveYAMLDocument(update YAMLDocumentUpdate) (YAMLPreview, erro
 	return previewFromYAML([]byte(update.Content))
 }
 
-func needsFirewallConfirmation(current, next config.YAML09Config) bool {
+func needsFirewallConfirmation(current, next config.Config) bool {
 	for ruleID, rule := range next.Rules {
 		action := next.Actions[rule.Action]
 		if action.Type != "firewall" {
@@ -135,14 +135,14 @@ func (s *Service) PreviewYAML09() (YAMLPreview, error) {
 	if len(trimmed) == 0 || trimmed[0] == '{' || trimmed[0] == '[' {
 		return YAMLPreview{}, fmt.Errorf("configuration is not YAML 0.9")
 	}
-	cfg, err := config.DecodeYAML09(bytes.NewReader(data))
+	cfg, err := config.Decode(bytes.NewReader(data))
 	if err != nil {
 		return YAMLPreview{}, fmt.Errorf("invalid YAML 0.9 configuration: %w", err)
 	}
 	return summarizeYAML09(data, cfg), nil
 }
 
-func summarizeYAML09(data []byte, cfg config.YAML09Config) YAMLPreview {
+func summarizeYAML09(data []byte, cfg config.Config) YAMLPreview {
 	preview := YAMLPreview{Format: "yaml09", Revision: revision(data), Sources: []YAMLPreviewSource{}, Rules: []YAMLPreviewRule{}, Actions: []YAMLPreviewAction{}, WhitelistEntries: len(cfg.System.Whitelist), SoftBlockSites: []string{}}
 	for id, source := range cfg.Sources {
 		eventIDs := make([]string, 0, len(source.Events))

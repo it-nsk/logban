@@ -81,7 +81,7 @@ actions:
 func TestYAML09UniqueByRequiresTypedSourceFieldAndBuildsEngine(t *testing.T) {
 	doc := strings.Replace(validYAML09Sample, "            status: int\n", "            status: int\n            destination_port: int\n", 1)
 	doc = strings.Replace(doc, "    group_by: [ip]\n", "    group_by: [ip]\n    unique_by: destination_port\n", 1)
-	cfg, err := DecodeYAML09(strings.NewReader(doc))
+	cfg, err := Decode(strings.NewReader(doc))
 	if err != nil {
 		t.Fatalf("decode unique_by config: %v", err)
 	}
@@ -92,13 +92,13 @@ func TestYAML09UniqueByRequiresTypedSourceFieldAndBuildsEngine(t *testing.T) {
 		t.Fatalf("build universal engine: %v", err)
 	}
 	bad := strings.Replace(doc, "unique_by: destination_port", "unique_by: missing_field", 1)
-	if _, err := DecodeYAML09(strings.NewReader(bad)); err == nil {
+	if _, err := Decode(strings.NewReader(bad)); err == nil {
 		t.Fatal("unknown unique_by field accepted")
 	}
 }
 
-func TestDecodeYAML09SampleShape(t *testing.T) {
-	cfg, err := DecodeYAML09(strings.NewReader(validYAML09Sample))
+func TestDecodeSampleShape(t *testing.T) {
+	cfg, err := Decode(strings.NewReader(validYAML09Sample))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestYAML09FirewallPoliciesReachDetection(t *testing.T) {
 	doc := strings.Replace(validYAML09Sample, "system:\n", "system:\n  block_duration: 20m\n  block_tcp_ports: [80, 443]\n", 1)
 	doc = strings.Replace(doc, "    threshold: 8\n", "    threshold: 1\n", 1)
 	doc = strings.Replace(doc, "    action: challenge_1\n", "    action: firewall_iptables\n    block_duration: 1s\n    repeat_block_multiplier: 3\n    repeat_block_max_duration: 24h\n", 1)
-	cfg, err := DecodeYAML09(strings.NewReader(doc))
+	cfg, err := Decode(strings.NewReader(doc))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +176,7 @@ func TestYAML09FirewallPolicyDefaultsAndPermanentNftables(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			doc := strings.Replace(validYAML09Sample, "    action: challenge_1\n", "    action: firewall_nft\n"+tc.ruleFields, 1)
 			doc = strings.Replace(doc, "    threshold: 8\n", "    threshold: 1\n", 1)
-			cfg, err := DecodeYAML09(strings.NewReader(doc))
+			cfg, err := Decode(strings.NewReader(doc))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -201,7 +201,7 @@ func TestYAML09FirewallPolicyDefaultsAndPermanentNftables(t *testing.T) {
 func TestYAML09VoidDedupeForReachesDetection(t *testing.T) {
 	doc := strings.Replace(validYAML09Sample, "    threshold: 8\n", "    threshold: 1\n", 1)
 	doc = strings.Replace(doc, "    action: challenge_1\n", "    action: observe\n", 1)
-	cfg, err := DecodeYAML09(strings.NewReader(doc))
+	cfg, err := Decode(strings.NewReader(doc))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,11 +225,11 @@ func TestYAML09VoidDedupeForReachesDetection(t *testing.T) {
 
 func TestYAML09VoidDedupeForMinimumMatchesStoragePrecision(t *testing.T) {
 	belowMinimum := strings.Replace(validYAML09Sample, "dedupe_for: 1m", "dedupe_for: 999µs", 1)
-	if _, err := DecodeYAML09(strings.NewReader(belowMinimum)); err == nil {
+	if _, err := Decode(strings.NewReader(belowMinimum)); err == nil {
 		t.Fatal("void dedupe_for below 1ms was accepted")
 	}
 	minimum := strings.Replace(validYAML09Sample, "dedupe_for: 1m", "dedupe_for: 1ms", 1)
-	cfg, err := DecodeYAML09(strings.NewReader(minimum))
+	cfg, err := Decode(strings.NewReader(minimum))
 	if err != nil {
 		t.Fatalf("void dedupe_for at 1ms was rejected: %v", err)
 	}
@@ -239,7 +239,7 @@ func TestYAML09VoidDedupeForMinimumMatchesStoragePrecision(t *testing.T) {
 }
 
 func TestYAML09BuildEngineCanEnableIdleWindowExpiry(t *testing.T) {
-	cfg, err := DecodeYAML09(strings.NewReader(validYAML09Sample))
+	cfg, err := Decode(strings.NewReader(validYAML09Sample))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +269,7 @@ func TestYAML09BuildEngineCanEnableIdleWindowExpiry(t *testing.T) {
 	}
 }
 
-func TestDecodeYAML09ValidatesLegacyFirewallPolicyLimits(t *testing.T) {
+func TestDecodeValidatesLegacyFirewallPolicyLimits(t *testing.T) {
 	permanentIPTables := strings.Replace(validYAML09Sample, "action: challenge_1", "action: firewall_iptables", 1)
 	permanentIPTables = strings.Replace(permanentIPTables, "    action: firewall_iptables\n", "    action: firewall_iptables\n    block_duration: permanent\n", 1)
 	tooLongIPTables := strings.Replace(validYAML09Sample, "action: challenge_1", "action: firewall_iptables", 1)
@@ -305,19 +305,19 @@ func TestDecodeYAML09ValidatesLegacyFirewallPolicyLimits(t *testing.T) {
 		{"explicit zero repeat multiplier", zeroMultiplier},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := DecodeYAML09(strings.NewReader(tc.doc)); err == nil {
+			if _, err := Decode(strings.NewReader(tc.doc)); err == nil {
 				t.Fatal("invalid firewall policy was accepted")
 			}
 		})
 	}
 	maxDuration := strings.Replace(validYAML09Sample, "action: challenge_1", "action: firewall_iptables", 1)
 	maxDuration = strings.Replace(maxDuration, "    action: firewall_iptables\n", "    action: firewall_iptables\n    block_duration: 2147483s\n", 1)
-	if _, err := DecodeYAML09(strings.NewReader(maxDuration)); err != nil {
+	if _, err := Decode(strings.NewReader(maxDuration)); err != nil {
 		t.Fatalf("iptables exact maximum duration was rejected: %v", err)
 	}
 }
 
-func TestDecodeYAML09CurrentConfigFileWhenPresent(t *testing.T) {
+func TestDecodeCurrentConfigFileWhenPresent(t *testing.T) {
 	data, err := os.ReadFile("../../config.yaml")
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -325,12 +325,12 @@ func TestDecodeYAML09CurrentConfigFileWhenPresent(t *testing.T) {
 		}
 		t.Fatal(err)
 	}
-	if _, err := DecodeYAML09(strings.NewReader(string(data))); err != nil {
+	if _, err := Decode(strings.NewReader(string(data))); err != nil {
 		t.Fatalf("current config.yaml is invalid: %v", err)
 	}
 }
 
-func TestYAML09ConfigCompilesSourceAndParsesFixture(t *testing.T) {
+func TestConfigCompilesSourceAndParsesFixture(t *testing.T) {
 	data, err := os.ReadFile("../../config.yaml")
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -338,7 +338,7 @@ func TestYAML09ConfigCompilesSourceAndParsesFixture(t *testing.T) {
 		}
 		t.Fatal(err)
 	}
-	decoded, err := DecodeYAML09(strings.NewReader(string(data)))
+	decoded, err := Decode(strings.NewReader(string(data)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -393,7 +393,7 @@ func TestYAML09ConfigCompilesSourceAndParsesFixture(t *testing.T) {
 	}
 }
 
-func TestYAML09ConfigParserAndEngineIntegration(t *testing.T) {
+func TestConfigParserAndEngineIntegration(t *testing.T) {
 	data, err := os.ReadFile("../../config.yaml")
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -401,7 +401,7 @@ func TestYAML09ConfigParserAndEngineIntegration(t *testing.T) {
 		}
 		t.Fatal(err)
 	}
-	config, err := DecodeYAML09(strings.NewReader(string(data)))
+	config, err := Decode(strings.NewReader(string(data)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -492,11 +492,11 @@ func TestYAML09ConfigParserAndEngineIntegration(t *testing.T) {
 	}
 }
 
-func TestDecodeYAML09AcceptsDayDurationSuffix(t *testing.T) {
+func TestDecodeAcceptsDayDurationSuffix(t *testing.T) {
 	doc := strings.Replace(validYAML09Sample, "window: 10s", "window: 1d", 1)
 	doc = strings.Replace(doc, "dedupe_for: 1m", "dedupe_for: 1d", 1)
 	doc = strings.Replace(doc, "cookie_ttl: 30m", "cookie_ttl: 1d", 1)
-	cfg, err := DecodeYAML09(strings.NewReader(doc))
+	cfg, err := Decode(strings.NewReader(doc))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -511,14 +511,14 @@ func TestDecodeYAML09AcceptsDayDurationSuffix(t *testing.T) {
 	}
 }
 
-func TestDecodeYAML09RejectsPathsAndValidatesPerSourceStartPosition(t *testing.T) {
+func TestDecodeRejectsPathsAndValidatesPerSourceStartPosition(t *testing.T) {
 	for _, value := range []string{"[]", "[/var/log/nginx/site_logban-rotated.log]", "null"} {
 		doc := strings.Replace(validYAML09Sample, "    path: /var/log/nginx/site_logban.log\n", "    paths: "+value+"\n", 1)
-		if _, err := DecodeYAML09(strings.NewReader(doc)); err == nil {
+		if _, err := Decode(strings.NewReader(doc)); err == nil {
 			t.Fatalf("paths: %s was accepted", value)
 		}
 	}
-	cfg, err := DecodeYAML09(strings.NewReader(validYAML09Sample))
+	cfg, err := Decode(strings.NewReader(validYAML09Sample))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -527,7 +527,7 @@ func TestDecodeYAML09RejectsPathsAndValidatesPerSourceStartPosition(t *testing.T
 	}
 	for _, position := range []string{"beginning", "end"} {
 		doc := strings.Replace(validYAML09Sample, "    type: file\n", "    type: file\n    start_position: "+position+"\n", 1)
-		cfg, err := DecodeYAML09(strings.NewReader(doc))
+		cfg, err := Decode(strings.NewReader(doc))
 		if err != nil {
 			t.Fatalf("start_position %q: %v", position, err)
 		}
@@ -536,20 +536,20 @@ func TestDecodeYAML09RejectsPathsAndValidatesPerSourceStartPosition(t *testing.T
 		}
 	}
 	invalid := strings.Replace(validYAML09Sample, "    type: file\n", "    type: file\n    start_position: middle\n", 1)
-	if _, err := DecodeYAML09(strings.NewReader(invalid)); err == nil {
+	if _, err := Decode(strings.NewReader(invalid)); err == nil {
 		t.Fatal("invalid start_position was accepted")
 	}
 }
 
-func TestDecodeYAML09RequiresGloballyUniqueEventIDs(t *testing.T) {
+func TestDecodeRequiresGloballyUniqueEventIDs(t *testing.T) {
 	doc := strings.Replace(validYAML09Sample,
 		"rules:\n", "  second_source:\n    type: file\n    path: /var/log/nginx/second.log\n    events:\n      nginx_access_1:\n        match: '^(?P<timestamp>.*)$'\n        parse:\n          timestamp:\n            type: datetime\n            format: RFC3339Nano\n          fields: {}\nrules:\n", 1)
-	if _, err := DecodeYAML09(strings.NewReader(doc)); err == nil || !strings.Contains(err.Error(), "globally unique") {
+	if _, err := Decode(strings.NewReader(doc)); err == nil || !strings.Contains(err.Error(), "globally unique") {
 		t.Fatalf("duplicate event ID error = %v", err)
 	}
 }
 
-func TestDecodeYAML09RejectsUnknownFieldsAndMultipleDocuments(t *testing.T) {
+func TestDecodeRejectsUnknownFieldsAndMultipleDocuments(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		doc  string
@@ -560,14 +560,14 @@ func TestDecodeYAML09RejectsUnknownFieldsAndMultipleDocuments(t *testing.T) {
 		{name: "second document", doc: validYAML09Sample + "\n---\nother: true\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := DecodeYAML09(strings.NewReader(tc.doc)); err == nil {
+			if _, err := Decode(strings.NewReader(tc.doc)); err == nil {
 				t.Fatal("invalid YAML document was accepted")
 			}
 		})
 	}
 }
 
-func TestDecodeYAML09ValidatesRequiredTypesAndReferences(t *testing.T) {
+func TestDecodeValidatesRequiredTypesAndReferences(t *testing.T) {
 	existsWithNull := strings.Replace(
 		validYAML09Sample,
 		`      - field: path
@@ -578,7 +578,7 @@ func TestDecodeYAML09ValidatesRequiredTypesAndReferences(t *testing.T) {
         value: null`,
 		1,
 	)
-	if _, err := DecodeYAML09(strings.NewReader(existsWithNull)); err == nil {
+	if _, err := Decode(strings.NewReader(existsWithNull)); err == nil {
 		t.Fatal("exists condition with explicit null value was accepted")
 	}
 
@@ -604,14 +604,14 @@ func TestDecodeYAML09ValidatesRequiredTypesAndReferences(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := DecodeYAML09(strings.NewReader(tc.doc)); err == nil {
+			if _, err := Decode(strings.NewReader(tc.doc)); err == nil {
 				t.Fatal("invalid YAML configuration was accepted")
 			}
 		})
 	}
 }
 
-func TestDecodeYAML09ValidatesTypedEqualsInAndExistsConditions(t *testing.T) {
+func TestDecodeValidatesTypedEqualsInAndExistsConditions(t *testing.T) {
 	validConditions := strings.Replace(validYAML09Sample, `      - field: path
         operator: regex
         value: '^/$'`, `      - field: status
@@ -622,7 +622,7 @@ func TestDecodeYAML09ValidatesTypedEqualsInAndExistsConditions(t *testing.T) {
         value: [403, 404]
       - field: bytes
         operator: exists`, 1)
-	cfg, err := DecodeYAML09(strings.NewReader(validConditions))
+	cfg, err := Decode(strings.NewReader(validConditions))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -639,7 +639,7 @@ func TestDecodeYAML09ValidatesTypedEqualsInAndExistsConditions(t *testing.T) {
 	}
 }
 
-func TestDecodeYAML09JournaldSource(t *testing.T) {
+func TestDecodeJournaldSource(t *testing.T) {
 	doc := `system:
   database: /tmp/logban-journal.sqlite
   whitelist: []
@@ -674,7 +674,7 @@ actions:
     type: void
     dedupe_for: 1m
 `
-	cfg, err := DecodeYAML09(strings.NewReader(doc))
+	cfg, err := Decode(strings.NewReader(doc))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -693,17 +693,17 @@ actions:
 		{"units: [sshd.service]", "units: []"},
 		{"        parse:\n          ip: ip", "        parse:\n          timestamp:\n            type: datetime\n          ip: ip"},
 	} {
-		if _, err := DecodeYAML09(strings.NewReader(strings.Replace(doc, replacement.old, replacement.new, 1))); err == nil {
+		if _, err := Decode(strings.NewReader(strings.Replace(doc, replacement.old, replacement.new, 1))); err == nil {
 			t.Fatalf("invalid journal config accepted after %q", replacement.old)
 		}
 	}
 }
 
-func TestDecodeYAML09PipeSourceUsesArgv(t *testing.T) {
+func TestDecodePipeSourceUsesArgv(t *testing.T) {
 	doc := strings.Replace(validYAML09Sample,
 		"    type: file\n    path: /var/log/nginx/site_logban.log",
 		"    type: pipe\n    command: [/usr/bin/log-reader, --format, 'plain text']", 1)
-	cfg, err := DecodeYAML09(strings.NewReader(doc))
+	cfg, err := Decode(strings.NewReader(doc))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -722,7 +722,7 @@ func TestDecodeYAML09PipeSourceUsesArgv(t *testing.T) {
 		strings.Replace(doc, "command: [/usr/bin/log-reader, --format, 'plain text']", "command: ['', arg]", 1),
 	}
 	for i, candidate := range invalid {
-		if _, err := DecodeYAML09(strings.NewReader(candidate)); err == nil {
+		if _, err := Decode(strings.NewReader(candidate)); err == nil {
 			t.Fatalf("invalid pipe config %d was accepted", i)
 		}
 	}

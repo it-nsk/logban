@@ -59,7 +59,7 @@ open file descriptor up to its size at command start. Appends after that point
 are excluded and no duplicate snapshot file is created.
 `
 
-var historicalFirewallActions = func(cfg config.Config) (action.Action, action.Action) {
+var historicalFirewallActions = func(cfg config.LegacyConfig) (action.Action, action.Action) {
 	return &action.NFTables{BlockTCPPorts: cfg.BlockTCPPorts}, &action.IPTables{BlockTCPPorts: cfg.BlockTCPPorts}
 }
 
@@ -162,7 +162,7 @@ func historyRunCommand(ctx context.Context, args []string, out io.Writer) error 
 	if err != nil {
 		return err
 	}
-	cfg, err := config.Load(configFile)
+	cfg, err := config.LoadLegacy(configFile)
 	if err != nil {
 		return err
 	}
@@ -320,7 +320,7 @@ func historyRunCommand(ctx context.Context, args []string, out io.Writer) error 
 	return nil
 }
 
-func loadHistoryRunYAML09(path string) (*config.YAML09Config, error) {
+func loadHistoryRunYAML09(path string) (*config.Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		// Preserve the legacy loader's error and precedence for JSON configs.
@@ -342,7 +342,7 @@ func loadHistoryRunYAML09(path string) (*config.YAML09Config, error) {
 			return nil, nil
 		}
 	}
-	cfg, err := config.DecodeYAML09(bytes.NewReader(data))
+	cfg, err := config.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, fmt.Errorf("load YAML 0.9 configuration %q: %w", path, err)
 	}
@@ -366,7 +366,7 @@ func reserveHistoryResultPath(directory string) (string, error) {
 
 func historyRunUniversal(
 	ctx context.Context,
-	cfg config.YAML09Config,
+	cfg config.Config,
 	sourceID, directory, nameRegex, resultPath, workDirectory, order, timezone string,
 	syslogYear, maxFiles, maxLineBytes int,
 	maxInputBytes, maxExpandedBytes, sortMemoryBytes, maxSortBytes, allowMalformed int64,
@@ -458,7 +458,7 @@ func historyRunUniversal(
 	return nil
 }
 
-func applyHistoricalBlocks(ctx context.Context, cfg config.Config, importID, detectionDatabase string) (int, error) {
+func applyHistoricalBlocks(ctx context.Context, cfg config.LegacyConfig, importID, detectionDatabase string) (int, error) {
 	store, err := storage.Open(cfg.DatabasePath)
 	if err != nil {
 		return 0, err
@@ -537,7 +537,7 @@ func applyHistoricalBlocks(ctx context.Context, cfg config.Config, importID, det
 // recordHistoricalObservations writes a provenance-keyed audit projection for
 // archive detections.  Historical timestamps stay historical, and this path
 // never creates a lease or invokes an action backend.
-func recordHistoricalObservations(ctx context.Context, cfg config.Config, importID string) (int, error) {
+func recordHistoricalObservations(ctx context.Context, cfg config.LegacyConfig, importID string) (int, error) {
 	store, err := storage.Open(cfg.DatabasePath)
 	if err != nil {
 		return 0, err
@@ -580,7 +580,7 @@ func recordHistoricalObservations(ctx context.Context, cfg config.Config, import
 	return recorded, nil
 }
 
-func ignoredHistoricalIP(cfg config.Config, rule config.RuleConfig, ip netip.Addr) bool {
+func ignoredHistoricalIP(cfg config.LegacyConfig, rule config.RuleConfig, ip netip.Addr) bool {
 	for _, value := range append(append([]string{}, cfg.Engine.IgnoreIPs...), rule.IgnoreIPs...) {
 		if candidate, err := netip.ParseAddr(value); err == nil && candidate.Unmap() == ip {
 			return true
@@ -902,7 +902,7 @@ func historyRewritePlanCommand(ctx context.Context, args []string, out io.Writer
 
 // buildUniversalRewriteArtifact is shared by preview and apply so confirmation
 // always covers the same replay, exact lease diff, and current DB snapshot.
-func buildUniversalRewriteArtifact(ctx context.Context, cfg config.YAML09Config, manifest map[string][]string, tempDirectory string, asOf time.Time) (history.UniversalRewritePlanArtifact, error) {
+func buildUniversalRewriteArtifact(ctx context.Context, cfg config.Config, manifest map[string][]string, tempDirectory string, asOf time.Time) (history.UniversalRewritePlanArtifact, error) {
 	projector, err := history.NewUniversalHistoricalLeaseProjector(cfg, asOf)
 	if err != nil {
 		return history.UniversalRewritePlanArtifact{}, fmt.Errorf("initialize historical lease projection: %w", err)
@@ -1372,31 +1372,31 @@ func historyImportCommand(ctx context.Context, args []string, out io.Writer) err
 	return err
 }
 
-func loadHistoryImportConfig(path string) (config.Config, *config.YAML09Config, error) {
+func loadHistoryImportConfig(path string) (config.LegacyConfig, *config.Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return config.Config{}, nil, fmt.Errorf("read configuration %q: %w", path, err)
+		return config.LegacyConfig{}, nil, fmt.Errorf("read configuration %q: %w", path, err)
 	}
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) > 0 && trimmed[0] == '{' {
 		if !json.Valid(trimmed) {
-			legacy, err := config.Load(path)
+			legacy, err := config.LoadLegacy(path)
 			return legacy, nil, err
 		}
 		var topLevel map[string]json.RawMessage
 		if err := json.Unmarshal(trimmed, &topLevel); err != nil {
-			return config.Config{}, nil, fmt.Errorf("inspect configuration %q: %w", path, err)
+			return config.LegacyConfig{}, nil, fmt.Errorf("inspect configuration %q: %w", path, err)
 		}
 		if _, isYAML09 := topLevel["system"]; !isYAML09 {
-			legacy, err := config.Load(path)
+			legacy, err := config.LoadLegacy(path)
 			return legacy, nil, err
 		}
 	}
-	yamlConfig, err := config.DecodeYAML09(bytes.NewReader(data))
+	yamlConfig, err := config.Decode(bytes.NewReader(data))
 	if err != nil {
-		return config.Config{}, nil, fmt.Errorf("load YAML 0.9 configuration %q: %w", path, err)
+		return config.LegacyConfig{}, nil, fmt.Errorf("load YAML 0.9 configuration %q: %w", path, err)
 	}
-	return config.Config{}, &yamlConfig, nil
+	return config.LegacyConfig{}, &yamlConfig, nil
 }
 
 func parseHistoryPeriod(fromText, toText string) (time.Time, time.Time, error) {

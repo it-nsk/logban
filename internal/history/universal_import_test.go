@@ -14,7 +14,7 @@ import (
 	"github.com/it-nsk/logban/internal/request"
 )
 
-func universalTestConfig(t *testing.T, fields map[string]request.FieldType, withIP bool, conditionField, conditionValue, actionType string) config.YAML09Config {
+func universalTestConfig(t *testing.T, fields map[string]request.FieldType, withIP bool, conditionField, conditionValue, actionType string) config.Config {
 	t.Helper()
 	ipCapture := ""
 	pattern := `^(?P<timestamp>\S+) `
@@ -37,7 +37,7 @@ func universalTestConfig(t *testing.T, fields map[string]request.FieldType, with
 	if actionType == "void" {
 		dedupeFor = time.Minute
 	}
-	return config.YAML09Config{
+	return config.Config{
 		System: config.YAML09System{Database: "/tmp/logban-universal-test.sqlite", Whitelist: []string{}},
 		Sources: map[string]config.YAML09Source{"auth": {Type: "file", Path: "/tmp/auth.log", Events: map[string]config.YAML09Event{
 			"access": {Match: pattern, Parse: config.YAML09Parse{Timestamp: config.YAML09Timestamp{Type: "datetime", Format: "2006-01-02T15:04:05Z07:00"}, IP: ipCapture, Fields: fields}},
@@ -47,7 +47,7 @@ func universalTestConfig(t *testing.T, fields map[string]request.FieldType, with
 	}
 }
 
-func universalTestOptions(directory, output string, cfg config.YAML09Config) UniversalImportOptions {
+func universalTestOptions(directory, output string, cfg config.Config) UniversalImportOptions {
 	return UniversalImportOptions{YAMLConfig: cfg, ImportOptions: ImportOptions{
 		SourceID: "auth", Directory: directory, NameRegex: `^access\.log(?:\.[0-9]+)?$`, OutputPath: output,
 		Order: OrderNatural, Location: time.UTC, MaxFiles: 10, MaxInputBytes: 1 << 20,

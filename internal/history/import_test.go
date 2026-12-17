@@ -286,7 +286,7 @@ func TestImportPeriodRequiresBothOrderedBounds(t *testing.T) {
 
 func importTestOptions(directory, output string) ImportOptions {
 	return ImportOptions{
-		Config: config.Config{
+		Config: config.LegacyConfig{
 			LogSources: []config.LogSourceConfig{{ID: "web", Path: "/unused/live.log", Format: config.LogFormatNginxCombined}},
 			Engine: config.EngineConfig{Rules: []config.RuleConfig{{
 				ID: "login", Enabled: true, LogSource: "web", Type: "rate", PathRegex: `^/login$`,

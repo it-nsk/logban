@@ -20,7 +20,7 @@ import (
 // for a bounded, multi-source replay. Consume receives desired detections only;
 // it must stage them and discard its staging output unless Complete is true.
 type UniversalSnapshotOptions struct {
-	YAMLConfig       config.YAML09Config
+	YAMLConfig       config.Config
 	SourceFiles      map[string][]string
 	AllowedRoots     []string
 	Location         *time.Location

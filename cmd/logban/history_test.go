@@ -188,7 +188,7 @@ func TestHistoryRunDoesNotApplyExpiredArchiveBlock(t *testing.T) {
 	}
 	fake := &historyTestAction{}
 	originalActions := historicalFirewallActions
-	historicalFirewallActions = func(config.Config) (action.Action, action.Action) { return fake, fake }
+	historicalFirewallActions = func(config.LegacyConfig) (action.Action, action.Action) { return fake, fake }
 	t.Cleanup(func() { historicalFirewallActions = originalActions })
 	var output bytes.Buffer
 	err := executeCommand(context.Background(), []string{
@@ -249,7 +249,7 @@ func TestHistoryRunAppliesOnlyRemainingArchiveBlockDuration(t *testing.T) {
 	}
 	fake := &historyTestAction{}
 	originalActions := historicalFirewallActions
-	historicalFirewallActions = func(config.Config) (action.Action, action.Action) { return fake, fake }
+	historicalFirewallActions = func(config.LegacyConfig) (action.Action, action.Action) { return fake, fake }
 	t.Cleanup(func() { historicalFirewallActions = originalActions })
 	var output bytes.Buffer
 	if err := executeCommand(context.Background(), []string{

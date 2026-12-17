@@ -31,7 +31,7 @@ import (
 // their legacy Config field is ignored.
 type UniversalImportOptions struct {
 	ImportOptions
-	YAMLConfig config.YAML09Config
+	YAMLConfig config.Config
 }
 
 type universalSortRecord struct {
@@ -274,7 +274,7 @@ func validateUniversalImportOptions(options ImportOptions, configuredDatabase st
 	return validateOptions(PreviewOptions{Directory: options.Directory, AllowedRoots: options.AllowedRoots, NameRegex: options.NameRegex, Order: options.Order, FilenameTimeRegex: options.FilenameTimeRegex, FilenameTimeLayout: options.FilenameTimeLayout, MaxFiles: options.MaxFiles, MaxInputBytes: options.MaxInputBytes, MaxExpandedBytes: options.MaxExpandedBytes, MaxLineBytes: options.MaxLineBytes})
 }
 
-func maxRuleWindow(cfg config.YAML09Config) time.Duration {
+func maxRuleWindow(cfg config.Config) time.Duration {
 	var maximum time.Duration
 	for _, rule := range cfg.Rules {
 		if rule.Window > maximum {
@@ -284,7 +284,7 @@ func maxRuleWindow(cfg config.YAML09Config) time.Duration {
 	return maximum
 }
 
-func universalManifestRules(cfg config.YAML09Config) []manifestRule {
+func universalManifestRules(cfg config.Config) []manifestRule {
 	ids := make([]string, 0, len(cfg.Rules))
 	for id := range cfg.Rules {
 		ids = append(ids, id)

@@ -125,13 +125,13 @@ func launch(ctx context.Context, args []string, logger *slog.Logger) error {
 		return err
 	}
 	if data, readErr := os.ReadFile(options.Config); readErr == nil && isYAML09Document(data) {
-		cfg, decodeErr := config.DecodeYAML09(strings.NewReader(string(data)))
+		cfg, decodeErr := config.Decode(strings.NewReader(string(data)))
 		if decodeErr != nil {
 			return fmt.Errorf("load YAML 0.9 config: %w", decodeErr)
 		}
 		return launchYAML09(ctx, args, options, cfg, logger, defaultYAMLLaunchHooks())
 	}
-	cfg, err := config.LoadWithLogFile(options.Config, options.LogFile)
+	cfg, err := config.LoadLegacyWithLogFile(options.Config, options.LogFile)
 	if err != nil {
 		return err
 	}
@@ -498,7 +498,7 @@ func monitorConfig(o monitorOptions) (monitorConfigView, error) {
 		if logFile != "" {
 			return monitorConfigView{}, fmt.Errorf("--log-file overrides cannot be used with YAML 0.9; configure sources.<id>.path")
 		}
-		cfg, err := config.DecodeYAML09(strings.NewReader(string(data)))
+		cfg, err := config.Decode(strings.NewReader(string(data)))
 		if err != nil {
 			return monitorConfigView{}, err
 		}
@@ -519,7 +519,7 @@ func monitorConfig(o monitorOptions) (monitorConfigView, error) {
 		}
 		return view, nil
 	}
-	cfg, err := config.LoadWithLogFile(o.Config, logFile)
+	cfg, err := config.LoadLegacyWithLogFile(o.Config, logFile)
 	if err != nil {
 		return monitorConfigView{}, err
 	}

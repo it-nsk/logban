@@ -46,7 +46,7 @@ func nginxSnippetCommand(args []string, out io.Writer) error {
 		return fmt.Errorf("read config: %w", err)
 	}
 	if isYAML09Document(data) {
-		cfg, err := config.DecodeYAML09(strings.NewReader(string(data)))
+		cfg, err := config.Decode(strings.NewReader(string(data)))
 		if err != nil {
 			return fmt.Errorf("load YAML 0.9 config: %w", err)
 		}
@@ -78,7 +78,7 @@ func nginxSnippetCommand(args []string, out io.Writer) error {
 		}
 		return renderNginxSnippet(site, sources, absoluteOutput, write, out)
 	}
-	cfg, err := config.Load(configFile)
+	cfg, err := config.LoadLegacy(configFile)
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}

@@ -249,14 +249,14 @@ func (m *historyJobs) list() []HistoryJob {
 	return result
 }
 
-func (m *historyJobs) rewriteConfig(documents []configservice.Document) (config.Config, error) {
+func (m *historyJobs) rewriteConfig(documents []configservice.Document) (config.LegacyConfig, error) {
 	if !m.auto {
-		return config.Load(m.configPath)
+		return config.LoadLegacy(m.configPath)
 	}
 	if len(documents) == 0 {
-		return config.Config{}, fmt.Errorf("saved log sources are unavailable")
+		return config.LegacyConfig{}, fmt.Errorf("saved log sources are unavailable")
 	}
-	var cfg config.Config
+	var cfg config.LegacyConfig
 	for _, source := range documents[0].Sources {
 		if source.Format == config.LogFormatJournal {
 			continue
@@ -306,7 +306,7 @@ func (m *historyJobs) rewriteStatus(documents ...configservice.Document) (Histor
 	return status, nil
 }
 
-func (m *historyJobs) rewriteStatusYAML(cfg config.YAML09Config) HistoryRewriteStatus {
+func (m *historyJobs) rewriteStatusYAML(cfg config.Config) HistoryRewriteStatus {
 	status := HistoryRewriteStatus{Configured: true, Rules: make(map[string]HistoryRuleRewriteStatus, len(cfg.Rules))}
 	bySource := make(map[string]HistoryRuleRewriteStatus)
 	for ruleID, rule := range cfg.Rules {
@@ -329,7 +329,7 @@ func (m *historyJobs) rewriteStatusYAML(cfg config.YAML09Config) HistoryRewriteS
 	return status
 }
 
-func (m *historyJobs) ruleArchiveRequestYAML(cfg config.YAML09Config, sourceID string) (HistoryJobRequest, error) {
+func (m *historyJobs) ruleArchiveRequestYAML(cfg config.Config, sourceID string) (HistoryJobRequest, error) {
 	source, ok := cfg.Sources[sourceID]
 	if !ok || source.Type != "file" || source.Path == "" {
 		return HistoryJobRequest{}, fmt.Errorf("Для источника %q доступен пересчёт только из файлового источника.", sourceID)
@@ -361,7 +361,7 @@ func (m *historyJobs) ruleArchiveRequestYAML(cfg config.YAML09Config, sourceID s
 	return HistoryJobRequest{SourceID: sourceID, Directory: directory, NameRegex: pattern.String(), SnapshotCurrent: true, CurrentSnapshotPath: source.Path}, nil
 }
 
-func (m *historyJobs) rewriteRuleYAML(ruleID string, cfg config.YAML09Config) (HistoryJob, error) {
+func (m *historyJobs) rewriteRuleYAML(ruleID string, cfg config.Config) (HistoryJob, error) {
 	rule, ok := cfg.Rules[ruleID]
 	if !ok {
 		return HistoryJob{}, fmt.Errorf("Правило %q отсутствует в YAML.", ruleID)
@@ -388,15 +388,15 @@ func (m *historyJobs) get(id string) (HistoryJob, bool) {
 	return *job, true
 }
 
-func (m *historyJobs) start(request HistoryJobRequest, configuration ...config.Config) (HistoryJob, error) {
+func (m *historyJobs) start(request HistoryJobRequest, configuration ...config.LegacyConfig) (HistoryJob, error) {
 	return m.startJob(request, configuration, nil)
 }
 
-func (m *historyJobs) startYAML(request HistoryJobRequest, configuration config.YAML09Config) (HistoryJob, error) {
+func (m *historyJobs) startYAML(request HistoryJobRequest, configuration config.Config) (HistoryJob, error) {
 	return m.startJob(request, nil, &configuration)
 }
 
-func (m *historyJobs) startJob(request HistoryJobRequest, configuration []config.Config, yamlConfiguration *config.YAML09Config) (HistoryJob, error) {
+func (m *historyJobs) startJob(request HistoryJobRequest, configuration []config.LegacyConfig, yamlConfiguration *config.Config) (HistoryJob, error) {
 	if request.SourceID == "" || request.Directory == "" || request.NameRegex == "" {
 		return HistoryJob{}, fmt.Errorf("source_id, directory, and name_regex are required")
 	}
@@ -499,7 +499,7 @@ func (m *historyJobs) rewriteRule(ruleID string, documents ...configservice.Docu
 	return m.start(request)
 }
 
-func (m *historyJobs) ruleArchiveRequest(cfg config.Config, sourceID string) (HistoryJobRequest, error) {
+func (m *historyJobs) ruleArchiveRequest(cfg config.LegacyConfig, sourceID string) (HistoryJobRequest, error) {
 	for _, source := range cfg.LogSources {
 		if source.ID != sourceID {
 			continue
@@ -556,14 +556,14 @@ func (m *historyJobs) preview(ctx context.Context, request HistoryJobRequest) (H
 	if m.auto {
 		return HistoryPreview{}, fmt.Errorf("automatic history accepts only configured rule sources")
 	}
-	cfg, err := config.Load(m.configPath)
+	cfg, err := config.LoadLegacy(m.configPath)
 	if err != nil {
 		return HistoryPreview{}, err
 	}
 	return m.previewConfig(ctx, request, cfg)
 }
 
-func (m *historyJobs) previewConfig(ctx context.Context, request HistoryJobRequest, cfg config.Config) (HistoryPreview, error) {
+func (m *historyJobs) previewConfig(ctx context.Context, request HistoryJobRequest, cfg config.LegacyConfig) (HistoryPreview, error) {
 	if request.SourceID == "" || request.Directory == "" || request.NameRegex == "" {
 		return HistoryPreview{}, fmt.Errorf("source_id, directory, and name_regex are required")
 	}
@@ -650,7 +650,7 @@ func (m *historyJobs) publish(ctx context.Context, id string) (HistoryJob, error
 	if job.LivePublished {
 		return *job, nil
 	}
-	cfg, err := config.Load(m.configPath)
+	cfg, err := config.LoadLegacy(m.configPath)
 	if err != nil {
 		return HistoryJob{}, err
 	}
@@ -679,14 +679,14 @@ func (m *historyJobs) publishResult(ctx context.Context, name, importID string) 
 	if !info.Mode().IsRegular() {
 		return history.PublishResult{}, fmt.Errorf("result must be a regular SQLite file")
 	}
-	cfg, err := config.Load(m.configPath)
+	cfg, err := config.LoadLegacy(m.configPath)
 	if err != nil {
 		return history.PublishResult{}, err
 	}
 	return history.PublishToDatabase(ctx, resultPath, cfg.DatabasePath, importID)
 }
 
-func (m *historyJobs) runYAML(ctx context.Context, id string, request HistoryJobRequest, output string, cfg config.YAML09Config) {
+func (m *historyJobs) runYAML(ctx context.Context, id string, request HistoryJobRequest, output string, cfg config.Config) {
 	err := applyHistoryPriority(m.nice, m.ioPriority)
 	var location *time.Location
 	if err == nil && request.Timezone != "" {
@@ -760,7 +760,7 @@ func (m *historyJobs) runYAML(ctx context.Context, id string, request HistoryJob
 	}
 }
 
-func (m *historyJobs) run(ctx context.Context, id string, configuration []config.Config, yamlConfiguration *config.YAML09Config) {
+func (m *historyJobs) run(ctx context.Context, id string, configuration []config.LegacyConfig, yamlConfiguration *config.Config) {
 	m.mu.Lock()
 	job := m.jobs[id]
 	now := time.Now().UTC()
@@ -786,11 +786,11 @@ func (m *historyJobs) run(ctx context.Context, id string, configuration []config
 		return
 	}
 	err := applyHistoryPriority(m.nice, m.ioPriority)
-	var cfg config.Config
+	var cfg config.LegacyConfig
 	if len(configuration) != 0 {
 		cfg = configuration[0]
 	} else if err == nil {
-		cfg, err = config.Load(m.configPath)
+		cfg, err = config.LoadLegacy(m.configPath)
 	}
 	var snapshotPath string
 	if err == nil && request.SnapshotCurrent && request.ComparisonRule != "" {

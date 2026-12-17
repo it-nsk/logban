@@ -81,7 +81,7 @@ func TestLaunchYAML09DoesNotInitializeBackendForVoidOrChallenge(t *testing.T) {
 			}
 			return nil
 		},
-		reconcileDisabled: func(_ context.Context, legacy config.Config, firewall action.Action, _ *slog.Logger) error {
+		reconcileDisabled: func(_ context.Context, legacy config.LegacyConfig, firewall action.Action, _ *slog.Logger) error {
 			lifecycle = append(lifecycle, "cleanup")
 			if legacy.DatabasePath != cfg.System.Database || legacy.BlockMode != config.BlockModeDryRun || legacy.BlockDuration != cfg.System.BlockDuration {
 				t.Fatalf("cleanup config = %+v", legacy)
@@ -121,7 +121,7 @@ func TestLaunchYAML09PassesWebSocket(t *testing.T) {
 	hooks := yamlLaunchHooks{
 		initNFTables:      func(context.Context, []uint16) error { return nil },
 		initIPTables:      func(context.Context, []uint16) error { return nil },
-		reconcileDisabled: func(context.Context, config.Config, action.Action, *slog.Logger) error { return nil },
+		reconcileDisabled: func(context.Context, config.LegacyConfig, action.Action, *slog.Logger) error { return nil },
 		run:               func(_ context.Context, options app.RunOptions, _ *slog.Logger) error { got = options; return nil },
 	}
 	if err := launchYAML09(context.Background(), nil, runOptions{Config: "config.yaml", WebSocket: webPath}, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), hooks); err != nil {
@@ -223,8 +223,8 @@ func TestLaunchYAML09IPTablesAndHybridPreflight(t *testing.T) {
 	}
 }
 
-func yamlLaunchConfig(backends ...string) config.YAML09Config {
-	cfg := config.YAML09Config{
+func yamlLaunchConfig(backends ...string) config.Config {
+	cfg := config.Config{
 		System: config.YAML09System{Database: "/tmp/yaml-launch.sqlite", BlockDuration: 5 * time.Minute, BlockTCPPorts: []uint16{80, 443}},
 		Actions: map[string]config.YAML09Action{
 			"void-action":      {Type: "void", DedupeFor: 1},

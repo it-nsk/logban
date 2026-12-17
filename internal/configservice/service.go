@@ -174,7 +174,7 @@ func (s *Service) read() ([]byte, os.FileInfo, error) {
 	return b, info, nil
 }
 func document(data []byte) (Document, error) {
-	cfg, err := config.Decode(bytes.NewReader(data))
+	cfg, err := config.DecodeLegacy(bytes.NewReader(data))
 	if err != nil {
 		return Document{}, err
 	}
@@ -245,7 +245,7 @@ func (s *Service) Save(update Update) (Document, error) {
 			return Document{}, fmt.Errorf("switching to real firewall blocking requires explicit confirmation")
 		}
 	}
-	cfg, err := config.Decode(bytes.NewReader(data))
+	cfg, err := config.DecodeLegacy(bytes.NewReader(data))
 	if err != nil {
 		return Document{}, err
 	}
@@ -735,7 +735,7 @@ func (s *Service) Save(update Update) (Document, error) {
 		return Document{}, err
 	}
 	out = append(out, '\n')
-	validated, err := config.Decode(bytes.NewReader(out))
+	validated, err := config.DecodeLegacy(bytes.NewReader(out))
 	if err != nil {
 		return Document{}, err
 	}

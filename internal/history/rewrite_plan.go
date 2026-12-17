@@ -64,7 +64,7 @@ type universalRewritePlanIdentity struct {
 
 // NewUniversalRewritePlanArtifact computes stable fingerprints and a plan ID.
 // The ID changes when config, source contents, current leases, or plan changes.
-func NewUniversalRewritePlanArtifact(cfg config.YAML09Config, snapshot UniversalSnapshotResult, current []storage.BlockRow, plan UniversalRewritePlan) (UniversalRewritePlanArtifact, error) {
+func NewUniversalRewritePlanArtifact(cfg config.Config, snapshot UniversalSnapshotResult, current []storage.BlockRow, plan UniversalRewritePlan) (UniversalRewritePlanArtifact, error) {
 	if !snapshot.Complete || !plan.Complete {
 		return UniversalRewritePlanArtifact{}, fmt.Errorf("cannot create rewrite artifact from an incomplete snapshot")
 	}
@@ -371,7 +371,7 @@ type historicalEscalation struct {
 	last    time.Time
 }
 
-func NewUniversalHistoricalLeaseProjector(cfg config.YAML09Config, now time.Time) (*UniversalHistoricalLeaseProjector, error) {
+func NewUniversalHistoricalLeaseProjector(cfg config.Config, now time.Time) (*UniversalHistoricalLeaseProjector, error) {
 	if now.IsZero() {
 		return nil, fmt.Errorf("projection as-of time is required")
 	}
@@ -503,7 +503,7 @@ func (projector *UniversalHistoricalLeaseProjector) Projection() HistoricalLease
 
 // ProjectUniversalHistoricalLeases is the slice convenience wrapper around
 // the bounded streaming projector.
-func ProjectUniversalHistoricalLeases(detections []engine.Detection, cfg config.YAML09Config, now time.Time) (HistoricalLeaseProjection, error) {
+func ProjectUniversalHistoricalLeases(detections []engine.Detection, cfg config.Config, now time.Time) (HistoricalLeaseProjection, error) {
 	projector, err := NewUniversalHistoricalLeaseProjector(cfg, now)
 	if err != nil {
 		return HistoricalLeaseProjection{}, err

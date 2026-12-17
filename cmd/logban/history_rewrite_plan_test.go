@@ -529,7 +529,7 @@ func TestHistoryRewriteApplyRejectsWrongConfirmationAndStalePlanBeforeActions(t 
 	backend := &rewriteApplyFakeBackend{}
 	old := rewriteApplyRouterFactory
 	defer func() { rewriteApplyRouterFactory = old }()
-	rewriteApplyRouterFactory = func(config.YAML09Config) (action.Action, error) {
+	rewriteApplyRouterFactory = func(config.Config) (action.Action, error) {
 		return action.Router{ByRule: map[string]action.Action{"alpha-rule": backend, "beta-rule": backend}, ByBackend: map[string]action.Action{"nftables": backend}, BackendByRule: map[string]string{"alpha-rule": "nftables", "beta-rule": "nftables"}}, nil
 	}
 	args := []string{"rewrite-apply", "--config", fixture.configPath, "--source-file", "alpha=" + fixture.alphaPath, "--source-file", "beta=" + fixture.betaPath, "--plan", path, "--confirm-plan", artifact.PlanID}
@@ -558,7 +558,7 @@ func TestHistoryRewriteApplyFreshPlanUsesFakeBackend(t *testing.T) {
 	backend := &rewriteApplyFakeBackend{}
 	old := rewriteApplyRouterFactory
 	defer func() { rewriteApplyRouterFactory = old }()
-	rewriteApplyRouterFactory = func(config.YAML09Config) (action.Action, error) {
+	rewriteApplyRouterFactory = func(config.Config) (action.Action, error) {
 		return action.Router{ByRule: map[string]action.Action{"alpha-rule": backend, "beta-rule": backend}, ByBackend: map[string]action.Action{"nftables": backend}, BackendByRule: map[string]string{"alpha-rule": "nftables", "beta-rule": "nftables"}}, nil
 	}
 	args := []string{"rewrite-apply", "--config", fixture.configPath, "--source-file", "alpha=" + fixture.alphaPath, "--source-file", "beta=" + fixture.betaPath, "--plan", path, "--confirm-plan", artifact.PlanID}
@@ -577,7 +577,7 @@ func TestHistoryRewriteApplyRejectsDisabledAndLockedDatabaseBeforeActions(t *tes
 	backend := &rewriteApplyFakeBackend{}
 	old := rewriteApplyRouterFactory
 	defer func() { rewriteApplyRouterFactory = old }()
-	rewriteApplyRouterFactory = func(config.YAML09Config) (action.Action, error) {
+	rewriteApplyRouterFactory = func(config.Config) (action.Action, error) {
 		return action.Router{ByRule: map[string]action.Action{"alpha-rule": backend, "beta-rule": backend}, ByBackend: map[string]action.Action{"nftables": backend}, BackendByRule: map[string]string{"alpha-rule": "nftables", "beta-rule": "nftables"}}, nil
 	}
 	args := []string{"rewrite-apply", "--config", fixture.configPath, "--source-file", "alpha=" + fixture.alphaPath, "--source-file", "beta=" + fixture.betaPath, "--plan", planPath, "--confirm-plan", artifact.PlanID}
@@ -616,7 +616,7 @@ func TestHistoryRewriteApplyRejectsChangedConfigBeforeActions(t *testing.T) {
 	backend := &rewriteApplyFakeBackend{}
 	old := rewriteApplyRouterFactory
 	defer func() { rewriteApplyRouterFactory = old }()
-	rewriteApplyRouterFactory = func(config.YAML09Config) (action.Action, error) {
+	rewriteApplyRouterFactory = func(config.Config) (action.Action, error) {
 		return action.Router{ByRule: map[string]action.Action{"alpha-rule": backend, "beta-rule": backend}, ByBackend: map[string]action.Action{"nftables": backend}, BackendByRule: map[string]string{"alpha-rule": "nftables", "beta-rule": "nftables"}}, nil
 	}
 	b, err := os.ReadFile(fixture.configPath)

@@ -52,7 +52,7 @@ func TestMonitorShowsUnexpiredBlockRecords(t *testing.T) {
 	}
 }
 
-func TestMonitorReadsYAML09Configuration(t *testing.T) {
+func TestMonitorReadsConfiguration(t *testing.T) {
 	directory := t.TempDir()
 	databasePath := filepath.Join(directory, "state.sqlite")
 	store, err := storage.Open(databasePath)

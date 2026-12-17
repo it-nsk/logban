@@ -567,7 +567,7 @@ func TestRunYAML09PermanentFirewallUsesNftablesLease(t *testing.T) {
 func TestYAML09ManualBlockRoutesToPreferredFirewallBackend(t *testing.T) {
 	// Put iptables first by sorted rule ID, while ensuring manual operations
 	// still follow the legacy preference for nftables when it is configured.
-	cfg := config.YAML09Config{
+	cfg := config.Config{
 		Rules: map[string]config.YAML09Rule{
 			"a-iptables": {Action: "iptables-action"},
 			"z-nftables": {Action: "nft-action"},

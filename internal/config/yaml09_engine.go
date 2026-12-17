@@ -10,13 +10,13 @@ import (
 
 // BuildEngine converts a validated YAML 0.9 config into the
 // standalone universal rule engine. It does not install or run the engine.
-func (config *YAML09Config) BuildEngine() (*engine.Engine, error) {
+func (config *Config) BuildEngine() (*engine.Engine, error) {
 	return config.BuildEngineWithOptions(engine.Options{})
 }
 
 // BuildEngineWithOptions compiles the validated rules with runtime
 // clock options while keeping the YAML whitelist authoritative.
-func (config *YAML09Config) BuildEngineWithOptions(options engine.Options) (*engine.Engine, error) {
+func (config *Config) BuildEngineWithOptions(options engine.Options) (*engine.Engine, error) {
 	if config == nil {
 		return nil, fmt.Errorf("YAML 0.9 config is nil")
 	}

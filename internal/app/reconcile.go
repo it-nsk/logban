@@ -16,7 +16,7 @@ import (
 // ReconcileDisabledFirewalls removes still-active elements from every supported
 // backend before launch drops CAP_NET_ADMIN. The action is a router so a host
 // that previously used a different backend is cleaned up as well.
-func ReconcileDisabledFirewalls(ctx context.Context, cfg config.Config, blockAction action.Action, logger *slog.Logger) error {
+func ReconcileDisabledFirewalls(ctx context.Context, cfg config.LegacyConfig, blockAction action.Action, logger *slog.Logger) error {
 	if config.UsesFirewall(cfg) {
 		return nil
 	}

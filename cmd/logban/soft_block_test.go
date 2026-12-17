@@ -36,7 +36,7 @@ func TestSoftBlockDoctorRejectsUnreadableConfig(t *testing.T) {
 	}
 }
 
-func TestSoftBlockDoctorReadsYAML09Configuration(t *testing.T) {
+func TestSoftBlockDoctorReadsConfiguration(t *testing.T) {
 	var out bytes.Buffer
 	err := softBlockCommand(context.Background(), []string{
 		"doctor", "--config", "../../config.yaml", "--site", "main",

@@ -43,7 +43,7 @@ func TestAutomaticYAMLHistoryReplaysArchivesAndBoundedCurrentLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := config.YAML09Config{
+	cfg := config.Config{
 		System: config.YAML09System{Database: filepath.Join(root, "live.sqlite"), Whitelist: []string{}},
 		Sources: map[string]config.YAML09Source{"web": {Type: "file", Path: active, Events: map[string]config.YAML09Event{
 			"access": {Match: `^(?P<timestamp>\S+) (?P<ip>\S+) (?P<path>\S+)$`, Parse: config.YAML09Parse{Timestamp: config.YAML09Timestamp{Type: "datetime", Format: time.RFC3339}, IP: "ip", Fields: map[string]requestmodel.FieldType{"path": requestmodel.FieldString}}},

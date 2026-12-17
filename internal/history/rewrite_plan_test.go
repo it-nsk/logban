@@ -148,7 +148,7 @@ func TestProjectUniversalHistoricalLeasesUsesEventTimeAndSeparateScopes(t *testi
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 	old := now.Add(-2 * time.Hour)
 	ip := netip.MustParseAddr("192.0.2.10")
-	config09 := config.YAML09Config{SoftBlock: &config.YAML09SoftBlock{Sites: map[string]config.YAML09Site{
+	config09 := config.Config{SoftBlock: &config.YAML09SoftBlock{Sites: map[string]config.YAML09Site{
 		"main": {LogSources: []string{"web"}},
 	}}}
 	detections := []engine.Detection{
@@ -186,7 +186,7 @@ func TestProjectUniversalHistoricalLeasesUsesEventTimeAndSeparateScopes(t *testi
 func TestProjectUniversalHistoricalLeasesPermanentAndProgressivePolicy(t *testing.T) {
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 	permanent := engine.Detection{RuleID: "permanent", ActionType: "firewall", ActionBackend: "nftables", GroupIP: netip.MustParseAddr("192.0.2.1"), EventTimestamp: now.Add(-time.Minute), BlockPermanent: true}
-	projection, err := ProjectUniversalHistoricalLeases([]engine.Detection{permanent}, config.YAML09Config{}, now)
+	projection, err := ProjectUniversalHistoricalLeases([]engine.Detection{permanent}, config.Config{}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +202,7 @@ func TestProjectUniversalHistoricalLeasesPermanentAndProgressivePolicy(t *testin
 		progressive(base, "192.0.2.2"),
 		progressive(base.Add(90*time.Second), "192.0.2.2"), // Prior lease expired; strike history still escalates.
 	}
-	intermediate, err := ProjectUniversalHistoricalLeases(intermediateDetections, config.YAML09Config{}, base.Add(2*time.Minute))
+	intermediate, err := ProjectUniversalHistoricalLeases(intermediateDetections, config.Config{}, base.Add(2*time.Minute))
 	if err != nil || len(intermediate.Firewall) != 1 || intermediate.Firewall[0].ExpiresAt.Sub(intermediate.Firewall[0].StartedAt) != 2*time.Minute {
 		t.Fatalf("second strike projection = %+v, err=%v", intermediate.Firewall, err)
 	}
@@ -213,12 +213,12 @@ func TestProjectUniversalHistoricalLeasesPermanentAndProgressivePolicy(t *testin
 		progressive(base.Add(9*time.Minute), "192.0.2.2"),
 		progressive(base.Add(9*time.Minute), "192.0.2.3"),
 	}
-	capped, err := ProjectUniversalHistoricalLeases(cappedDetections, config.YAML09Config{}, base.Add(9*time.Minute+30*time.Second))
+	capped, err := ProjectUniversalHistoricalLeases(cappedDetections, config.Config{}, base.Add(9*time.Minute+30*time.Second))
 	if err != nil || len(capped.Firewall) != 2 || capped.Firewall[0].ExpiresAt.Sub(capped.Firewall[0].StartedAt) != 5*time.Minute {
 		t.Fatalf("capped projection = %+v, err=%v", capped.Firewall, err)
 	}
 	resetDetections := []engine.Detection{progressive(base, "192.0.2.2"), progressive(base.Add(7*24*time.Hour+90*time.Second), "192.0.2.2")}
-	reset, err := ProjectUniversalHistoricalLeases(resetDetections, config.YAML09Config{}, base.Add(7*24*time.Hour+2*time.Minute))
+	reset, err := ProjectUniversalHistoricalLeases(resetDetections, config.Config{}, base.Add(7*24*time.Hour+2*time.Minute))
 	if err != nil || len(reset.Firewall) != 1 || reset.Firewall[0].ExpiresAt.Sub(reset.Firewall[0].StartedAt) != time.Minute {
 		t.Fatalf("seven-day escalation reset projection = %+v, err=%v", reset.Firewall, err)
 	}
@@ -227,7 +227,7 @@ func TestProjectUniversalHistoricalLeasesPermanentAndProgressivePolicy(t *testin
 func TestProjectUniversalHistoricalChallengeUsesDatabaseKeyAndSourceAttribution(t *testing.T) {
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 	ip := netip.MustParseAddr("192.0.2.55")
-	cfg := config.YAML09Config{SoftBlock: &config.YAML09SoftBlock{Sites: map[string]config.YAML09Site{
+	cfg := config.Config{SoftBlock: &config.YAML09SoftBlock{Sites: map[string]config.YAML09Site{
 		"main": {LogSources: []string{"web", "journal"}},
 	}}}
 	first := engine.Detection{RuleID: "challenge-rule", ActionType: "challenge", SourceID: "web", GroupIP: ip, EventTimestamp: now.Add(-10 * time.Minute), BlockDuration: 30 * time.Minute}
@@ -305,7 +305,7 @@ func TestPlanUniversalRewriteRejectsInvalidFirewallIPWithoutRelease(t *testing.T
 }
 
 func TestUniversalRewritePlanIDTracksSemanticStateNotAsOfTime(t *testing.T) {
-	cfg := config.YAML09Config{System: config.YAML09System{Database: "/var/lib/logban/db.sqlite"}}
+	cfg := config.Config{System: config.YAML09System{Database: "/var/lib/logban/db.sqlite"}}
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 	snapshot := UniversalSnapshotResult{Complete: true, Files: 1, Lines: 1, Parsed: 1, Detections: 1, Inputs: []UniversalSnapshotFile{{SourceID: "web", Path: "/var/log/access.log", Size: 12, SHA256: strings.Repeat("a", 64)}}}
 	ip := netip.MustParseAddr("192.0.2.10")
@@ -442,7 +442,7 @@ func TestWriteUniversalRewritePlanArtifactRejectsOversizeWithoutPublishing(t *te
 	path := filepath.Join(root, "oversized-plan.json")
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 	artifact, err := NewUniversalRewritePlanArtifact(
-		config.YAML09Config{}, UniversalSnapshotResult{Complete: true}, nil,
+		config.Config{}, UniversalSnapshotResult{Complete: true}, nil,
 		UniversalRewritePlan{Complete: true, AsOf: now, DesiredFirewallIPs: []string{strings.Repeat("x", maxUniversalRewritePlanArtifactBytes+1)}},
 	)
 	if err != nil {
@@ -459,7 +459,7 @@ func TestWriteUniversalRewritePlanArtifactRejectsOversizeWithoutPublishing(t *te
 func validRewriteArtifact(t *testing.T) UniversalRewritePlanArtifact {
 	t.Helper()
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
-	cfg := config.YAML09Config{System: config.YAML09System{Database: "/var/lib/logban/db.sqlite"}}
+	cfg := config.Config{System: config.YAML09System{Database: "/var/lib/logban/db.sqlite"}}
 	snapshot := UniversalSnapshotResult{Complete: true, Files: 1, Lines: 1, Parsed: 1, Inputs: []UniversalSnapshotFile{{SourceID: "web", Path: "/var/log/access.log", Size: 1, SHA256: strings.Repeat("a", 64)}}}
 	plan := UniversalRewritePlan{Complete: true, AsOf: now}
 	artifact, err := NewUniversalRewritePlanArtifact(cfg, snapshot, nil, plan)

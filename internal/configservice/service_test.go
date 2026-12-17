@@ -47,7 +47,7 @@ func TestPrepareCaptchaAtomicAndConflict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := config.Load(s.Path)
+	cfg, err := config.LoadLegacy(s.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestExtendExistingCaptchaSite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := config.Load(s.Path)
+	cfg, err := config.LoadLegacy(s.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestWhitelistRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := config.Load(s.Path)
+	cfg, err := config.LoadLegacy(s.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +182,7 @@ func TestAddReadableLogSourceAndRule(t *testing.T) {
 	if len(next.Sources) != 3 || next.Sources[2].ID != "two" {
 		t.Fatalf("sources = %+v", next.Sources)
 	}
-	cfg, err := config.Load(s.Path)
+	cfg, err := config.LoadLegacy(s.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +218,7 @@ func TestAddLogSourceMigratesLegacyLogFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := config.Load(path)
+	cfg, err := config.LoadLegacy(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,7 +266,7 @@ func TestSoftBlockFieldsSurviveGUIStyleSave(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := config.Load(path)
+	cfg, err := config.LoadLegacy(path)
 	if err != nil {
 		t.Fatal(err)
 	}

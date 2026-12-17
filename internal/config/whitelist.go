@@ -7,11 +7,11 @@ import (
 	"io"
 )
 
-// Decode validates a document without reading or writing any configuration file.
-func Decode(r io.Reader) (Config, error) { return decode(r, "document", "") }
+// DecodeLegacy validates a JSON document without reading or writing a configuration file.
+func DecodeLegacy(r io.Reader) (LegacyConfig, error) { return decode(r, "document", "") }
 
 // WhitelistRevision identifies the effective global and rule-level allow lists.
-func WhitelistRevision(cfg Config) string {
+func WhitelistRevision(cfg LegacyConfig) string {
 	lists := map[string][]string{"": cfg.Engine.IgnoreIPs}
 	for _, rule := range cfg.Engine.Rules {
 		lists[rule.ID] = rule.IgnoreIPs

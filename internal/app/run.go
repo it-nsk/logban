@@ -61,7 +61,7 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) (runErr erro
 			runErr = ErrConfigRestart
 		}
 	}()
-	cfg, err := config.LoadWithLogFile(opts.Config, opts.LogFile)
+	cfg, err := config.LoadLegacyWithLogFile(opts.Config, opts.LogFile)
 	if err != nil {
 		return err
 	}
@@ -817,7 +817,7 @@ func logLegacyDetection(logger *slog.Logger, analysisConfigID string, detection 
 	)
 }
 
-func hasCustomActions(cfg config.Config) bool {
+func hasCustomActions(cfg config.LegacyConfig) bool {
 	for _, rule := range cfg.Engine.Rules {
 		if actionName := config.EffectiveRuleAction(cfg.BlockMode, rule); actionName == config.RuleActionCustom || strings.HasPrefix(actionName, "custom:") {
 			return true

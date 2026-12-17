@@ -70,7 +70,7 @@ const (
 	defaultThreshold = 5
 )
 
-type Config struct {
+type LegacyConfig struct {
 	LogFile       string // primary log path, retained for --log-file compatibility
 	LogSources    []LogSourceConfig
 	DatabasePath  string
@@ -127,7 +127,7 @@ type RuleConfig struct {
 	Action             string
 	Command            string
 	// BlockDuration overrides the service default for firewall actions. A zero
-	// value retains Config.BlockDuration.
+	// value retains LegacyConfig.BlockDuration.
 	BlockDuration time.Duration
 	// BlockPermanent requests an effectively non-expiring nftables lease.
 	// It is deliberately unavailable to iptables/ipset, whose timeout model
@@ -173,7 +173,7 @@ func EffectiveRuleAction(mode string, rule RuleConfig) string {
 	}
 }
 
-func UsesSoftBlock(cfg Config) bool {
+func UsesSoftBlock(cfg LegacyConfig) bool {
 	for _, rule := range cfg.Engine.Rules {
 		if EffectiveRuleAction(cfg.BlockMode, rule) == RuleActionSoftBlock {
 			return true
@@ -182,7 +182,7 @@ func UsesSoftBlock(cfg Config) bool {
 	return false
 }
 
-func UsesNFTables(cfg Config) bool {
+func UsesNFTables(cfg LegacyConfig) bool {
 	for _, rule := range cfg.Engine.Rules {
 		if EffectiveRuleAction(cfg.BlockMode, rule) == RuleActionNFTables {
 			return true
@@ -194,7 +194,7 @@ func UsesNFTables(cfg Config) bool {
 // UsesIPTables reports whether an effective rule needs the iptables/ipset
 // backend. Keeping this separate from UsesNFTables makes the capability and
 // lifecycle decisions explicit at the composition boundary.
-func UsesIPTables(cfg Config) bool {
+func UsesIPTables(cfg LegacyConfig) bool {
 	for _, rule := range cfg.Engine.Rules {
 		if EffectiveRuleAction(cfg.BlockMode, rule) == RuleActionIPTables {
 			return true
@@ -203,12 +203,12 @@ func UsesIPTables(cfg Config) bool {
 	return false
 }
 
-func UsesFirewall(cfg Config) bool { return UsesNFTables(cfg) || UsesIPTables(cfg) }
+func UsesFirewall(cfg LegacyConfig) bool { return UsesNFTables(cfg) || UsesIPTables(cfg) }
 
 // ManualBlockAction reports the firewall backend used by a block added from
 // the web interface. Prefer nftables when both backends are configured: it
 // supports durations beyond ipset's kernel timeout ceiling.
-func ManualBlockAction(cfg Config) string {
+func ManualBlockAction(cfg LegacyConfig) string {
 	if UsesNFTables(cfg) {
 		return RuleActionNFTables
 	}
@@ -267,80 +267,80 @@ type rawRuleConfig struct {
 	IgnoreIPs              []string `json:"ignore_ips"`
 }
 
-func Load(path string) (Config, error) { return LoadWithLogFile(path, "") }
+func LoadLegacy(path string) (LegacyConfig, error) { return LoadLegacyWithLogFile(path, "") }
 
-func LoadWithLogFile(path, logFile string) (Config, error) {
+func LoadLegacyWithLogFile(path, logFile string) (LegacyConfig, error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return Config{}, fmt.Errorf("open config %q: %w", path, err)
+		return LegacyConfig{}, fmt.Errorf("open config %q: %w", path, err)
 	}
 	defer file.Close()
 	return decode(file, path, logFile)
 }
 
-func decode(input io.Reader, path, logFile string) (Config, error) {
+func decode(input io.Reader, path, logFile string) (LegacyConfig, error) {
 	var raw rawConfig
 	decoder := json.NewDecoder(input)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&raw); err != nil {
-		return Config{}, fmt.Errorf("decode config %q: %w", path, err)
+		return LegacyConfig{}, fmt.Errorf("decode config %q: %w", path, err)
 	}
 	var trailing json.RawMessage
 	if err := decoder.Decode(&trailing); err != io.EOF {
 		if err == nil {
 			err = fmt.Errorf("unexpected data after the JSON object")
 		}
-		return Config{}, fmt.Errorf("decode config %q: %w", path, err)
+		return LegacyConfig{}, fmt.Errorf("decode config %q: %w", path, err)
 	}
 	if logFile != "" {
 		if len(raw.LogSources) != 0 {
-			return Config{}, fmt.Errorf("config %q: --log-file cannot be used with log_sources; edit log_sources in the config", path)
+			return LegacyConfig{}, fmt.Errorf("config %q: --log-file cannot be used with log_sources; edit log_sources in the config", path)
 		}
 		raw.LogFile = logFile
 	}
 	logSources, err := parseLogSources(raw.LogFile, raw.LogSources)
 	if err != nil {
-		return Config{}, fmt.Errorf("config %q: %w", path, err)
+		return LegacyConfig{}, fmt.Errorf("config %q: %w", path, err)
 	}
 	if raw.DatabasePath == "" {
 		raw.DatabasePath = DefaultDatabasePath
 	}
 	if !filepath.IsAbs(raw.DatabasePath) {
-		return Config{}, fmt.Errorf("config %q: database_path must be an absolute path", path)
+		return LegacyConfig{}, fmt.Errorf("config %q: database_path must be an absolute path", path)
 	}
 	if raw.StartPosition == "" {
 		raw.StartPosition = "end"
 	}
 	if raw.StartPosition != "end" && raw.StartPosition != "beginning" {
-		return Config{}, fmt.Errorf("config %q: start_position must be %q or %q", path, "end", "beginning")
+		return LegacyConfig{}, fmt.Errorf("config %q: start_position must be %q or %q", path, "end", "beginning")
 	}
 	engineConfig, err := parseEngine(raw.Engine, logSources)
 	if err != nil {
-		return Config{}, fmt.Errorf("config %q: %w", path, err)
+		return LegacyConfig{}, fmt.Errorf("config %q: %w", path, err)
 	}
 	blockMode := raw.BlockMode
 	if blockMode == "" {
 		blockMode = DefaultBlockMode
 	}
 	if blockMode != BlockModeDryRun && blockMode != BlockModeNFTables && blockMode != BlockModeIPTables && blockMode != BlockModeSoftBlock && blockMode != BlockModeHybrid {
-		return Config{}, fmt.Errorf("config %q: unsupported block_mode %q", path, blockMode)
+		return LegacyConfig{}, fmt.Errorf("config %q: unsupported block_mode %q", path, blockMode)
 	}
 	blockDuration := DefaultBlockDuration
 	if raw.BlockDuration != "" {
 		blockDuration, err = ParseDuration(raw.BlockDuration)
 		if err != nil {
-			return Config{}, fmt.Errorf("config %q: block_duration: %w", path, err)
+			return LegacyConfig{}, fmt.Errorf("config %q: block_duration: %w", path, err)
 		}
 	}
 	if err := validateCustomActions(raw.CustomActions, engineConfig); err != nil {
-		return Config{}, fmt.Errorf("config %q: %w", path, err)
+		return LegacyConfig{}, fmt.Errorf("config %q: %w", path, err)
 	}
 	if err := validateRuleActions(blockMode, blockDuration, engineConfig, raw.CustomActions); err != nil {
-		return Config{}, fmt.Errorf("config %q: %w", path, err)
+		return LegacyConfig{}, fmt.Errorf("config %q: %w", path, err)
 	}
 	softBlock, err := parseSoftBlock(raw.SoftBlock, blockMode, logSources, engineConfig)
 	if err != nil {
-		return Config{}, fmt.Errorf("config %q: %w", path, err)
+		return LegacyConfig{}, fmt.Errorf("config %q: %w", path, err)
 	}
 	usedSources := make(map[string]bool)
 	for _, rule := range engineConfig.Rules {
@@ -353,17 +353,17 @@ func decode(input io.Reader, path, logFile string) (Config, error) {
 	}
 	for _, source := range logSources {
 		if !usedSources[source.ID] {
-			return Config{}, fmt.Errorf("config %q: log_sources[%q] is not referenced by any rule or CAPTCHA site", path, source.ID)
+			return LegacyConfig{}, fmt.Errorf("config %q: log_sources[%q] is not referenced by any rule or CAPTCHA site", path, source.ID)
 		}
 	}
 	blockTCPPorts := make([]uint16, 0, len(raw.BlockTCPPorts))
 	seenPorts := make(map[int]struct{}, len(raw.BlockTCPPorts))
 	for index, port := range raw.BlockTCPPorts {
 		if port < 1 || port > 65535 {
-			return Config{}, fmt.Errorf("config %q: block_tcp_ports[%d] must be between 1 and 65535", path, index)
+			return LegacyConfig{}, fmt.Errorf("config %q: block_tcp_ports[%d] must be between 1 and 65535", path, index)
 		}
 		if _, exists := seenPorts[port]; exists {
-			return Config{}, fmt.Errorf("config %q: block_tcp_ports contains duplicate port %d", path, port)
+			return LegacyConfig{}, fmt.Errorf("config %q: block_tcp_ports contains duplicate port %d", path, port)
 		}
 		seenPorts[port] = struct{}{}
 		blockTCPPorts = append(blockTCPPorts, uint16(port))
@@ -372,7 +372,7 @@ func decode(input io.Reader, path, logFile string) (Config, error) {
 	if len(logSources) == 1 {
 		primaryLog = logSources[0].Path
 	}
-	return Config{
+	return LegacyConfig{
 		LogFile: primaryLog, LogSources: logSources, DatabasePath: filepath.Clean(raw.DatabasePath),
 		StartPosition: raw.StartPosition, BlockMode: blockMode, BlockDuration: blockDuration,
 		BlockTCPPorts: blockTCPPorts, Engine: engineConfig, SoftBlock: softBlock, CustomActions: raw.CustomActions,

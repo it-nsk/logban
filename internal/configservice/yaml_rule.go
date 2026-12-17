@@ -45,7 +45,7 @@ func (s *Service) SaveYAML09Rule(ruleID string, update YAML09RuleUpdate) (YAMLPr
 	if revision(data) != update.Revision {
 		return YAMLPreview{}, ErrConflict
 	}
-	validated, err := config.DecodeYAML09(bytes.NewReader(data))
+	validated, err := config.Decode(bytes.NewReader(data))
 	if err != nil {
 		return YAMLPreview{}, fmt.Errorf("invalid YAML 0.9 configuration: %w", err)
 	}
@@ -56,7 +56,7 @@ func (s *Service) SaveYAML09Rule(ruleID string, update YAML09RuleUpdate) (YAMLPr
 	if err != nil {
 		return YAMLPreview{}, err
 	}
-	if _, err := config.DecodeYAML09(bytes.NewReader(patched)); err != nil {
+	if _, err := config.Decode(bytes.NewReader(patched)); err != nil {
 		return YAMLPreview{}, fmt.Errorf("invalid YAML 0.9 rule update: %w", err)
 	}
 	if err := s.writeYAML(patched, info, update.Revision); err != nil {
@@ -164,7 +164,7 @@ func setMappingValue(node *yaml.Node, key string, value *yaml.Node) {
 func previewFromYAML(data []byte) (YAMLPreview, error) {
 	// Route through the same bounded file reader and revision path by decoding
 	// here, then callers receive a preview with the committed output revision.
-	cfg, err := config.DecodeYAML09(bytes.NewReader(data))
+	cfg, err := config.Decode(bytes.NewReader(data))
 	if err != nil {
 		return YAMLPreview{}, err
 	}

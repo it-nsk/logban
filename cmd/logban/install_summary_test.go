@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestInstallSummaryReadsYAML09Configuration(t *testing.T) {
+func TestInstallSummaryReadsConfiguration(t *testing.T) {
 	var output bytes.Buffer
 	if err := installSummaryCommand([]string{"--config", "../../config.yaml"}, &output); err != nil {
 		t.Fatal(err)

@@ -21,10 +21,10 @@ import (
 
 var yaml09IDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
-// YAML09Config is the validated, source-independent shape of the YAML 0.9
+// Config is the validated, source-independent shape of the YAML 0.9
 // document. It is intentionally separate from Config, which remains the JSON
 // 0.8 runtime configuration until a later integration stage.
-type YAML09Config struct {
+type Config struct {
 	System    YAML09System            `yaml:"system"`
 	SoftBlock *YAML09SoftBlock        `yaml:"soft_block,omitempty"`
 	Sources   map[string]YAML09Source `yaml:"sources"`
@@ -231,58 +231,58 @@ type yaml09RawAction struct {
 	Backend   string `yaml:"backend,omitempty"`
 }
 
-// DecodeYAML09 decodes and validates a YAML 0.9 configuration without touching
+// Decode decodes and validates a YAML 0.9 configuration without touching
 // runtime state. Unknown keys and additional YAML documents are rejected.
-func DecodeYAML09(input io.Reader) (YAML09Config, error) {
+func Decode(input io.Reader) (Config, error) {
 	decoder := yaml.NewDecoder(input)
 	decoder.KnownFields(true)
 	var raw yaml09Raw
 	if err := decoder.Decode(&raw); err != nil {
-		return YAML09Config{}, fmt.Errorf("decode YAML 0.9 config: %w", err)
+		return Config{}, fmt.Errorf("decode YAML 0.9 config: %w", err)
 	}
 	var trailing yaml.Node
 	if err := decoder.Decode(&trailing); err != io.EOF {
 		if err == nil {
 			err = fmt.Errorf("multiple YAML documents are not supported")
 		}
-		return YAML09Config{}, fmt.Errorf("decode YAML 0.9 config: %w", err)
+		return Config{}, fmt.Errorf("decode YAML 0.9 config: %w", err)
 	}
 	return validateYAML09(raw)
 }
 
-func validateYAML09(raw yaml09Raw) (YAML09Config, error) {
+func validateYAML09(raw yaml09Raw) (Config, error) {
 	if raw.System == nil {
-		return YAML09Config{}, fmt.Errorf("system is required")
+		return Config{}, fmt.Errorf("system is required")
 	}
 	system := raw.System
 	if system.Database == "" || !filepath.IsAbs(system.Database) {
-		return YAML09Config{}, fmt.Errorf("system.database must be an absolute path")
+		return Config{}, fmt.Errorf("system.database must be an absolute path")
 	}
 	if system.Whitelist == nil {
-		return YAML09Config{}, fmt.Errorf("system.whitelist is required (use [] when empty)")
+		return Config{}, fmt.Errorf("system.whitelist is required (use [] when empty)")
 	}
 	if system.RewriteHistory == nil || system.ReleaseMissing == nil {
-		return YAML09Config{}, fmt.Errorf("system.rewrite_history and system.release_missing are required booleans")
+		return Config{}, fmt.Errorf("system.rewrite_history and system.release_missing are required booleans")
 	}
 	blockDuration := DefaultBlockDuration
 	if system.BlockDuration != "" {
 		duration, err := ParseDuration(system.BlockDuration)
 		if err != nil {
-			return YAML09Config{}, fmt.Errorf("system.block_duration must be between %s and %s", blockpolicy.MinDuration(), blockpolicy.MaxDuration())
+			return Config{}, fmt.Errorf("system.block_duration must be between %s and %s", blockpolicy.MinDuration(), blockpolicy.MaxDuration())
 		}
 		blockDuration = duration
 	}
 	if err := blockpolicy.ValidateDuration(blockDuration); err != nil {
-		return YAML09Config{}, fmt.Errorf("system.block_duration: %w", err)
+		return Config{}, fmt.Errorf("system.block_duration: %w", err)
 	}
 	blockTCPPorts := make([]uint16, 0, len(system.BlockTCPPorts))
 	seenPorts := make(map[int]bool, len(system.BlockTCPPorts))
 	for index, port := range system.BlockTCPPorts {
 		if port < 1 || port > 65535 {
-			return YAML09Config{}, fmt.Errorf("system.block_tcp_ports[%d] must be between 1 and 65535", index)
+			return Config{}, fmt.Errorf("system.block_tcp_ports[%d] must be between 1 and 65535", index)
 		}
 		if seenPorts[port] {
-			return YAML09Config{}, fmt.Errorf("system.block_tcp_ports contains duplicate port %d", port)
+			return Config{}, fmt.Errorf("system.block_tcp_ports contains duplicate port %d", port)
 		}
 		seenPorts[port] = true
 		blockTCPPorts = append(blockTCPPorts, uint16(port))
@@ -290,19 +290,19 @@ func validateYAML09(raw yaml09Raw) (YAML09Config, error) {
 	sort.Slice(blockTCPPorts, func(i, j int) bool { return blockTCPPorts[i] < blockTCPPorts[j] })
 	whitelist, err := canonicalYAML09Whitelist(*system.Whitelist)
 	if err != nil {
-		return YAML09Config{}, err
+		return Config{}, err
 	}
 	if len(raw.Sources) == 0 {
-		return YAML09Config{}, fmt.Errorf("sources must contain at least one source")
+		return Config{}, fmt.Errorf("sources must contain at least one source")
 	}
 	if len(raw.Rules) == 0 {
-		return YAML09Config{}, fmt.Errorf("rules must contain at least one rule")
+		return Config{}, fmt.Errorf("rules must contain at least one rule")
 	}
 	if len(raw.Actions) == 0 {
-		return YAML09Config{}, fmt.Errorf("actions must contain at least one action")
+		return Config{}, fmt.Errorf("actions must contain at least one action")
 	}
 
-	result := YAML09Config{
+	result := Config{
 		System: YAML09System{
 			Database: filepath.Clean(system.Database), Whitelist: whitelist,
 			RewriteHistory: *system.RewriteHistory, ReleaseMissing: *system.ReleaseMissing,
@@ -322,18 +322,18 @@ func validateYAML09(raw yaml09Raw) (YAML09Config, error) {
 	for _, sourceID := range sourceIDs {
 		source := raw.Sources[sourceID]
 		if err := validateYAML09ID(sourceID); err != nil {
-			return YAML09Config{}, fmt.Errorf("sources key %q: %w", sourceID, err)
+			return Config{}, fmt.Errorf("sources key %q: %w", sourceID, err)
 		}
 		if source.Type != "file" && source.Type != "journald" && source.Type != "pipe" {
-			return YAML09Config{}, fmt.Errorf("sources[%q].type must be file, journald, or pipe", sourceID)
+			return Config{}, fmt.Errorf("sources[%q].type must be file, journald, or pipe", sourceID)
 		}
 		if source.LogFormat != "" {
 			if source.Type != "file" || strings.ContainsAny(source.LogFormat, "\x00\r\n") {
-				return YAML09Config{}, fmt.Errorf("sources[%q].log_format is only valid for a single-line file source", sourceID)
+				return Config{}, fmt.Errorf("sources[%q].log_format is only valid for a single-line file source", sourceID)
 			}
 		}
 		if len(source.Events) == 0 {
-			return YAML09Config{}, fmt.Errorf("sources[%q].events must contain at least one event", sourceID)
+			return Config{}, fmt.Errorf("sources[%q].events must contain at least one event", sourceID)
 		}
 		path := ""
 		var command []string
@@ -341,46 +341,46 @@ func validateYAML09(raw yaml09Raw) (YAML09Config, error) {
 		var journal *YAML09Journal
 		if source.Type == "file" {
 			if source.Journal != nil || len(source.Command) > 0 {
-				return YAML09Config{}, fmt.Errorf("sources[%q]: journal and command are only valid for their source types", sourceID)
+				return Config{}, fmt.Errorf("sources[%q]: journal and command are only valid for their source types", sourceID)
 			}
 			if source.Path == "" || !filepath.IsAbs(source.Path) {
-				return YAML09Config{}, fmt.Errorf("sources[%q].path must be an absolute path", sourceID)
+				return Config{}, fmt.Errorf("sources[%q].path must be an absolute path", sourceID)
 			}
 			path = filepath.Clean(source.Path)
 			if owner, exists := allPaths[path]; exists {
-				return YAML09Config{}, fmt.Errorf("sources[%q] and sources[%q] use the same path %q", owner, sourceID, path)
+				return Config{}, fmt.Errorf("sources[%q] and sources[%q] use the same path %q", owner, sourceID, path)
 			}
 			allPaths[path] = sourceID
 			if startPosition == "" {
 				startPosition = "end"
 			}
 			if startPosition != "beginning" && startPosition != "end" {
-				return YAML09Config{}, fmt.Errorf("sources[%q].start_position must be beginning or end", sourceID)
+				return Config{}, fmt.Errorf("sources[%q].start_position must be beginning or end", sourceID)
 			}
 		} else if source.Type == "journald" {
 			if len(source.Command) > 0 {
-				return YAML09Config{}, fmt.Errorf("sources[%q].command is only valid for pipe", sourceID)
+				return Config{}, fmt.Errorf("sources[%q].command is only valid for pipe", sourceID)
 			}
 			if source.Path != "" || startPosition != "" {
-				return YAML09Config{}, fmt.Errorf("sources[%q]: journald does not accept path or start_position", sourceID)
+				return Config{}, fmt.Errorf("sources[%q]: journald does not accept path or start_position", sourceID)
 			}
 			if source.Journal == nil || len(source.Journal.Units) == 0 {
-				return YAML09Config{}, fmt.Errorf("sources[%q].journal.units must contain at least one trusted unit", sourceID)
+				return Config{}, fmt.Errorf("sources[%q].journal.units must contain at least one trusted unit", sourceID)
 			}
 			if err := validateYAML09Journal(sourceID, *source.Journal); err != nil {
-				return YAML09Config{}, err
+				return Config{}, err
 			}
 			journal = &YAML09Journal{UID: source.Journal.UID, Units: append([]string(nil), source.Journal.Units...), Commands: append([]string(nil), source.Journal.Commands...)}
 		} else {
 			if source.Path != "" || startPosition != "" || source.Journal != nil {
-				return YAML09Config{}, fmt.Errorf("sources[%q]: pipe accepts command only, with no path, start_position, or journal", sourceID)
+				return Config{}, fmt.Errorf("sources[%q]: pipe accepts command only, with no path, start_position, or journal", sourceID)
 			}
 			if len(source.Command) == 0 || strings.TrimSpace(source.Command[0]) == "" {
-				return YAML09Config{}, fmt.Errorf("sources[%q].command must contain an executable as its first argument", sourceID)
+				return Config{}, fmt.Errorf("sources[%q].command must contain an executable as its first argument", sourceID)
 			}
 			for index, arg := range source.Command {
 				if strings.ContainsRune(arg, '\x00') {
-					return YAML09Config{}, fmt.Errorf("sources[%q].command[%d] contains NUL", sourceID, index)
+					return Config{}, fmt.Errorf("sources[%q].command[%d] contains NUL", sourceID, index)
 				}
 			}
 			command = append([]string(nil), source.Command...)
@@ -394,15 +394,15 @@ func validateYAML09(raw yaml09Raw) (YAML09Config, error) {
 		for _, eventID := range eventIDs {
 			event := source.Events[eventID]
 			if err := validateYAML09ID(eventID); err != nil {
-				return YAML09Config{}, fmt.Errorf("sources[%q].events key %q: %w", sourceID, eventID, err)
+				return Config{}, fmt.Errorf("sources[%q].events key %q: %w", sourceID, eventID, err)
 			}
 			if owner, exists := allEventIDs[eventID]; exists {
-				return YAML09Config{}, fmt.Errorf("event ID %q is already defined by sources[%q]; event IDs must be globally unique", eventID, owner)
+				return Config{}, fmt.Errorf("event ID %q is already defined by sources[%q]; event IDs must be globally unique", eventID, owner)
 			}
 			allEventIDs[eventID] = sourceID
 			parsed, err := validateYAML09Event(sourceID, eventID, event, source.Type == "journald")
 			if err != nil {
-				return YAML09Config{}, err
+				return Config{}, err
 			}
 			events[eventID] = parsed
 		}
@@ -411,11 +411,11 @@ func validateYAML09(raw yaml09Raw) (YAML09Config, error) {
 
 	for actionID, action := range raw.Actions {
 		if err := validateYAML09ID(actionID); err != nil {
-			return YAML09Config{}, fmt.Errorf("actions key %q: %w", actionID, err)
+			return Config{}, fmt.Errorf("actions key %q: %w", actionID, err)
 		}
 		parsed, err := validateYAML09Action(actionID, action)
 		if err != nil {
-			return YAML09Config{}, err
+			return Config{}, err
 		}
 		result.Actions[actionID] = parsed
 	}
@@ -423,25 +423,25 @@ func validateYAML09(raw yaml09Raw) (YAML09Config, error) {
 	if raw.SoftBlock != nil {
 		softBlock, err := validateYAML09SoftBlock(*raw.SoftBlock, result.Sources)
 		if err != nil {
-			return YAML09Config{}, err
+			return Config{}, err
 		}
 		result.SoftBlock = &softBlock
 	}
 
 	for ruleID, rule := range raw.Rules {
 		if err := validateYAML09ID(ruleID); err != nil {
-			return YAML09Config{}, fmt.Errorf("rules key %q: %w", ruleID, err)
+			return Config{}, fmt.Errorf("rules key %q: %w", ruleID, err)
 		}
 		parsed, sourceID, err := validateYAML09Rule(ruleID, rule, result)
 		if err != nil {
-			return YAML09Config{}, err
+			return Config{}, err
 		}
 		if action := result.Actions[parsed.Action]; action.Type == "challenge" {
 			if result.SoftBlock == nil {
-				return YAML09Config{}, fmt.Errorf("rules[%q] uses challenge action without soft_block configuration", ruleID)
+				return Config{}, fmt.Errorf("rules[%q] uses challenge action without soft_block configuration", ruleID)
 			}
 			if !yaml09SiteHasSource(*result.SoftBlock, sourceID) {
-				return YAML09Config{}, fmt.Errorf("rules[%q] challenge source %q is not assigned to a soft_block site", ruleID, sourceID)
+				return Config{}, fmt.Errorf("rules[%q] challenge source %q is not assigned to a soft_block site", ruleID, sourceID)
 			}
 		}
 		result.Rules[ruleID] = parsed
@@ -518,7 +518,7 @@ func validateYAML09Journal(sourceID string, journal yaml09RawJournal) error {
 	return nil
 }
 
-func validateYAML09Rule(ruleID string, raw yaml09RawRule, config YAML09Config) (YAML09Rule, string, error) {
+func validateYAML09Rule(ruleID string, raw yaml09RawRule, config Config) (YAML09Rule, string, error) {
 	parts := strings.Split(raw.Event, ".")
 	if len(parts) != 2 || validateYAML09ID(parts[0]) != nil || validateYAML09ID(parts[1]) != nil {
 		return YAML09Rule{}, "", fmt.Errorf("rules[%q].event must reference source_id.event_id", ruleID)

@@ -29,14 +29,14 @@ func (s *Service) ReadYAML09() (Document, error) {
 	if err != nil {
 		return Document{}, err
 	}
-	cfg, err := config.DecodeYAML09(bytes.NewReader(data))
+	cfg, err := config.Decode(bytes.NewReader(data))
 	if err != nil {
 		return Document{}, fmt.Errorf("invalid YAML 0.9 configuration: %w", err)
 	}
 	return yaml09Document(data, cfg)
 }
 
-func yaml09Document(data []byte, cfg config.YAML09Config) (Document, error) {
+func yaml09Document(data []byte, cfg config.Config) (Document, error) {
 	doc := Document{
 		Revision: revision(data), IgnoreIPs: append([]string{}, cfg.System.Whitelist...),
 		Rules: []Rule{}, Sources: []Source{}, Actions: []config.CustomActionConfig{},
@@ -179,7 +179,7 @@ func (s *Service) SaveYAML09(update Update) (Document, error) {
 	if revision(data) != update.Revision {
 		return Document{}, ErrConflict
 	}
-	cfg, err := config.DecodeYAML09(bytes.NewReader(data))
+	cfg, err := config.Decode(bytes.NewReader(data))
 	if err != nil {
 		return Document{}, fmt.Errorf("invalid YAML 0.9 configuration: %w", err)
 	}
@@ -190,7 +190,7 @@ func (s *Service) SaveYAML09(update Update) (Document, error) {
 	if !changed {
 		return yaml09Document(data, cfg)
 	}
-	validated, err := config.DecodeYAML09(bytes.NewReader(patched))
+	validated, err := config.Decode(bytes.NewReader(patched))
 	if err != nil {
 		return Document{}, fmt.Errorf("invalid YAML 0.9 panel update: %w", err)
 	}
@@ -200,7 +200,7 @@ func (s *Service) SaveYAML09(update Update) (Document, error) {
 	return yaml09Document(patched, validated)
 }
 
-func patchYAML09Panel(data []byte, cfg config.YAML09Config, update Update) ([]byte, bool, error) {
+func patchYAML09Panel(data []byte, cfg config.Config, update Update) ([]byte, bool, error) {
 	if len(update.AddSources) > 0 || update.Actions != nil || update.PrepareCaptcha != nil || update.CaptchaSubdomains != nil || update.BlockMode != nil {
 		return nil, false, fmt.Errorf("this panel change is not supported for YAML 0.9")
 	}
@@ -455,7 +455,7 @@ func actionForPanel(action string) config.YAML09Action {
 	}
 }
 
-func ensurePanelAction(root *yaml.Node, cfg config.YAML09Config, action string) (string, bool, error) {
+func ensurePanelAction(root *yaml.Node, cfg config.Config, action string) (string, bool, error) {
 	for _, id := range sortedYAMLKeys(cfg.Actions) {
 		if panelAction(cfg.Actions[id]) == action {
 			return id, false, nil
@@ -505,7 +505,7 @@ func removeMappingValue(mapping *yaml.Node, key string) {
 	}
 }
 
-func panelRuleYAML(cfg config.YAML09Config, rule Rule) (*yaml.Node, error) {
+func panelRuleYAML(cfg config.Config, rule Rule) (*yaml.Node, error) {
 	if rule.Type != "" && rule.Type != "rate" {
 		return nil, fmt.Errorf("new YAML rule %q must be a rate rule", rule.ID)
 	}
@@ -609,7 +609,7 @@ func panelRuleYAML(cfg config.YAML09Config, rule Rule) (*yaml.Node, error) {
 	return doc.Content[0], nil
 }
 
-func panelRule(cfg config.YAML09Config, id string) Rule {
+func panelRule(cfg config.Config, id string) Rule {
 	rule := cfg.Rules[id]
 	source, _, _ := strings.Cut(rule.Event, ".")
 	projected := Rule{
@@ -631,7 +631,7 @@ func panelRule(cfg config.YAML09Config, id string) Rule {
 	return projected
 }
 
-func validatePanelRuleNoop(cfg config.YAML09Config, id string, patch RuleUpdate) error {
+func validatePanelRuleNoop(cfg config.Config, id string, patch RuleUpdate) error {
 	projected := panelRule(cfg, id)
 	unsupported := func(field string) error {
 		return fmt.Errorf("rules[%q]: edit %s in the YAML file", id, field)
@@ -705,7 +705,7 @@ func validatePanelRuleNoop(cfg config.YAML09Config, id string, patch RuleUpdate)
 	return nil
 }
 
-func patchPathRegex(root *yaml.Node, cfg config.YAML09Config, id, value string) error {
+func patchPathRegex(root *yaml.Node, cfg config.Config, id, value string) error {
 	rule := cfg.Rules[id]
 	sourceID, eventID, _ := strings.Cut(rule.Event, ".")
 	event := cfg.Sources[sourceID].Events[eventID]

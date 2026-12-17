@@ -34,7 +34,7 @@ func isYAML09Document(data []byte) bool {
 	return trimmed != "" && !strings.HasPrefix(trimmed, "{")
 }
 
-func makeYAMLLaunchPlan(cfg config.YAML09Config, controlSocket string) (yamlLaunchPlan, error) {
+func makeYAMLLaunchPlan(cfg config.Config, controlSocket string) (yamlLaunchPlan, error) {
 	plan := yamlLaunchPlan{BlockTCPPorts: append([]uint16(nil), cfg.System.BlockTCPPorts...)}
 	for _, rule := range cfg.Rules {
 		actionDefinition := cfg.Actions[rule.Action]
@@ -73,7 +73,7 @@ type yamlLaunchHooks struct {
 	exec              func(string, []string, []string) error
 	run               func(context.Context, app.RunOptions, *slog.Logger) error
 	lookupGroup       func(string) (string, error)
-	reconcileDisabled func(context.Context, config.Config, action.Action, *slog.Logger) error
+	reconcileDisabled func(context.Context, config.LegacyConfig, action.Action, *slog.Logger) error
 }
 
 func defaultYAMLLaunchHooks() yamlLaunchHooks {
@@ -99,7 +99,7 @@ func defaultYAMLLaunchHooks() yamlLaunchHooks {
 	}
 }
 
-func launchYAML09(ctx context.Context, args []string, options runOptions, cfg config.YAML09Config, logger *slog.Logger, hooks yamlLaunchHooks) error {
+func launchYAML09(ctx context.Context, args []string, options runOptions, cfg config.Config, logger *slog.Logger, hooks yamlLaunchHooks) error {
 	if options.LogFile != "" {
 		return fmt.Errorf("--log-file cannot be used with YAML 0.9; configure sources.<id>.path or paths")
 	}
@@ -134,7 +134,7 @@ func launchYAML09(ctx context.Context, args []string, options runOptions, cfg co
 		}
 	}
 	if !plan.UseNFTables && !plan.UseIPTables {
-		cleanupConfig := config.Config{
+		cleanupConfig := config.LegacyConfig{
 			DatabasePath:  cfg.System.Database,
 			BlockMode:     config.BlockModeDryRun,
 			BlockDuration: cfg.System.BlockDuration,

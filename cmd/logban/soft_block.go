@@ -53,7 +53,7 @@ func migrateFromNFTables(ctx context.Context, args []string, out io.Writer) erro
 	if !confirmedStopped {
 		return errors.New("--confirm-daemon-stopped is required; stop logban before firewall migration")
 	}
-	cfg, err := config.Load(configFile)
+	cfg, err := config.LoadLegacy(configFile)
 	if err != nil {
 		return fmt.Errorf("load migration config: %w", err)
 	}
@@ -124,7 +124,7 @@ func softBlockDoctor(ctx context.Context, args []string, out io.Writer) error {
 	}
 	mode := ""
 	if isYAML09Document(data) {
-		cfg, decodeErr := config.DecodeYAML09(strings.NewReader(string(data)))
+		cfg, decodeErr := config.Decode(strings.NewReader(string(data)))
 		if decodeErr != nil {
 			return fmt.Errorf("load config: %w", decodeErr)
 		}
@@ -136,7 +136,7 @@ func softBlockDoctor(ctx context.Context, args []string, out io.Writer) error {
 		}
 		mode = "rule actions"
 	} else {
-		cfg, loadErr := config.Load(configFile)
+		cfg, loadErr := config.LoadLegacy(configFile)
 		if loadErr != nil {
 			return fmt.Errorf("load config: %w", loadErr)
 		}
@@ -179,7 +179,7 @@ func prepareV04Rollback(args []string, out io.Writer) error {
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected arguments: %v", f.Args())
 	}
-	if _, err := config.Load(configFile); err != nil {
+	if _, err := config.LoadLegacy(configFile); err != nil {
 		return fmt.Errorf("validate current config: %w", err)
 	}
 	data, err := os.ReadFile(configFile)

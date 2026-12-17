@@ -66,7 +66,7 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 	if opts.LogFile != "" {
 		return fmt.Errorf("--log-file cannot be used with YAML 0.9; configure sources.<id>.path or paths")
 	}
-	config09, err := config.DecodeYAML09(strings.NewReader(string(data)))
+	config09, err := config.Decode(strings.NewReader(string(data)))
 	if err != nil {
 		return fmt.Errorf("load YAML 0.9 config: %w", err)
 	}
@@ -570,7 +570,7 @@ func factoryValid(factory universalBackendFactory) bool {
 	return factory.nftables != nil && factory.iptables != nil
 }
 
-func config09HasFirewall(cfg config.YAML09Config) bool {
+func config09HasFirewall(cfg config.Config) bool {
 	for _, rule := range cfg.Rules {
 		if cfg.Actions[rule.Action].Type == "firewall" {
 			return true
@@ -579,7 +579,7 @@ func config09HasFirewall(cfg config.YAML09Config) bool {
 	return false
 }
 
-func config09HasChallenge(cfg config.YAML09Config) bool {
+func config09HasChallenge(cfg config.Config) bool {
 	for _, rule := range cfg.Rules {
 		if cfg.Actions[rule.Action].Type == "challenge" {
 			return true
@@ -588,7 +588,7 @@ func config09HasChallenge(cfg config.YAML09Config) bool {
 	return false
 }
 
-func buildUniversalFirewallAction(cfg config.YAML09Config, factory universalBackendFactory) (action.Action, []action.Action) {
+func buildUniversalFirewallAction(cfg config.Config, factory universalBackendFactory) (action.Action, []action.Action) {
 	byRule := make(map[string]action.Action)
 	byBackend := map[string]action.Action{}
 	backendByRule := make(map[string]string)
