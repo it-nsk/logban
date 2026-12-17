@@ -347,6 +347,13 @@ type historicalChallengeKey struct {
 	ip             netip.Addr
 }
 
+type historicalEscalationKey struct {
+	ruleID string
+	ip     netip.Addr
+}
+
+const historicalEscalationReset = 7 * 24 * time.Hour
+
 // UniversalHistoricalLeaseProjector incrementally consumes sorted detections
 // and retains only final candidates keyed by active-lease identity.
 type UniversalHistoricalLeaseProjector struct {
@@ -354,8 +361,14 @@ type UniversalHistoricalLeaseProjector struct {
 	previousEvent time.Time
 	firewall      map[netip.Addr]HistoricalFirewallLease
 	challenges    map[historicalChallengeKey]HistoricalChallengeLease
+	escalations   map[historicalEscalationKey]historicalEscalation
 	sourceSite    map[string]string
 	count         int
+}
+
+type historicalEscalation struct {
+	strikes int
+	last    time.Time
 }
 
 func NewUniversalHistoricalLeaseProjector(cfg config.YAML09Config, now time.Time) (*UniversalHistoricalLeaseProjector, error) {
@@ -364,7 +377,8 @@ func NewUniversalHistoricalLeaseProjector(cfg config.YAML09Config, now time.Time
 	}
 	projector := &UniversalHistoricalLeaseProjector{
 		now: now, firewall: make(map[netip.Addr]HistoricalFirewallLease),
-		challenges: make(map[historicalChallengeKey]HistoricalChallengeLease), sourceSite: make(map[string]string),
+		challenges:  make(map[historicalChallengeKey]HistoricalChallengeLease),
+		escalations: make(map[historicalEscalationKey]historicalEscalation), sourceSite: make(map[string]string),
 	}
 	sourceSite := make(map[string]string)
 	if cfg.SoftBlock != nil {
@@ -421,9 +435,6 @@ func (projector *UniversalHistoricalLeaseProjector) Add(detection engine.Univers
 			return nil
 		}
 	}
-	if detection.RepeatBlockMultiplier > 1 {
-		return fmt.Errorf("rule %q uses progressive block duration, which is not modeled in event-time history", detection.RuleID)
-	}
 	expires := time.Time{}
 	if detection.BlockPermanent {
 		expires = time.Date(9999, time.December, 31, 23, 59, 59, 0, time.UTC)
@@ -431,7 +442,27 @@ func (projector *UniversalHistoricalLeaseProjector) Add(detection engine.Univers
 		if detection.BlockDuration <= 0 {
 			return fmt.Errorf("rule %q has no positive lease duration", detection.RuleID)
 		}
-		expires = detection.EventTimestamp.Add(detection.BlockDuration)
+		duration := detection.BlockDuration
+		if detection.RepeatBlockMultiplier > 1 && detection.RepeatBlockMaxDuration > 0 {
+			key := historicalEscalationKey{ruleID: detection.RuleID, ip: ip}
+			previous := projector.escalations[key]
+			level := 1
+			if !previous.last.IsZero() && detection.EventTimestamp.Sub(previous.last) <= historicalEscalationReset {
+				level = previous.strikes + 1
+			}
+			for n := 1; n < level && duration < detection.RepeatBlockMaxDuration; n++ {
+				if duration > detection.RepeatBlockMaxDuration/time.Duration(detection.RepeatBlockMultiplier) {
+					duration = detection.RepeatBlockMaxDuration
+					break
+				}
+				duration *= time.Duration(detection.RepeatBlockMultiplier)
+			}
+			if duration > detection.RepeatBlockMaxDuration {
+				duration = detection.RepeatBlockMaxDuration
+			}
+			projector.escalations[key] = historicalEscalation{strikes: level, last: detection.EventTimestamp}
+		}
+		expires = detection.EventTimestamp.Add(duration)
 	}
 	if detection.ActionType == "firewall" {
 		projector.firewall[ip] = HistoricalFirewallLease{

@@ -194,9 +194,33 @@ func TestProjectUniversalHistoricalLeasesPermanentAndProgressivePolicy(t *testin
 	if len(projection.Firewall) != 1 || !projection.Firewall[0].ExpiresAt.Equal(wantPermanent) {
 		t.Fatalf("permanent projection = %+v", projection.Firewall)
 	}
-	permanent.RepeatBlockMultiplier = 2
-	if _, err := ProjectUniversalHistoricalLeases([]engine.UniversalDetection{permanent}, config.YAML09Config{}, now); err == nil || !strings.Contains(err.Error(), "progressive block duration") {
-		t.Fatalf("progressive policy error = %v", err)
+	base := now.Add(-10 * time.Minute)
+	progressive := func(at time.Time, ip string) engine.UniversalDetection {
+		return engine.UniversalDetection{RuleID: "repeat", ActionType: "firewall", ActionBackend: "nftables", GroupIP: netip.MustParseAddr(ip), EventTimestamp: at, BlockDuration: time.Minute, RepeatBlockMultiplier: 2, RepeatBlockMaxDuration: 5 * time.Minute}
+	}
+	intermediateDetections := []engine.UniversalDetection{
+		progressive(base, "192.0.2.2"),
+		progressive(base.Add(90*time.Second), "192.0.2.2"), // Prior lease expired; strike history still escalates.
+	}
+	intermediate, err := ProjectUniversalHistoricalLeases(intermediateDetections, config.YAML09Config{}, base.Add(2*time.Minute))
+	if err != nil || len(intermediate.Firewall) != 1 || intermediate.Firewall[0].ExpiresAt.Sub(intermediate.Firewall[0].StartedAt) != 2*time.Minute {
+		t.Fatalf("second strike projection = %+v, err=%v", intermediate.Firewall, err)
+	}
+	cappedDetections := []engine.UniversalDetection{
+		progressive(base, "192.0.2.2"),
+		progressive(base.Add(90*time.Second), "192.0.2.2"),
+		progressive(base.Add(4*time.Minute), "192.0.2.2"),
+		progressive(base.Add(9*time.Minute), "192.0.2.2"),
+		progressive(base.Add(9*time.Minute), "192.0.2.3"),
+	}
+	capped, err := ProjectUniversalHistoricalLeases(cappedDetections, config.YAML09Config{}, base.Add(9*time.Minute+30*time.Second))
+	if err != nil || len(capped.Firewall) != 2 || capped.Firewall[0].ExpiresAt.Sub(capped.Firewall[0].StartedAt) != 5*time.Minute {
+		t.Fatalf("capped projection = %+v, err=%v", capped.Firewall, err)
+	}
+	resetDetections := []engine.UniversalDetection{progressive(base, "192.0.2.2"), progressive(base.Add(7*24*time.Hour+90*time.Second), "192.0.2.2")}
+	reset, err := ProjectUniversalHistoricalLeases(resetDetections, config.YAML09Config{}, base.Add(7*24*time.Hour+2*time.Minute))
+	if err != nil || len(reset.Firewall) != 1 || reset.Firewall[0].ExpiresAt.Sub(reset.Firewall[0].StartedAt) != time.Minute {
+		t.Fatalf("seven-day escalation reset projection = %+v, err=%v", reset.Firewall, err)
 	}
 }
 
