@@ -55,7 +55,7 @@ func (config *YAML09Config) BuildUniversalEngineWithOptions(options engine.Unive
 		rules = append(rules, engine.UniversalRule{
 			ID: ruleID, Event: configured.Event, Conditions: conditions,
 			Window: configured.Window, Threshold: configured.Threshold,
-			GroupBy: append([]string(nil), configured.GroupBy...), Action: configured.Action,
+			GroupBy: append([]string(nil), configured.GroupBy...), UniqueBy: configured.UniqueBy, Action: configured.Action,
 			ActionType: action.Type, ActionBackend: action.Backend, DedupeFor: action.DedupeFor, BlockTCPPorts: blockTCPPorts,
 			BlockDuration: blockDuration, BlockPermanent: configured.BlockPermanent,
 			RepeatBlockMultiplier: configured.RepeatBlockMultiplier, RepeatBlockMaxDuration: configured.RepeatBlockMaxDuration,

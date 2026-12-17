@@ -89,6 +89,7 @@ type YAML09Rule struct {
 	Window                 time.Duration     `yaml:"window"`
 	Threshold              int               `yaml:"threshold"`
 	GroupBy                []string          `yaml:"group_by"`
+	UniqueBy               string            `yaml:"unique_by,omitempty"`
 	Action                 string            `yaml:"action"`
 	BlockDuration          time.Duration     `yaml:"block_duration,omitempty"`
 	BlockPermanent         bool              `yaml:"block_permanent,omitempty"`
@@ -173,6 +174,7 @@ type yaml09RawRule struct {
 	Window                 string               `yaml:"window"`
 	Threshold              int                  `yaml:"threshold"`
 	GroupBy                []string             `yaml:"group_by"`
+	UniqueBy               string               `yaml:"unique_by,omitempty"`
 	Action                 string               `yaml:"action"`
 	BlockDuration          string               `yaml:"block_duration,omitempty"`
 	RepeatBlockMultiplier  *int                 `yaml:"repeat_block_multiplier,omitempty"`
@@ -539,6 +541,12 @@ func validateYAML09Rule(ruleID string, raw yaml09RawRule, config YAML09Config) (
 	if len(raw.GroupBy) != 1 || raw.GroupBy[0] != "ip" {
 		return YAML09Rule{}, "", fmt.Errorf("rules[%q].group_by must contain exactly [ip]", ruleID)
 	}
+	if raw.UniqueBy != "" {
+		fieldType, ok := event.Parse.Fields[raw.UniqueBy]
+		if !ok || (fieldType != request.FieldString && fieldType != request.FieldInt && fieldType != request.FieldBool) {
+			return YAML09Rule{}, "", fmt.Errorf("rules[%q].unique_by must reference a string, int, or bool field in its event", ruleID)
+		}
+	}
 	action, exists := config.Actions[raw.Action]
 	if !exists {
 		return YAML09Rule{}, "", fmt.Errorf("rules[%q] references unknown action %q", ruleID, raw.Action)
@@ -612,7 +620,7 @@ func validateYAML09Rule(ruleID string, raw yaml09RawRule, config YAML09Config) (
 	}
 	return YAML09Rule{
 		Event: raw.Event, Conditions: conditions, Window: window, Threshold: raw.Threshold,
-		GroupBy: append([]string(nil), raw.GroupBy...), Action: raw.Action,
+		GroupBy: append([]string(nil), raw.GroupBy...), UniqueBy: raw.UniqueBy, Action: raw.Action,
 		BlockDuration: blockDuration, BlockPermanent: blockPermanent,
 		RepeatBlockMultiplier: repeatMultiplier, RepeatBlockMaxDuration: repeatMax,
 	}, parts[0], nil

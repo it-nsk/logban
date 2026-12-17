@@ -35,6 +35,7 @@ type UniversalRule struct {
 	Window                 time.Duration
 	Threshold              int
 	GroupBy                []string
+	UniqueBy               string
 	Action                 string
 	ActionType             string
 	ActionBackend          string
@@ -114,6 +115,7 @@ type compiledUniversalRule struct {
 	repeatBlockMaxDuration time.Duration
 	window                 time.Duration
 	threshold              int
+	uniqueBy               string
 	conditions             []compiledUniversalCondition
 	groups                 map[GroupKey]*timestampWindow
 	expiry                 expiryHeap
@@ -230,7 +232,7 @@ func NewUniversalEngine(rules []UniversalRule, options UniversalOptions) (*Unive
 			id: rule.ID, revision: revision, sourceID: parts[0], parserID: parts[1], action: rule.Action, actionType: rule.ActionType,
 			actionBackend: rule.ActionBackend, dedupeFor: rule.DedupeFor, blockTCPPorts: append([]uint16(nil), rule.BlockTCPPorts...), blockDuration: rule.BlockDuration, blockPermanent: rule.BlockPermanent,
 			repeatBlockMultiplier: repeatMultiplier, repeatBlockMaxDuration: rule.RepeatBlockMaxDuration,
-			window: rule.Window, threshold: rule.Threshold, conditions: conditions,
+			window: rule.Window, threshold: rule.Threshold, uniqueBy: rule.UniqueBy, conditions: conditions,
 			groups: make(map[GroupKey]*timestampWindow),
 		})
 	}
@@ -351,7 +353,15 @@ func (engine *UniversalEngine) Process(event request.UniversalEvent) ([]Universa
 			rule.groups[key] = window
 		}
 		window.prune(timestamp.Add(-rule.window))
-		window.append(timestamp)
+		if rule.uniqueBy != "" {
+			field, present := universalField(event, rule.uniqueBy)
+			if !present {
+				continue
+			}
+			window.appendValue(timestamp, fmt.Sprintf("%s:%v", field.Type, field.Value))
+		} else {
+			window.append(timestamp)
+		}
 		window.expiresAt = timestamp.Add(rule.window)
 		if window.expiryIndex < 0 {
 			heap.Push(&rule.expiry, window)
@@ -359,6 +369,9 @@ func (engine *UniversalEngine) Process(event request.UniversalEvent) ([]Universa
 			heap.Fix(&rule.expiry, window.expiryIndex)
 		}
 		count := window.len()
+		if rule.uniqueBy != "" {
+			count = window.uniqueLen()
+		}
 		violated := count >= rule.threshold
 		evaluation := UniversalEvaluation{RuleID: rule.id, GroupIP: address, Count: count, Violated: violated}
 		if violated {
@@ -501,6 +514,7 @@ func universalRuleRevision(rule UniversalRule, sourceID, parserID string) (strin
 		WindowNS                 int64                `json:"window_ns"`
 		Threshold                int                  `json:"threshold"`
 		GroupBy                  []string             `json:"group_by"`
+		UniqueBy                 string               `json:"unique_by,omitempty"`
 		BlockDurationNS          int64                `json:"block_duration_ns"`
 		BlockPermanent           bool                 `json:"block_permanent"`
 		RepeatBlockMultiplier    int                  `json:"repeat_block_multiplier"`
@@ -508,7 +522,7 @@ func universalRuleRevision(rule UniversalRule, sourceID, parserID string) (strin
 	}{
 		Version: "universal-rule-v1", ID: rule.ID, SourceID: sourceID, ParserID: parserID,
 		Action: rule.Action, ActionType: rule.ActionType, ActionBackend: rule.ActionBackend, DedupeForNS: int64(rule.DedupeFor), BlockTCPPorts: append([]uint16(nil), rule.BlockTCPPorts...), Conditions: append([]UniversalCondition(nil), rule.Conditions...),
-		WindowNS: int64(rule.Window), Threshold: rule.Threshold, GroupBy: append([]string(nil), rule.GroupBy...),
+		WindowNS: int64(rule.Window), Threshold: rule.Threshold, GroupBy: append([]string(nil), rule.GroupBy...), UniqueBy: rule.UniqueBy,
 		BlockDurationNS: int64(rule.BlockDuration), BlockPermanent: rule.BlockPermanent,
 		RepeatBlockMultiplier: rule.RepeatBlockMultiplier, RepeatBlockMaxDurationNS: int64(rule.RepeatBlockMaxDuration),
 	}

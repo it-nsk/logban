@@ -24,6 +24,34 @@ func TestUniversalEngineRequiresDedupeForVoidAction(t *testing.T) {
 	}
 }
 
+func TestUniversalEngineUniqueByCountsDistinctTypedValues(t *testing.T) {
+	instance, err := NewUniversalEngine([]UniversalRule{{
+		ID: "scan", Event: "netfilter.packet", Window: time.Minute, Threshold: 2,
+		GroupBy: []string{"ip"}, UniqueBy: "destination_port", Action: "observe", ActionType: "void", DedupeFor: time.Minute,
+		Conditions: []UniversalCondition{{Field: "destination_port", Operator: "exists"}},
+	}}, UniversalOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	for i, port := range []int64{22, 22, 443} {
+		event := universalTestEvent(base.Add(time.Duration(i)*time.Second), "netfilter", "packet", "192.0.2.1", map[string]request.TypedField{
+			"destination_port": {Type: request.FieldInt, Value: port},
+		})
+		got, _, err := instance.Process(event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := 1
+		if i == 2 {
+			want = 2
+		}
+		if len(got) != 1 || got[0].Count != want {
+			t.Fatalf("event %d count = %#v, want %d", i, got, want)
+		}
+	}
+}
+
 func TestUniversalEngineConditionsUseTypedANDAndEventIdentity(t *testing.T) {
 	instance, err := NewUniversalEngine([]UniversalRule{{
 		ID: "home", Event: "web.access", Window: time.Minute, Threshold: 2,

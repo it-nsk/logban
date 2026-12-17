@@ -78,6 +78,25 @@ actions:
     backend: iptables
 `
 
+func TestYAML09UniqueByRequiresTypedSourceFieldAndBuildsEngine(t *testing.T) {
+	doc := strings.Replace(validYAML09Sample, "            status: int\n", "            status: int\n            destination_port: int\n", 1)
+	doc = strings.Replace(doc, "    group_by: [ip]\n", "    group_by: [ip]\n    unique_by: destination_port\n", 1)
+	cfg, err := DecodeYAML09(strings.NewReader(doc))
+	if err != nil {
+		t.Fatalf("decode unique_by config: %v", err)
+	}
+	if got := cfg.Rules["site-soft"].UniqueBy; got != "destination_port" {
+		t.Fatalf("UniqueBy = %q", got)
+	}
+	if _, err := cfg.BuildUniversalEngine(); err != nil {
+		t.Fatalf("build universal engine: %v", err)
+	}
+	bad := strings.Replace(doc, "unique_by: destination_port", "unique_by: missing_field", 1)
+	if _, err := DecodeYAML09(strings.NewReader(bad)); err == nil {
+		t.Fatal("unknown unique_by field accepted")
+	}
+}
+
 func TestDecodeYAML09SampleShape(t *testing.T) {
 	cfg, err := DecodeYAML09(strings.NewReader(validYAML09Sample))
 	if err != nil {
