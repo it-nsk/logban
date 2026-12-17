@@ -148,6 +148,34 @@ func TestSaveYAML09PanelEditsActionAndLeaseFields(t *testing.T) {
 	}
 }
 
+func TestSaveYAML09PanelUpdatesCaptchaCookieTTL(t *testing.T) {
+	content := strings.Replace(yamlEditFixture, "actions:\n", "soft_block:\n  cookie_ttl: 30m\n  sites:\n    main:\n      hosts: [example.test]\n      log_sources: [access]\nactions:\n", 1)
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := &Service{Path: path}
+	before, err := s.ReadYAML09()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ttl := "45m"
+	if _, err := s.SaveYAML09(Update{Revision: before.Revision, CookieTTL: &ttl}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.DecodeYAML09(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("saved YAML is invalid: %v", err)
+	}
+	if cfg.SoftBlock.CookieTTL.String() != "45m0s" {
+		t.Fatalf("cookie TTL = %s", cfg.SoftBlock.CookieTTL)
+	}
+}
+
 func TestSaveYAML09PanelRejectsUnsupportedMutationWithoutWriting(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(path, []byte(yamlEditFixture), 0600); err != nil {

@@ -254,7 +254,12 @@ func patchYAML09Panel(data []byte, cfg config.YAML09Config, update Update) ([]by
 		}
 	}
 	if update.CookieTTL != nil && *update.CookieTTL != "" {
-		return nil, false, fmt.Errorf("changing CAPTCHA cookie_ttl from this panel is not supported for YAML 0.9")
+		softBlock := mappingValue(root, "soft_block")
+		if softBlock == nil || softBlock.Kind != yaml.MappingNode {
+			return nil, false, fmt.Errorf("CAPTCHA sites must be configured before changing cookie_ttl")
+		}
+		setScalar(softBlock, "cookie_ttl", *update.CookieTTL)
+		changed = true
 	}
 	for id, patch := range update.Rules {
 		rule, exists := cfg.Rules[id]
