@@ -35,6 +35,7 @@ function initRules(samples, sourceList) {
       const yamlDoc = await requestAPI('config/yaml');
       yamlRevision = yamlDoc.revision;
       document.getElementById('yaml-content').value = yamlDoc.content;
+      document.getElementById('yaml-confirm-firewall').checked = false;
       document.getElementById('yaml-error').hidden = true;
       yamlModal.show();
     } catch (error) {
