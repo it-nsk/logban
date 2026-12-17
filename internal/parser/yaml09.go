@@ -145,7 +145,7 @@ func compileYAML09Source(sourceID string, definitions map[string]YAML09EventDefi
 // YAML09RecordParse contains the successful event fan-out and template-local
 // failures for one source line. A bad template does not discard valid siblings.
 type YAML09RecordParse struct {
-	Events  []request.UniversalEvent
+	Events  []request.Event
 	Matched bool
 	Errors  []error
 }
@@ -157,7 +157,7 @@ func (parser *YAML09SourceParser) ParseRecords(line string, context YAML09ParseC
 	if parser == nil {
 		return YAML09RecordParse{Errors: []error{fmt.Errorf("YAML 0.9 source parser is nil")}}
 	}
-	result := YAML09RecordParse{Events: make([]request.UniversalEvent, 0, len(parser.events))}
+	result := YAML09RecordParse{Events: make([]request.Event, 0, len(parser.events))}
 	for index := range parser.events {
 		event := &parser.events[index]
 		indexes := event.pattern.FindStringSubmatchIndex(line)
@@ -179,7 +179,7 @@ func (parser *YAML09SourceParser) ParseRecords(line string, context YAML09ParseC
 // matching template independently. Timestamp is journald's exact microsecond
 // realtime value; raw remains MESSAGE only.
 func (parser *YAML09SourceParser) ParseJournalRecords(record JournalRecord, context YAML09ParseContext) YAML09RecordParse {
-	result := YAML09RecordParse{Events: make([]request.UniversalEvent, 0, len(parser.events))}
+	result := YAML09RecordParse{Events: make([]request.Event, 0, len(parser.events))}
 	trust := parser.journalTrust
 	if trust == nil || record.Message == "" || record.Cursor == "" || record.Unit == "" || !slices.Contains(trust.Units, record.Unit) ||
 		(trust.UID != "" && record.UID != trust.UID) ||
@@ -211,31 +211,31 @@ func (parser *YAML09SourceParser) ParseJournalRecords(record JournalRecord, cont
 
 // ParseRecord is a compatibility helper for callers expecting one event. New
 // fan-out consumers should use ParseRecords.
-func (parser *YAML09SourceParser) ParseRecord(line string, context YAML09ParseContext) (request.UniversalEvent, error) {
+func (parser *YAML09SourceParser) ParseRecord(line string, context YAML09ParseContext) (request.Event, error) {
 	result := parser.ParseRecords(line, context)
 	if !result.Matched {
 		if len(result.Errors) > 0 {
-			return request.UniversalEvent{}, result.Errors[0]
+			return request.Event{}, result.Errors[0]
 		}
-		return request.UniversalEvent{}, fmt.Errorf("%w: no YAML 0.9 event matched", ErrIgnored)
+		return request.Event{}, fmt.Errorf("%w: no YAML 0.9 event matched", ErrIgnored)
 	}
 	if len(result.Events) > 1 {
-		return request.UniversalEvent{}, fmt.Errorf("ambiguous YAML 0.9 record matches events %q and %q", result.Events[0].ParserID, result.Events[1].ParserID)
+		return request.Event{}, fmt.Errorf("ambiguous YAML 0.9 record matches events %q and %q", result.Events[0].ParserID, result.Events[1].ParserID)
 	}
 	if len(result.Events) == 1 {
 		return result.Events[0], nil
 	}
 	if len(result.Errors) > 0 {
-		return request.UniversalEvent{}, result.Errors[0]
+		return request.Event{}, result.Errors[0]
 	}
-	return request.UniversalEvent{}, fmt.Errorf("YAML 0.9 record matched no valid event")
+	return request.Event{}, fmt.Errorf("YAML 0.9 record matched no valid event")
 }
 
-func parseYAML09MatchedEvent(sourceID string, match *compiledYAML09Event, line string, captureIndexes []int, context YAML09ParseContext) (request.UniversalEvent, error) {
+func parseYAML09MatchedEvent(sourceID string, match *compiledYAML09Event, line string, captureIndexes []int, context YAML09ParseContext) (request.Event, error) {
 	return parseYAML09MatchedEventAt(sourceID, match, line, captureIndexes, context, nil)
 }
 
-func parseYAML09MatchedEventAt(sourceID string, match *compiledYAML09Event, line string, captureIndexes []int, context YAML09ParseContext, timestampOverride *time.Time) (request.UniversalEvent, error) {
+func parseYAML09MatchedEventAt(sourceID string, match *compiledYAML09Event, line string, captureIndexes []int, context YAML09ParseContext, timestampOverride *time.Time) (request.Event, error) {
 	named := make(map[string]string)
 	for index, name := range match.pattern.SubexpNames() {
 		if index > 0 && name != "" && captureIndexes[index*2] >= 0 {
@@ -249,20 +249,20 @@ func parseYAML09MatchedEventAt(sourceID string, match *compiledYAML09Event, line
 		timestampText, ok := named["timestamp"]
 		if !ok {
 			// A named capture can be present with an empty value; timestamp cannot.
-			return request.UniversalEvent{}, fmt.Errorf("event %q captured no timestamp", match.id)
+			return request.Event{}, fmt.Errorf("event %q captured no timestamp", match.id)
 		}
 		var err error
 		timestamp, err = parseYAML09Timestamp(timestampText, match.definition.TimestampFormat, context)
 		if err != nil {
-			return request.UniversalEvent{}, fmt.Errorf("event %q timestamp: %w", match.id, err)
+			return request.Event{}, fmt.Errorf("event %q timestamp: %w", match.id, err)
 		}
 	}
-	event := request.UniversalEvent{Timestamp: timestamp, SourceID: sourceID, ParserID: match.id, Raw: line}
+	event := request.Event{Timestamp: timestamp, SourceID: sourceID, ParserID: match.id, Raw: line}
 	if match.definition.IP != "" {
 		if rawIP, exists := named[match.definition.IP]; exists {
 			address, parseErr := netip.ParseAddr(rawIP)
 			if parseErr != nil || address.Zone() != "" {
-				return request.UniversalEvent{}, fmt.Errorf("event %q IP capture %q is invalid", match.id, match.definition.IP)
+				return request.Event{}, fmt.Errorf("event %q IP capture %q is invalid", match.id, match.definition.IP)
 			}
 			event.IP = &address
 		}
@@ -274,7 +274,7 @@ func parseYAML09MatchedEventAt(sourceID string, match *compiledYAML09Event, line
 		}
 		value, parseErr := parseYAML09Field(raw, fieldType, context)
 		if parseErr != nil {
-			return request.UniversalEvent{}, fmt.Errorf("event %q field %q: %w", match.id, name, parseErr)
+			return request.Event{}, fmt.Errorf("event %q field %q: %w", match.id, name, parseErr)
 		}
 		if event.Fields == nil {
 			event.Fields = make(map[string]request.TypedField)
@@ -282,7 +282,7 @@ func parseYAML09MatchedEventAt(sourceID string, match *compiledYAML09Event, line
 		event.Fields[name] = request.TypedField{Type: fieldType, Value: value}
 	}
 	if err := event.Validate(); err != nil {
-		return request.UniversalEvent{}, err
+		return request.Event{}, err
 	}
 	return event, nil
 }

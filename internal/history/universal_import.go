@@ -82,7 +82,7 @@ func (items *universalMergeHeap) Pop() any {
 
 // ImportUniversal runs YAML 0.9 replay into a new isolated SQLite result.
 // It shares discovery, limits, and atomic publication rules with Import while
-// keeping UniversalEvent payloads in a JSON codec for the external sort.
+// keeping Event payloads in a JSON codec for the external sort.
 func ImportUniversal(ctx context.Context, options UniversalImportOptions) (ImportResult, error) {
 	base := options.ImportOptions
 	if err := validateUniversalImportOptions(base, options.YAMLConfig.System.Database); err != nil {
@@ -612,7 +612,7 @@ func finishUniversalImport(ctx context.Context, options ImportOptions, ruleEngin
 		maxPendingLines = 1024
 	}
 	processErr := mergeUniversalChunks(ctx, chunks, func(record universalSortRecord) error {
-		var event request.UniversalEvent
+		var event request.Event
 		if err := json.Unmarshal(record.EventJSON, &event); err != nil {
 			return fmt.Errorf("decode universal sorted event: %w", err)
 		}

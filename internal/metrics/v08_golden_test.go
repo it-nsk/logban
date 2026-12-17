@@ -88,7 +88,7 @@ func TestUniversalMetricsParityAndSecurityWithoutHTTPAggregates(t *testing.T) {
 	legacyCollector.Add("web", request.LegacyEvent{Timestamp: base, ResponseBytes: &bytes, ResponseTimeMillis: &responseTime}, true)
 
 	universalCollector := NewCollector()
-	httpEvent := request.UniversalEvent{
+	httpEvent := request.Event{
 		Timestamp: base, SourceID: "web", ParserID: "nginx_access",
 		Fields: map[string]request.TypedField{
 			"bytes":            {Type: request.FieldInt, Value: bytes},
@@ -113,7 +113,7 @@ func TestUniversalMetricsParityAndSecurityWithoutHTTPAggregates(t *testing.T) {
 	}
 
 	securityCollector := NewCollector()
-	securityEvent := request.UniversalEvent{
+	securityEvent := request.Event{
 		Timestamp: base.Add(time.Second), SourceID: "auth", ParserID: "ssh_failed",
 		Fields: map[string]request.TypedField{"reason": {Type: request.FieldString, Value: "Failed password"}},
 	}
@@ -140,7 +140,7 @@ func TestUniversalLineMetricsDeduplicatesFieldsAndSkipsConflicts(t *testing.T) {
 	base := time.Unix(1_700_000_014, 0).UTC()
 	firstBytes, secondBytes := int64(100), int64(200)
 	responseTime := int64(37)
-	events := []request.UniversalEvent{
+	events := []request.Event{
 		{Timestamp: base.Add(time.Second), SourceID: "web", ParserID: "zeta", Fields: map[string]request.TypedField{
 			"bytes": {Type: request.FieldInt, Value: secondBytes},
 		}},

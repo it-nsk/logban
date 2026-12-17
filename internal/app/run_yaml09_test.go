@@ -125,7 +125,7 @@ func TestRunYAML09JournaldOnceFailsClearlyWithoutOpeningJournal(t *testing.T) {
 	}
 }
 
-func TestRunYAML09PipeProcessesUniversalEventBeforeReturningEOF(t *testing.T) {
+func TestRunYAML09PipeProcessesEventBeforeReturningEOF(t *testing.T) {
 	if os.Getenv("LOGBAN_PIPE_APP_HELPER") == "1" {
 		fmt.Fprintln(os.Stdout, `203.0.113.7 - - [16/Dec/2026:10:00:00 +0000] "GET / HTTP/1.1" 200 12 "-" "pipe-fixture" "application"`)
 		os.Exit(0)
@@ -150,7 +150,7 @@ func TestRunYAML09PipeProcessesUniversalEventBeforeReturningEOF(t *testing.T) {
 		}
 	}
 	document = strings.Join(filtered, "\n")
-	document = strings.Replace(document, "    type: file\n    path: /var/log/nginx/site_logban.log", fmt.Sprintf("    type: pipe\n    command:\n      - %q\n      - %q\n      - %q", executable, "-test.run=^TestRunYAML09PipeProcessesUniversalEventBeforeReturningEOF$", "arg with spaces"), 1)
+	document = strings.Replace(document, "    type: file\n    path: /var/log/nginx/site_logban.log", fmt.Sprintf("    type: pipe\n    command:\n      - %q\n      - %q\n      - %q", executable, "-test.run=^TestRunYAML09PipeProcessesEventBeforeReturningEOF$", "arg with spaces"), 1)
 	document = strings.Replace(document, "    threshold: 8\n", "    threshold: 1\n", 1)
 	document = strings.Replace(document, "    action: challenge_1\n", "    action: observe\n", 1)
 	configPath := filepath.Join(directory, "config.yaml")

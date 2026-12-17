@@ -674,7 +674,7 @@ func (batch *HistoryBatch) RecordDetection(ctx context.Context, detection engine
 	return nil
 }
 
-func (batch *HistoryBatch) RecordUniversalDetection(ctx context.Context, detection engine.UniversalDetection, event request.UniversalEvent) error {
+func (batch *HistoryBatch) RecordUniversalDetection(ctx context.Context, detection engine.UniversalDetection, event request.Event) error {
 	if err := event.Validate(); err != nil {
 		return fmt.Errorf("validate universal history event: %w", err)
 	}

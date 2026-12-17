@@ -151,7 +151,7 @@ func TestYAML09FirewallPoliciesReachUniversalDetection(t *testing.T) {
 		t.Fatal(err)
 	}
 	ip := netip.MustParseAddr("203.0.113.8")
-	event := request.UniversalEvent{Timestamp: time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC), SourceID: "nginx_access_log1", ParserID: "nginx_access_1", IP: &ip, Fields: map[string]request.TypedField{
+	event := request.Event{Timestamp: time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC), SourceID: "nginx_access_log1", ParserID: "nginx_access_1", IP: &ip, Fields: map[string]request.TypedField{
 		"path": {Type: request.FieldString, Value: "/"},
 	}}
 	results, matched, err := instance.Process(event)
@@ -185,7 +185,7 @@ func TestYAML09FirewallPolicyDefaultsAndPermanentNftables(t *testing.T) {
 				t.Fatal(err)
 			}
 			ip := netip.MustParseAddr("203.0.113.8")
-			event := request.UniversalEvent{Timestamp: time.Now(), SourceID: "nginx_access_log1", ParserID: "nginx_access_1", IP: &ip, Fields: map[string]request.TypedField{"path": {Type: request.FieldString, Value: "/"}}}
+			event := request.Event{Timestamp: time.Now(), SourceID: "nginx_access_log1", ParserID: "nginx_access_1", IP: &ip, Fields: map[string]request.TypedField{"path": {Type: request.FieldString, Value: "/"}}}
 			results, _, err := instance.Process(event)
 			if err != nil || len(results) != 1 || results[0].Detection == nil {
 				t.Fatalf("universal detection result=%+v err=%v", results, err)
@@ -210,7 +210,7 @@ func TestYAML09VoidDedupeForReachesUniversalDetection(t *testing.T) {
 		t.Fatal(err)
 	}
 	ip := netip.MustParseAddr("203.0.113.8")
-	event := request.UniversalEvent{Timestamp: time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC), SourceID: "nginx_access_log1", ParserID: "nginx_access_1", IP: &ip, Fields: map[string]request.TypedField{
+	event := request.Event{Timestamp: time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC), SourceID: "nginx_access_log1", ParserID: "nginx_access_1", IP: &ip, Fields: map[string]request.TypedField{
 		"path": {Type: request.FieldString, Value: "/"},
 	}}
 	results, matched, err := instance.Process(event)
@@ -254,7 +254,7 @@ func TestYAML09BuildUniversalEngineCanEnableIdleWindowExpiry(t *testing.T) {
 	}
 	ip := netip.MustParseAddr("203.0.113.8")
 	base := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
-	event := request.UniversalEvent{Timestamp: base, SourceID: "nginx_access_log1", ParserID: "nginx_access_1", IP: &ip, Fields: map[string]request.TypedField{"path": {Type: request.FieldString, Value: "/"}}}
+	event := request.Event{Timestamp: base, SourceID: "nginx_access_log1", ParserID: "nginx_access_1", IP: &ip, Fields: map[string]request.TypedField{"path": {Type: request.FieldString, Value: "/"}}}
 	if _, _, err := instance.Process(event); err != nil {
 		t.Fatal(err)
 	}

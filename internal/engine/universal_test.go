@@ -311,8 +311,8 @@ func TestUniversalRuleRevisionsAreDeterministicAndCoverRuleBehavior(t *testing.T
 	}
 }
 
-func universalTestEvent(timestamp time.Time, source, parser, ip string, fields map[string]request.TypedField) request.UniversalEvent {
-	event := request.UniversalEvent{Timestamp: timestamp, SourceID: source, ParserID: parser, Fields: fields}
+func universalTestEvent(timestamp time.Time, source, parser, ip string, fields map[string]request.TypedField) request.Event {
+	event := request.Event{Timestamp: timestamp, SourceID: source, ParserID: parser, Fields: fields}
 	if ip != "" {
 		address := netip.MustParseAddr(ip)
 		event.IP = &address

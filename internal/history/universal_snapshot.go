@@ -203,7 +203,7 @@ func ReplayUniversalSnapshot(ctx context.Context, options UniversalSnapshotOptio
 		if err := historicalYield(ctx, processed); err != nil {
 			return err
 		}
-		var event request.UniversalEvent
+		var event request.Event
 		if err := json.Unmarshal(record.EventJSON, &event); err != nil {
 			return fmt.Errorf("decode sorted snapshot event: %w", err)
 		}

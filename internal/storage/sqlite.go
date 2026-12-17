@@ -777,7 +777,7 @@ func (store *Store) RecordDetectionID(ctx context.Context, detection engine.Dete
 
 // RecordUniversalDetectionID persists a source-independent detection. Legacy
 // HTTP columns stay empty; typed parsed fields are stored in fields_json.
-func (store *Store) RecordUniversalDetectionID(ctx context.Context, detection engine.UniversalDetection, event request.UniversalEvent) (int64, error) {
+func (store *Store) RecordUniversalDetectionID(ctx context.Context, detection engine.UniversalDetection, event request.Event) (int64, error) {
 	if err := event.Validate(); err != nil {
 		return 0, fmt.Errorf("validate universal detection event: %w", err)
 	}

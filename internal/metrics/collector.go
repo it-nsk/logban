@@ -47,15 +47,15 @@ func (collector *Collector) Add(sourceID string, event request.LegacyEvent, matc
 	collector.add(sourceID, event.Timestamp, event.ResponseBytes, event.ResponseTimeMillis, matched)
 }
 
-// AddUniversal records one parsed UniversalEvent. Every event contributes to
+// AddUniversal records one parsed Event. Every event contributes to
 // parsed-event totals across HTTP and security sources; only present integer `bytes` and `response_time_ms` fields
 // contribute HTTP aggregates. Response time is already integer milliseconds;
 // floating-point seconds are intentionally not inferred or converted here.
-func (collector *Collector) AddUniversal(event request.UniversalEvent, matched bool) error {
+func (collector *Collector) AddUniversal(event request.Event, matched bool) error {
 	if err := event.Validate(); err != nil {
 		return err
 	}
-	line, err := ResolveUniversalLineMetrics([]request.UniversalEvent{event})
+	line, err := ResolveUniversalLineMetrics([]request.Event{event})
 	if err != nil {
 		return err
 	}
@@ -76,7 +76,7 @@ type UniversalLineMetrics struct {
 // ResolveUniversalLineMetrics combines event-level fields into one source-line
 // contribution. Equal duplicate values count once; conflicting values are
 // omitted from that aggregate field.
-func ResolveUniversalLineMetrics(events []request.UniversalEvent) (UniversalLineMetrics, error) {
+func ResolveUniversalLineMetrics(events []request.Event) (UniversalLineMetrics, error) {
 	if len(events) == 0 {
 		return UniversalLineMetrics{}, fmt.Errorf("source line requires at least one valid event")
 	}
@@ -126,7 +126,7 @@ func ResolveUniversalLineMetrics(events []request.UniversalEvent) (UniversalLine
 }
 
 // AddUniversalLine records one request row regardless of parser fan-out.
-func (collector *Collector) AddUniversalLine(events []request.UniversalEvent, matched bool) error {
+func (collector *Collector) AddUniversalLine(events []request.Event, matched bool) error {
 	line, err := ResolveUniversalLineMetrics(events)
 	if err != nil {
 		return err

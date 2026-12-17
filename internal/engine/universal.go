@@ -26,8 +26,8 @@ type UniversalCondition struct {
 	Value    any
 }
 
-// UniversalRule is a source-independent rule for UniversalEvent records.
-// Event uses the source_id.event_id identity carried by UniversalEvent.
+// UniversalRule is a source-independent rule for Event records.
+// Event uses the source_id.event_id identity carried by Event.
 type UniversalRule struct {
 	ID                     string
 	Event                  string
@@ -121,7 +121,7 @@ type compiledUniversalRule struct {
 	expiry                 expiryHeap
 }
 
-// NewUniversalEngine compiles rules for UniversalEvent without changing the
+// NewUniversalEngine compiles rules for Event without changing the
 // legacy Engine API or its implicit HTTP method behavior.
 func NewUniversalEngine(rules []UniversalRule, options UniversalOptions) (*UniversalEngine, error) {
 	if len(rules) == 0 {
@@ -307,7 +307,7 @@ func validUniversalScalar(value any) bool {
 // Process evaluates one event. matched reports source/event and condition
 // matches, including whitelisted or no-IP records. Those records never enter
 // a group window and cannot produce a detection.
-func (engine *UniversalEngine) Process(event request.UniversalEvent) ([]UniversalEvaluation, bool, error) {
+func (engine *UniversalEngine) Process(event request.Event) ([]UniversalEvaluation, bool, error) {
 	if engine == nil {
 		return nil, false, fmt.Errorf("universal engine is nil")
 	}
@@ -389,7 +389,7 @@ func (engine *UniversalEngine) Process(event request.UniversalEvent) ([]Universa
 	return evaluations, matched, nil
 }
 
-func (rule *compiledUniversalRule) matches(event request.UniversalEvent) bool {
+func (rule *compiledUniversalRule) matches(event request.Event) bool {
 	for _, condition := range rule.conditions {
 		field, present := universalField(event, condition.field)
 		if !condition.matches(field, present) {
@@ -421,7 +421,7 @@ func (condition compiledUniversalCondition) matches(field request.TypedField, pr
 	return false
 }
 
-func universalField(event request.UniversalEvent, name string) (request.TypedField, bool) {
+func universalField(event request.Event, name string) (request.TypedField, bool) {
 	switch name {
 	case "timestamp":
 		return request.TypedField{Type: request.FieldDateTime, Value: event.Timestamp}, true

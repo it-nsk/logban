@@ -442,7 +442,7 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 			lineMatched := false
 			for _, universalEvent := range parsed.Events {
 				if opts.PrintEvents {
-					logUniversalEvent(logger, universalEvent)
+					logEvent(logger, universalEvent)
 				}
 				evaluations, matched, processErr := universalEngine.Process(universalEvent)
 				lineMatched = lineMatched || matched
@@ -676,7 +676,7 @@ func waitForYAML09Socket(ctx context.Context, path string) error {
 	}
 }
 
-func logUniversalEvent(logger *slog.Logger, event request.UniversalEvent) {
+func logEvent(logger *slog.Logger, event request.Event) {
 	logger.Info("YAML 0.9 event parsed", "timestamp", event.Timestamp, "source", event.SourceID, "parser", event.ParserID, "ip", event.IP, "fields", event.Fields, "raw", event.Raw)
 }
 

@@ -20,7 +20,7 @@ func TestFromLegacyPreservesIdentityRawAndHTTPAnalytics(t *testing.T) {
 		Protocol: "HTTP/2.0", Status: 202, UserAgent: "golden-client/2.0", ResponseOrigin: "application",
 		ResponseBytes: &bytes, ResponseTimeMillis: &responseTime,
 	}
-	event, err := FromLegacy("api", "nginx_custom", legacy)
+	event, err := FromLegacyEvent("api", "nginx_custom", legacy)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestFromLegacyPreservesIdentityRawAndHTTPAnalytics(t *testing.T) {
 
 func TestFromLegacyKeepsIPAndResponseMetricsOptional(t *testing.T) {
 	when := time.Date(2026, 12, 16, 10, 8, 0, 0, time.UTC)
-	event, err := FromLegacy("ssh", "syslog_sshd", LegacyEvent{
+	event, err := FromLegacyEvent("ssh", "syslog_sshd", LegacyEvent{
 		Timestamp: when, Method: "SSH", Path: "/ssh/failed", Status: 401,
 		RawLine: "Dec 16 10:08:00 host sshd: Failed password",
 	})
@@ -82,7 +82,7 @@ func TestFromLegacyKeepsIPAndResponseMetricsOptional(t *testing.T) {
 	if strings.Contains(string(encoded), `"ip"`) {
 		t.Fatalf("absent IP was emitted in JSON: %s", encoded)
 	}
-	var decoded UniversalEvent
+	var decoded Event
 	if err := json.Unmarshal(encoded, &decoded); err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestFromLegacyOmitsSyntheticHTTPFieldsForSecurityAndJournal(t *testing.T) {
 			legacy.RawLine = "raw " + tc.name + " message"
 			bytes, responseTime := int64(90), int64(17)
 			legacy.ResponseBytes, legacy.ResponseTimeMillis = &bytes, &responseTime
-			event, err := FromLegacy("security", "security-parser", legacy)
+			event, err := FromLegacyEvent("security", "security-parser", legacy)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -140,10 +140,10 @@ func TestFromLegacyOmitsSyntheticHTTPFieldsForSecurityAndJournal(t *testing.T) {
 	}
 }
 
-func TestUniversalEventJSONRoundTripPreservesAllTypedValuesAndPresence(t *testing.T) {
+func TestEventJSONRoundTripPreservesAllTypedValuesAndPresence(t *testing.T) {
 	ip := netip.MustParseAddr("2001:db8::80")
 	dateTime := time.Date(2026, 12, 16, 10, 9, 10, 987654321, time.FixedZone("golden/+0330", 3*60*60+30*60))
-	event := UniversalEvent{
+	event := Event{
 		Timestamp: time.Date(2026, 12, 16, 10, 9, 11, 123456789, time.UTC),
 		SourceID:  "journal",
 		ParserID:  "ssh-auth",
@@ -164,7 +164,7 @@ func TestUniversalEventJSONRoundTripPreservesAllTypedValuesAndPresence(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	var decoded UniversalEvent
+	var decoded Event
 	if err := json.Unmarshal(encoded, &decoded); err != nil {
 		t.Fatal(err)
 	}
@@ -201,9 +201,9 @@ func TestUniversalEventJSONRoundTripPreservesAllTypedValuesAndPresence(t *testin
 	}
 }
 
-func TestUniversalEventRejectsInvalidPresentIP(t *testing.T) {
+func TestEventRejectsInvalidPresentIP(t *testing.T) {
 	invalid := netip.Addr{}
-	event := minimalUniversalEvent()
+	event := minimalEvent()
 	event.IP = &invalid
 	if err := event.Validate(); err == nil {
 		t.Fatal("invalid present IP passed validation")
@@ -215,25 +215,25 @@ func TestUniversalEventRejectsInvalidPresentIP(t *testing.T) {
 		`{"timestamp":"2026-12-16T10:00:00Z","source":"web","parser":"nginx","ip":"not-an-ip"}`,
 		`{"timestamp":"2026-12-16T10:00:00Z","source":"web","parser":"nginx","ip":"fe80::1%eth0"}`,
 	} {
-		var decoded UniversalEvent
+		var decoded Event
 		if err := json.Unmarshal([]byte(document), &decoded); err == nil {
 			t.Errorf("invalid present IP was accepted: %s", document)
 		}
 	}
 }
 
-func TestUniversalEventRequiresTimestampAndIDs(t *testing.T) {
+func TestEventRequiresTimestampAndIDs(t *testing.T) {
 	cases := []struct {
 		name   string
-		mutate func(*UniversalEvent)
+		mutate func(*Event)
 	}{
-		{name: "timestamp", mutate: func(event *UniversalEvent) { event.Timestamp = time.Time{} }},
-		{name: "source ID", mutate: func(event *UniversalEvent) { event.SourceID = "" }},
-		{name: "parser ID", mutate: func(event *UniversalEvent) { event.ParserID = "" }},
+		{name: "timestamp", mutate: func(event *Event) { event.Timestamp = time.Time{} }},
+		{name: "source ID", mutate: func(event *Event) { event.SourceID = "" }},
+		{name: "parser ID", mutate: func(event *Event) { event.ParserID = "" }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			event := minimalUniversalEvent()
+			event := minimalEvent()
 			tc.mutate(&event)
 			if err := event.Validate(); err == nil {
 				t.Fatal("incomplete event passed validation")
@@ -263,8 +263,8 @@ func TestTypedFieldRejectsTypeMismatchNullAndUnknownKind(t *testing.T) {
 	}
 }
 
-func minimalUniversalEvent() UniversalEvent {
-	return UniversalEvent{
+func minimalEvent() Event {
+	return Event{
 		Timestamp: time.Date(2026, 12, 16, 10, 10, 0, 0, time.UTC),
 		SourceID:  "web",
 		ParserID:  "nginx_custom",

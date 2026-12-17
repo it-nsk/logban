@@ -95,7 +95,7 @@ func (policy *Policy) Evaluate(detection engine.Detection, now time.Time, active
 }
 
 // EvaluateIP applies block policy to an already typed address, as produced by
-// UniversalEvent. It shares the same eligibility and expiry behavior as the
+// Event. It shares the same eligibility and expiry behavior as the
 // legacy string-valued Detection API without projecting through HTTP fields.
 func (policy *Policy) EvaluateIP(ruleID string, address netip.Addr, now time.Time, active *ActiveBlock) (Decision, error) {
 	if policy == nil {

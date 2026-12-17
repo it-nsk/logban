@@ -151,12 +151,12 @@ func (field TypedField) validate() error {
 	return nil
 }
 
-// UniversalEvent is the 0.9 source-independent event representation.
+// Event is the 0.9 source-independent event representation.
 //
 // IP is nil when an event has no client address. Fields omits attributes that
 // were not present; a TypedField entry preserves an explicit empty or zero
 // value. Validate is also applied when encoding and decoding JSON.
-type UniversalEvent struct {
+type Event struct {
 	Timestamp time.Time             `json:"timestamp"`
 	SourceID  string                `json:"source"`
 	ParserID  string                `json:"parser"`
@@ -166,7 +166,7 @@ type UniversalEvent struct {
 }
 
 // Validate checks required event metadata, the optional IP, and all fields.
-func (event UniversalEvent) Validate() error {
+func (event Event) Validate() error {
 	if event.Timestamp.IsZero() {
 		return fmt.Errorf("event timestamp is required")
 	}
@@ -191,25 +191,25 @@ func (event UniversalEvent) Validate() error {
 }
 
 // MarshalJSON rejects incomplete events and invalid present values.
-func (event UniversalEvent) MarshalJSON() ([]byte, error) {
+func (event Event) MarshalJSON() ([]byte, error) {
 	if err := event.Validate(); err != nil {
 		return nil, err
 	}
-	type eventJSON UniversalEvent
+	type eventJSON Event
 	return json.Marshal(eventJSON(event))
 }
 
 // UnmarshalJSON decodes an event and validates required metadata and fields.
-func (event *UniversalEvent) UnmarshalJSON(data []byte) error {
+func (event *Event) UnmarshalJSON(data []byte) error {
 	if event == nil {
 		return fmt.Errorf("decode universal event into nil receiver")
 	}
-	type eventJSON UniversalEvent
+	type eventJSON Event
 	var decoded eventJSON
 	if err := json.Unmarshal(data, &decoded); err != nil {
 		return err
 	}
-	result := UniversalEvent(decoded)
+	result := Event(decoded)
 	if err := result.Validate(); err != nil {
 		return err
 	}
@@ -219,9 +219,9 @@ func (event *UniversalEvent) UnmarshalJSON(data []byte) error {
 
 // FromLegacy adapts a parsed 0.8 record to the source-independent 0.9 model.
 // An invalid zero-value legacy IP means that no address was supplied; a
-// present but invalid IP in a UniversalEvent is rejected by Validate.
-func FromLegacy(sourceID, parserID string, legacy LegacyEvent) (UniversalEvent, error) {
-	result := UniversalEvent{
+// present but invalid IP in a Event is rejected by Validate.
+func FromLegacyEvent(sourceID, parserID string, legacy LegacyEvent) (Event, error) {
+	result := Event{
 		Timestamp: legacy.Timestamp,
 		SourceID:  sourceID,
 		ParserID:  parserID,
@@ -249,7 +249,7 @@ func FromLegacy(sourceID, parserID string, legacy LegacyEvent) (UniversalEvent, 
 		}
 	}
 	if err := result.Validate(); err != nil {
-		return UniversalEvent{}, fmt.Errorf("adapt legacy event: %w", err)
+		return Event{}, fmt.Errorf("adapt legacy event: %w", err)
 	}
 	return result, nil
 }

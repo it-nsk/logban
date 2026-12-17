@@ -121,7 +121,7 @@ func TestRecordUniversalSecurityDetectionPersistsTypedFieldsWithoutHTTPValues(t 
 	defer store.Close()
 	when := time.Date(2026, 12, 16, 9, 10, 12, 0, time.FixedZone("+0700", 7*60*60))
 	address := netip.MustParseAddr("203.0.113.12")
-	event := request.UniversalEvent{
+	event := request.Event{
 		Timestamp: when, SourceID: "auth", ParserID: "ssh_failed", IP: &address,
 		Raw: "Dec 16 09:10:12 host sshd[808]: Failed password for demo from 203.0.113.12 port 50221 ssh2",
 		Fields: map[string]request.TypedField{
@@ -178,7 +178,7 @@ func TestUniversalHistoryBatchPublishAndRewriteKeepFieldsAndProvenance(t *testin
 	root := t.TempDir()
 	when := time.Date(2026, 12, 16, 9, 10, 12, 0, time.UTC)
 	address := netip.MustParseAddr("203.0.113.12")
-	event := request.UniversalEvent{
+	event := request.Event{
 		Timestamp: when, SourceID: "auth", ParserID: "ssh_failed", IP: &address,
 		Raw: "ssh raw fixture",
 		Fields: map[string]request.TypedField{
