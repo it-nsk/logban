@@ -28,8 +28,9 @@ type YAMLDocument struct {
 }
 
 type YAMLDocumentUpdate struct {
-	Revision string `json:"revision"`
-	Content  string `json:"content"`
+	Revision          string `json:"revision"`
+	Content           string `json:"content"`
+	ConfirmRealBlocks bool   `json:"confirm_real_blocks,omitempty"`
 }
 
 func (s *Service) ReadYAMLDocument() (YAMLDocument, error) {
@@ -63,13 +64,39 @@ func (s *Service) SaveYAMLDocument(update YAMLDocumentUpdate) (YAMLPreview, erro
 	if len(update.Content) == 0 || len(update.Content) > 1<<20 {
 		return YAMLPreview{}, fmt.Errorf("YAML configuration must be between 1 byte and 1 MiB")
 	}
-	if _, err := config.DecodeYAML09(bytes.NewBufferString(update.Content)); err != nil {
+	currentConfig, err := config.DecodeYAML09(bytes.NewReader(current))
+	if err != nil {
+		return YAMLPreview{}, fmt.Errorf("invalid current YAML 0.9 configuration: %w", err)
+	}
+	newConfig, err := config.DecodeYAML09(bytes.NewBufferString(update.Content))
+	if err != nil {
 		return YAMLPreview{}, fmt.Errorf("invalid YAML 0.9 configuration: %w", err)
+	}
+	if !update.ConfirmRealBlocks && needsFirewallConfirmation(currentConfig, newConfig) {
+		return YAMLPreview{}, ErrFirewallConfirmation
 	}
 	if err := s.writeYAML([]byte(update.Content), info, update.Revision); err != nil {
 		return YAMLPreview{}, err
 	}
 	return previewFromYAML([]byte(update.Content))
+}
+
+func needsFirewallConfirmation(current, next config.YAML09Config) bool {
+	for ruleID, rule := range next.Rules {
+		action := next.Actions[rule.Action]
+		if action.Type != "firewall" {
+			continue
+		}
+		previous, exists := current.Rules[ruleID]
+		if !exists {
+			return true
+		}
+		oldAction := current.Actions[previous.Action]
+		if oldAction.Type != "firewall" || oldAction.Backend != action.Backend {
+			return true
+		}
+	}
+	return false
 }
 
 type YAMLPreviewSource struct {

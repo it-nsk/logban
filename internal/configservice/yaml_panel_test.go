@@ -86,7 +86,7 @@ func TestSaveYAML09PanelAddsAndDeletesRulesThroughExistingForm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	updated, err := s.SaveYAML09(Update{
+	update := Update{
 		Revision:    before.Revision,
 		DeleteRules: []string{"second"},
 		AddRules: []Rule{{
@@ -94,7 +94,12 @@ func TestSaveYAML09PanelAddsAndDeletesRulesThroughExistingForm(t *testing.T) {
 			LogSource: "access", PathRegex: `^/api/`, Window: "30s", Threshold: 5,
 			GroupBy: "ip", RepeatBlockMultiplier: 1,
 		}},
-	})
+	}
+	if _, err := s.SaveYAML09(update); !errors.Is(err, ErrFirewallConfirmation) {
+		t.Fatalf("new firewall rule without confirmation = %v", err)
+	}
+	update.ConfirmRealBlocks = true
+	updated, err := s.SaveYAML09(update)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,9 +134,14 @@ func TestSaveYAML09PanelEditsActionAndLeaseFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	action, duration, multiplier, maximum := config.RuleActionIPTables, "2h", 3, "24h"
-	_, err = s.SaveYAML09(Update{Revision: before.Revision, Rules: map[string]RuleUpdate{
+	actionUpdate := Update{Revision: before.Revision, Rules: map[string]RuleUpdate{
 		"home": {Action: &action, BlockDuration: &duration, RepeatBlockMultiplier: &multiplier, RepeatBlockMaxDuration: &maximum},
-	}})
+	}}
+	if _, err = s.SaveYAML09(actionUpdate); !errors.Is(err, ErrFirewallConfirmation) {
+		t.Fatalf("firewall action change without confirmation = %v", err)
+	}
+	actionUpdate.ConfirmRealBlocks = true
+	_, err = s.SaveYAML09(actionUpdate)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,12 +301,20 @@ func TestYAMLDocumentReadSaveValidatesAndChecksRevision(t *testing.T) {
 	if _, err := s.SaveYAMLDocument(YAMLDocumentUpdate{Revision: doc.Revision, Content: updated}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale YAML revision error = %v", err)
 	}
+	backendChange := strings.Replace(updated, "backend: nftables", "backend: iptables", 1)
+	if _, err := s.SaveYAMLDocument(YAMLDocumentUpdate{Revision: preview.Revision, Content: backendChange}); !errors.Is(err, ErrFirewallConfirmation) {
+		t.Fatalf("firewall backend change without confirmation = %v", err)
+	}
+	confirmed, err := s.SaveYAMLDocument(YAMLDocumentUpdate{Revision: preview.Revision, Content: backendChange, ConfirmRealBlocks: true})
+	if err != nil {
+		t.Fatalf("confirmed firewall backend change: %v", err)
+	}
 	invalid := strings.Replace(updated, "threshold: 4", "threshold: 0", 1)
-	if _, err := s.SaveYAMLDocument(YAMLDocumentUpdate{Revision: preview.Revision, Content: invalid}); err == nil {
+	if _, err := s.SaveYAMLDocument(YAMLDocumentUpdate{Revision: confirmed.Revision, Content: invalid}); err == nil {
 		t.Fatal("invalid YAML document was saved")
 	}
 	after, err := os.ReadFile(path)
-	if err != nil || string(after) != updated {
+	if err != nil || string(after) != backendChange {
 		t.Fatalf("invalid document changed config: %v", err)
 	}
 }

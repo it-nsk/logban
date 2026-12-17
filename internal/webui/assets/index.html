@@ -605,6 +605,10 @@
             <label class="form-label" for="yaml-content">Источники, события, правила и действия</label>
             <textarea class="form-control font-monospace" id="yaml-content" rows="24" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
             <div class="form-text">Изменения проверяются по схеме YAML 0.9 перед сохранением. При конфликте версии загрузите конфигурацию заново.</div>
+            <div class="form-check mt-3">
+              <input class="form-check-input" type="checkbox" id="yaml-confirm-firewall">
+              <label class="form-check-label" for="yaml-confirm-firewall">Подтверждаю включение новых или изменённых правил firewall</label>
+            </div>
             <div id="yaml-error" class="alert alert-danger mt-3 mb-0" role="alert" hidden></div>
           </div>
           <div class="modal-footer">

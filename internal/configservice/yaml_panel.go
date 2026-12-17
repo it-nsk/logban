@@ -234,6 +234,9 @@ func patchYAML09Panel(data []byte, cfg config.YAML09Config, update Update) ([]by
 		if _, exists := cfg.Rules[added.ID]; exists || mappingValue(rulesNode, added.ID) != nil {
 			return nil, false, fmt.Errorf("rule %q already exists", added.ID)
 		}
+		if (added.Action == config.RuleActionNFTables || added.Action == config.RuleActionIPTables) && !update.ConfirmRealBlocks {
+			return nil, false, ErrFirewallConfirmation
+		}
 		encoded, err := panelRuleYAML(cfg, added)
 		if err != nil {
 			return nil, false, err
@@ -335,6 +338,9 @@ func patchYAML09Panel(data []byte, cfg config.YAML09Config, update Update) ([]by
 			changed = true
 		}
 		if patch.Action != nil && *patch.Action != panelAction(cfg.Actions[rule.Action]) {
+			if (*patch.Action == config.RuleActionNFTables || *patch.Action == config.RuleActionIPTables) && !update.ConfirmRealBlocks {
+				return nil, false, ErrFirewallConfirmation
+			}
 			actionID, created, err := ensurePanelAction(root, cfg, *patch.Action)
 			if err != nil {
 				return nil, false, err

@@ -25,6 +25,7 @@ import (
 )
 
 var ErrConflict = errors.New("config changed; reload it before saving")
+var ErrFirewallConfirmation = errors.New("adding a firewall rule or changing its backend requires explicit confirmation")
 
 type Service struct {
 	Path string

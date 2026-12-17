@@ -52,7 +52,8 @@ function initRules(samples, sourceList) {
     try {
       const preview = await requestAPI('config/yaml', 'PUT', {
         revision: yamlRevision,
-        content: document.getElementById('yaml-content').value
+        content: document.getElementById('yaml-content').value,
+        confirm_real_blocks: document.getElementById('yaml-confirm-firewall').checked
       });
       configState = await requestAPI('config');
       yamlRevision = preview.revision;
@@ -61,7 +62,8 @@ function initRules(samples, sourceList) {
       yamlModal.hide();
       document.getElementById('status').textContent = 'YAML 0.9 сохранён и проверен. Источники: ' + preview.sources.length + ', правила: ' + preview.rules.length + ', действия: ' + preview.actions.length + '.';
     } catch (error) {
-      feedback.textContent = error.status === 409 ? 'Конфигурация изменилась в другом окне. Закройте редактор и загрузите актуальный YAML.' : error.message;
+      feedback.textContent = error.status === 409 ? 'Конфигурация изменилась в другом окне. Закройте редактор и загрузите актуальный YAML.' :
+        error.message.includes('requires explicit confirmation') ? 'Для включения новых или изменённых правил firewall отметьте подтверждение выше и повторите сохранение.' : error.message;
       feedback.hidden = false;
     } finally {
       yamlSaving = false;
