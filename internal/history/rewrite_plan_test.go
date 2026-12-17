@@ -148,7 +148,7 @@ func TestProjectEventHistoricalLeasesUsesEventTimeAndSeparateScopes(t *testing.T
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 	old := now.Add(-2 * time.Hour)
 	ip := netip.MustParseAddr("192.0.2.10")
-	config09 := config.Config{SoftBlock: &config.YAMLSoftBlock{Sites: map[string]config.YAMLSite{
+	yamlConfig := config.Config{SoftBlock: &config.YAMLSoftBlock{Sites: map[string]config.YAMLSite{
 		"main": {LogSources: []string{"web"}},
 	}}}
 	detections := []engine.Detection{
@@ -162,7 +162,7 @@ func TestProjectEventHistoricalLeasesUsesEventTimeAndSeparateScopes(t *testing.T
 		{RuleID: "bad", ActionType: "firewall", GroupIP: netip.Addr{}, EventTimestamp: now.Add(-time.Minute), BlockDuration: time.Hour},
 		{RuleID: "zoned", ActionType: "firewall", GroupIP: netip.MustParseAddr("fe80::1%eth0"), EventTimestamp: now, BlockDuration: time.Hour},
 	}
-	projection, err := ProjectEventHistoricalLeases(detections, config09, now)
+	projection, err := ProjectEventHistoricalLeases(detections, yamlConfig, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +251,7 @@ func TestWriteEventRewritePlanArtifactNeverReplacesExistingPath(t *testing.T) {
 	if err := os.WriteFile(path, want, 0640); err != nil {
 		t.Fatal(err)
 	}
-	artifact := EventRewritePlanArtifact{Version: universalRewritePlanVersion, PlanID: "test-plan-id"}
+	artifact := EventRewritePlanArtifact{Version: eventRewritePlanVersion, PlanID: "test-plan-id"}
 	if err := WriteEventRewritePlanArtifact(path, artifact); err == nil {
 		t.Fatal("existing destination was replaced")
 	}

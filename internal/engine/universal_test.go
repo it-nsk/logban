@@ -35,7 +35,7 @@ func TestEngineUniqueByCountsDistinctTypedValues(t *testing.T) {
 	}
 	base := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
 	for i, port := range []int64{22, 22, 443} {
-		event := universalTestEvent(base.Add(time.Duration(i)*time.Second), "netfilter", "packet", "192.0.2.1", map[string]request.TypedField{
+		event := eventTestEvent(base.Add(time.Duration(i)*time.Second), "netfilter", "packet", "192.0.2.1", map[string]request.TypedField{
 			"destination_port": {Type: request.FieldInt, Value: port},
 		})
 		got, _, err := instance.Process(event)
@@ -67,7 +67,7 @@ func TestEngineConditionsUseTypedANDAndEventIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
-	first := universalTestEvent(base, "web", "access", "192.0.2.10", map[string]request.TypedField{
+	first := eventTestEvent(base, "web", "access", "192.0.2.10", map[string]request.TypedField{
 		"method":     {Type: request.FieldString, Value: "GET"},
 		"path":       {Type: request.FieldString, Value: "/"},
 		"status":     {Type: request.FieldInt, Value: int64(200)},
@@ -77,7 +77,7 @@ func TestEngineConditionsUseTypedANDAndEventIdentity(t *testing.T) {
 	if err != nil || !matched || len(results) != 1 || results[0].Count != 1 || results[0].Detection != nil {
 		t.Fatalf("first event result=%+v matched=%v err=%v", results, matched, err)
 	}
-	second := universalTestEvent(base.Add(time.Second), "web", "access", "192.0.2.10", map[string]request.TypedField{
+	second := eventTestEvent(base.Add(time.Second), "web", "access", "192.0.2.10", map[string]request.TypedField{
 		"method":     {Type: request.FieldString, Value: "GET"},
 		"path":       {Type: request.FieldString, Value: "/"},
 		"status":     {Type: request.FieldInt, Value: int64(201)},
@@ -97,7 +97,7 @@ func TestEngineConditionsUseTypedANDAndEventIdentity(t *testing.T) {
 	if results, matched, err := instance.Process(wrongSource); err != nil || matched || len(results) != 0 {
 		t.Fatalf("wrong source result=%+v matched=%v err=%v", results, matched, err)
 	}
-	missingExists := universalTestEvent(base.Add(3*time.Second), "web", "access", "192.0.2.10", map[string]request.TypedField{
+	missingExists := eventTestEvent(base.Add(3*time.Second), "web", "access", "192.0.2.10", map[string]request.TypedField{
 		"method": {Type: request.FieldString, Value: "GET"},
 		"path":   {Type: request.FieldString, Value: "/"},
 		"status": {Type: request.FieldInt, Value: int64(200)},
@@ -119,7 +119,7 @@ func TestEnginePreservesMissingEmptyZeroAndFalse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	event := universalTestEvent(time.Now(), "src", "event", "198.51.100.4", map[string]request.TypedField{
+	event := eventTestEvent(time.Now(), "src", "event", "198.51.100.4", map[string]request.TypedField{
 		"empty": {Type: request.FieldString, Value: ""},
 		"zero":  {Type: request.FieldInt, Value: int64(0)},
 		"false": {Type: request.FieldBool, Value: false},
@@ -139,19 +139,19 @@ func TestEngineWhitelistNoIPLateAndWindowBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
-	whitelisted := universalTestEvent(base, "src", "event", "192.0.2.2", map[string]request.TypedField{"kind": {Type: request.FieldString, Value: "security"}})
+	whitelisted := eventTestEvent(base, "src", "event", "192.0.2.2", map[string]request.TypedField{"kind": {Type: request.FieldString, Value: "security"}})
 	if results, matched, err := instance.Process(whitelisted); err != nil || !matched || len(results) != 0 || len(instance.rules[0].groups) != 0 {
 		t.Fatalf("whitelisted result=%+v matched=%v groups=%d err=%v", results, matched, len(instance.rules[0].groups), err)
 	}
-	withoutIP := universalTestEvent(base.Add(time.Second), "src", "event", "", map[string]request.TypedField{"kind": {Type: request.FieldString, Value: "security"}})
+	withoutIP := eventTestEvent(base.Add(time.Second), "src", "event", "", map[string]request.TypedField{"kind": {Type: request.FieldString, Value: "security"}})
 	if results, matched, err := instance.Process(withoutIP); err != nil || !matched || len(results) != 0 || len(instance.rules[0].groups) != 0 {
 		t.Fatalf("no-IP result=%+v matched=%v groups=%d err=%v", results, matched, len(instance.rules[0].groups), err)
 	}
-	first := universalTestEvent(base.Add(2*time.Second), "src", "event", "198.51.100.5", map[string]request.TypedField{"kind": {Type: request.FieldString, Value: "security"}})
+	first := eventTestEvent(base.Add(2*time.Second), "src", "event", "198.51.100.5", map[string]request.TypedField{"kind": {Type: request.FieldString, Value: "security"}})
 	if results, matched, err := instance.Process(first); err != nil || !matched || len(results) != 1 || results[0].Count != 1 {
 		t.Fatalf("first group result=%+v matched=%v err=%v", results, matched, err)
 	}
-	boundary := universalTestEvent(base.Add(7*time.Second), "src", "event", "198.51.100.5", map[string]request.TypedField{"kind": {Type: request.FieldString, Value: "security"}})
+	boundary := eventTestEvent(base.Add(7*time.Second), "src", "event", "198.51.100.5", map[string]request.TypedField{"kind": {Type: request.FieldString, Value: "security"}})
 	if results, matched, err := instance.Process(boundary); err != nil || !matched || len(results) != 1 || results[0].Count != 1 || results[0].Detection != nil {
 		t.Fatalf("window boundary result=%+v matched=%v err=%v", results, matched, err)
 	}
@@ -171,15 +171,15 @@ func TestEventWhitelistDoesNotAdvanceWatermarkAndLiveClockExpires(t *testing.T) 
 		t.Fatal(err)
 	}
 	base := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
-	regular := universalTestEvent(base.Add(10*time.Second), "src", "event", "198.51.100.8", map[string]request.TypedField{"kind": {Type: request.FieldString, Value: "x"}})
+	regular := eventTestEvent(base.Add(10*time.Second), "src", "event", "198.51.100.8", map[string]request.TypedField{"kind": {Type: request.FieldString, Value: "x"}})
 	if _, _, err := instance.Process(regular); err != nil {
 		t.Fatal(err)
 	}
-	whitelisted := universalTestEvent(base.Add(20*time.Second), "src", "event", "192.0.2.8", map[string]request.TypedField{"kind": {Type: request.FieldString, Value: "x"}})
+	whitelisted := eventTestEvent(base.Add(20*time.Second), "src", "event", "192.0.2.8", map[string]request.TypedField{"kind": {Type: request.FieldString, Value: "x"}})
 	if _, matched, err := instance.Process(whitelisted); err != nil || !matched {
 		t.Fatalf("whitelisted event matched=%v err=%v", matched, err)
 	}
-	older := universalTestEvent(base.Add(11*time.Second), "src", "event", "198.51.100.8", map[string]request.TypedField{"kind": {Type: request.FieldString, Value: "x"}})
+	older := eventTestEvent(base.Add(11*time.Second), "src", "event", "198.51.100.8", map[string]request.TypedField{"kind": {Type: request.FieldString, Value: "x"}})
 	if _, _, err := instance.Process(older); err != nil {
 		t.Fatalf("whitelisted event advanced watermark: %v", err)
 	}
@@ -202,7 +202,7 @@ func TestEngineSkipsChallengeServiceAndAcceptsSecurityFields(t *testing.T) {
 	}
 	base := time.Now()
 	for _, origin := range []string{"challenge", "service"} {
-		event := universalTestEvent(base, "auth", "ssh_failed", "203.0.113.8", map[string]request.TypedField{
+		event := eventTestEvent(base, "auth", "ssh_failed", "203.0.113.8", map[string]request.TypedField{
 			"reason":          {Type: request.FieldString, Value: "Failed password"},
 			"response_origin": {Type: request.FieldString, Value: origin},
 		})
@@ -210,7 +210,7 @@ func TestEngineSkipsChallengeServiceAndAcceptsSecurityFields(t *testing.T) {
 			t.Fatalf("origin %q result=%+v matched=%v err=%v", origin, results, matched, err)
 		}
 	}
-	security := universalTestEvent(base.Add(time.Second), "auth", "ssh_failed", "203.0.113.8", map[string]request.TypedField{
+	security := eventTestEvent(base.Add(time.Second), "auth", "ssh_failed", "203.0.113.8", map[string]request.TypedField{
 		"reason": {Type: request.FieldString, Value: "Failed password"},
 		"user":   {Type: request.FieldString, Value: "demo"},
 	})
@@ -219,7 +219,7 @@ func TestEngineSkipsChallengeServiceAndAcceptsSecurityFields(t *testing.T) {
 		t.Fatalf("security event result=%+v matched=%v err=%v", results, matched, err)
 	}
 	for index, origin := range []string{"application", "other"} {
-		normal := universalTestEvent(base.Add(time.Duration(index+2)*time.Second), "auth", "ssh_failed", "203.0.113.8", map[string]request.TypedField{
+		normal := eventTestEvent(base.Add(time.Duration(index+2)*time.Second), "auth", "ssh_failed", "203.0.113.8", map[string]request.TypedField{
 			"reason":          {Type: request.FieldString, Value: "Failed password"},
 			"response_origin": {Type: request.FieldString, Value: origin},
 		})
@@ -248,7 +248,7 @@ func TestEngineRejectsInvalidRulesAndEventTypes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	badEvent := universalTestEvent(time.Now(), "src", "event", "198.51.100.1", map[string]request.TypedField{
+	badEvent := eventTestEvent(time.Now(), "src", "event", "198.51.100.1", map[string]request.TypedField{
 		"kind": {Type: request.FieldString, Value: 123},
 	})
 	if _, _, err := instance.Process(badEvent); err == nil {
@@ -271,7 +271,7 @@ func TestEngineMatchesFloatIPAndDatetimeConditions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	event := universalTestEvent(time.Now(), "src", "event", "192.0.2.7", map[string]request.TypedField{
+	event := eventTestEvent(time.Now(), "src", "event", "192.0.2.7", map[string]request.TypedField{
 		"ratio":       {Type: request.FieldFloat, Value: 1.5},
 		"remote_ip":   {Type: request.FieldIP, Value: remoteIP},
 		"observed_at": {Type: request.FieldDateTime, Value: observed.In(time.UTC)},
@@ -311,7 +311,7 @@ func TestRuleRevisionsAreDeterministicAndCoverRuleBehavior(t *testing.T) {
 	}
 }
 
-func universalTestEvent(timestamp time.Time, source, parser, ip string, fields map[string]request.TypedField) request.Event {
+func eventTestEvent(timestamp time.Time, source, parser, ip string, fields map[string]request.TypedField) request.Event {
 	event := request.Event{Timestamp: timestamp, SourceID: source, ParserID: parser, Fields: fields}
 	if ip != "" {
 		address := netip.MustParseAddr(ip)

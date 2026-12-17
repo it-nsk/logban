@@ -182,7 +182,7 @@ func ReplayEventSnapshot(ctx context.Context, options EventSnapshotOptions) (res
 		return result, fmt.Errorf("create snapshot sort directory: %w", err)
 	}
 	defer os.RemoveAll(sortDir)
-	base := LegacyImportOptions{Location: options.Location, SyslogYear: options.SyslogYear, SortMemoryBytes: options.SortMemoryBytes, MaxSortBytes: options.MaxSortBytes}
+	base := ReplayOptions{Location: options.Location, SyslogYear: options.SyslogYear, SortMemoryBytes: options.SortMemoryBytes, MaxSortBytes: options.MaxSortBytes}
 	preview := PreviewOptions{MaxLineBytes: options.MaxLineBytes, MaxExpandedBytes: options.MaxExpandedBytes}
 	counts := ImportResult{Files: int64(len(files))}
 	chunks, manifests, err := buildEventSortChunks(ctx, files, nil, parsers, true, preview, base, sortDir, &counts)
@@ -198,7 +198,7 @@ func ReplayEventSnapshot(ctx context.Context, options EventSnapshotOptions) (res
 		})
 	}
 	var processed int64
-	processErr := mergeEventChunks(ctx, chunks, func(record universalSortRecord) error {
+	processErr := mergeEventChunks(ctx, chunks, func(record eventSortRecord) error {
 		processed++
 		if err := historicalYield(ctx, processed); err != nil {
 			return err

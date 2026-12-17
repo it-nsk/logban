@@ -293,9 +293,9 @@ func importTestOptions(directory, output string) LegacyImportOptions {
 				Window: 10 * time.Second, Threshold: 2, GroupBy: "ip",
 			}}},
 		},
-		SourceID: "web", Directory: directory, NameRegex: `^access\.log(?:\.[0-9]+)?$`, OutputPath: output,
-		Order: OrderNatural, MaxFiles: 10, MaxInputBytes: 1 << 20, MaxExpandedBytes: 1 << 20, MaxLineBytes: 64 << 10,
-		SortMemoryBytes: 200, MaxSortBytes: 1 << 20, TempDirectory: filepath.Dir(output), AllowMalformed: 0,
+		ReplayOptions: ReplayOptions{SourceID: "web", Directory: directory, NameRegex: `^access\.log(?:\.[0-9]+)?$`, OutputPath: output,
+			Order: OrderNatural, MaxFiles: 10, MaxInputBytes: 1 << 20, MaxExpandedBytes: 1 << 20, MaxLineBytes: 64 << 10,
+			SortMemoryBytes: 200, MaxSortBytes: 1 << 20, TempDirectory: filepath.Dir(output), AllowMalformed: 0},
 	}
 }
 

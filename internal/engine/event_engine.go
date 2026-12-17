@@ -16,7 +16,7 @@ import (
 	"github.com/it-nsk/logban/internal/request"
 )
 
-var universalIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+var eventIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 // Condition is one typed predicate. Multiple conditions on a rule
 // are combined with AND semantics.
@@ -135,14 +135,14 @@ func NewEngine(rules []Rule, options Options) (*Engine, error) {
 	seen := make(map[string]bool, len(rules))
 	for index, rule := range rules {
 		if !validEventID(rule.ID) {
-			return nil, fmt.Errorf("rule[%d].id must match %q", index, universalIDPattern.String())
+			return nil, fmt.Errorf("rule[%d].id must match %q", index, eventIDPattern.String())
 		}
 		if seen[rule.ID] {
 			return nil, fmt.Errorf("rule[%d]: duplicate id %q", index, rule.ID)
 		}
 		seen[rule.ID] = true
 		if !validEventID(rule.Action) {
-			return nil, fmt.Errorf("rule[%q].action must match %q", rule.ID, universalIDPattern.String())
+			return nil, fmt.Errorf("rule[%q].action must match %q", rule.ID, eventIDPattern.String())
 		}
 		repeatMultiplier := rule.RepeatBlockMultiplier
 		if repeatMultiplier == 0 {
@@ -224,7 +224,7 @@ func NewEngine(rules []Rule, options Options) (*Engine, error) {
 			conditions = append(conditions, compiled)
 		}
 		rule.RepeatBlockMultiplier = repeatMultiplier
-		revision, revisionErr := universalRuleRevision(rule, parts[0], parts[1])
+		revision, revisionErr := eventRuleRevision(rule, parts[0], parts[1])
 		if revisionErr != nil {
 			return nil, fmt.Errorf("rule[%q] revision: %w", rule.ID, revisionErr)
 		}
@@ -239,7 +239,7 @@ func NewEngine(rules []Rule, options Options) (*Engine, error) {
 	return result, nil
 }
 
-func validEventID(value string) bool { return universalIDPattern.MatchString(value) }
+func validEventID(value string) bool { return eventIDPattern.MatchString(value) }
 
 func compileCondition(condition Condition) (compiledCondition, error) {
 	if condition.Field == "" {
@@ -276,7 +276,7 @@ func compileCondition(condition Condition) (compiledCondition, error) {
 			if !validEventScalar(value) {
 				return compiledCondition{}, fmt.Errorf("in values must be supported scalars")
 			}
-			currentType := universalFieldType(value)
+			currentType := eventFieldType(value)
 			if valueType != "" && currentType != valueType {
 				return compiledCondition{}, fmt.Errorf("in values must use one field type")
 			}
@@ -354,7 +354,7 @@ func (engine *Engine) Process(event request.Event) ([]Evaluation, bool, error) {
 		}
 		window.prune(timestamp.Add(-rule.window))
 		if rule.uniqueBy != "" {
-			field, present := universalField(event, rule.uniqueBy)
+			field, present := eventField(event, rule.uniqueBy)
 			if !present {
 				continue
 			}
@@ -391,7 +391,7 @@ func (engine *Engine) Process(event request.Event) ([]Evaluation, bool, error) {
 
 func (rule *compiledRule) matches(event request.Event) bool {
 	for _, condition := range rule.conditions {
-		field, present := universalField(event, condition.field)
+		field, present := eventField(event, condition.field)
 		if !condition.matches(field, present) {
 			return false
 		}
@@ -407,13 +407,13 @@ func (condition compiledCondition) matches(field request.TypedField, present boo
 		value, ok := field.Value.(string)
 		return present && field.Type == request.FieldString && ok && condition.pattern.MatchString(value)
 	case "equals":
-		return present && field.Type == universalFieldType(condition.value) && universalValuesEqual(field.Value, condition.value)
+		return present && field.Type == eventFieldType(condition.value) && eventValuesEqual(field.Value, condition.value)
 	case "in":
 		if !present {
 			return false
 		}
 		for _, value := range condition.values {
-			if field.Type == universalFieldType(value) && universalValuesEqual(field.Value, value) {
+			if field.Type == eventFieldType(value) && eventValuesEqual(field.Value, value) {
 				return true
 			}
 		}
@@ -421,7 +421,7 @@ func (condition compiledCondition) matches(field request.TypedField, present boo
 	return false
 }
 
-func universalField(event request.Event, name string) (request.TypedField, bool) {
+func eventField(event request.Event, name string) (request.TypedField, bool) {
 	switch name {
 	case "timestamp":
 		return request.TypedField{Type: request.FieldDateTime, Value: event.Timestamp}, true
@@ -436,7 +436,7 @@ func universalField(event request.Event, name string) (request.TypedField, bool)
 	}
 }
 
-func universalFieldType(value any) request.FieldType {
+func eventFieldType(value any) request.FieldType {
 	switch value.(type) {
 	case string:
 		return request.FieldString
@@ -455,7 +455,7 @@ func universalFieldType(value any) request.FieldType {
 	}
 }
 
-func universalValuesEqual(left, right any) bool {
+func eventValuesEqual(left, right any) bool {
 	if leftTime, ok := left.(time.Time); ok {
 		rightTime, rightOK := right.(time.Time)
 		return rightOK && leftTime.Equal(rightTime)
@@ -499,7 +499,7 @@ func (engine *Engine) AdvanceWallClock(now time.Time) {
 	engine.cleanup(now)
 }
 
-func universalRuleRevision(rule Rule, sourceID, parserID string) (string, error) {
+func eventRuleRevision(rule Rule, sourceID, parserID string) (string, error) {
 	canonical := struct {
 		Version                  string      `json:"version"`
 		ID                       string      `json:"id"`

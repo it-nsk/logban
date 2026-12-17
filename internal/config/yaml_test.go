@@ -413,7 +413,7 @@ func TestConfigParserAndEngineIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	universalEngine, err := config.BuildEngine()
+	eventEngine, err := config.BuildEngine()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -442,15 +442,15 @@ func TestConfigParserAndEngineIntegration(t *testing.T) {
 		if parseErr != nil {
 			t.Fatal(parseErr)
 		}
-		results, matched, processErr := universalEngine.Process(event)
+		results, matched, processErr := eventEngine.Process(event)
 		if processErr != nil {
 			t.Fatal(processErr)
 		}
-		universalResult := outcome{matched: matched}
+		eventResult := outcome{matched: matched}
 		if len(results) > 0 {
-			universalResult.count = results[0].Count
-			universalResult.detected = results[0].Detection != nil
-			universalResult.universal = results[0].Detection
+			eventResult.count = results[0].Count
+			eventResult.detected = results[0].Detection != nil
+			eventResult.universal = results[0].Detection
 		}
 		legacyEvent, parseErr := legacyParser.Parse(line)
 		if parseErr != nil {
@@ -465,25 +465,25 @@ func TestConfigParserAndEngineIntegration(t *testing.T) {
 			legacyResult.count = legacyResults[0].Count
 			legacyResult.detected = legacyResults[0].Detection != nil
 		}
-		if universalResult.matched != legacyResult.matched || universalResult.count != legacyResult.count || universalResult.detected != legacyResult.detected {
-			t.Errorf("legacy/universal parity for %q: legacy=%+v universal=%+v", path, legacyResult, universalResult)
+		if eventResult.matched != legacyResult.matched || eventResult.count != legacyResult.count || eventResult.detected != legacyResult.detected {
+			t.Errorf("legacy/universal parity for %q: legacy=%+v universal=%+v", path, legacyResult, eventResult)
 		}
-		return universalResult, legacyResult
+		return eventResult, legacyResult
 	}
-	if universalResult, legacyResult := processLine(base, "/other"); universalResult.matched || universalResult.universal != nil || legacyResult.matched || legacyResult.detected {
-		t.Fatalf("non-matching path universal=%+v legacy=%+v", universalResult, legacyResult)
+	if eventResult, legacyResult := processLine(base, "/other"); eventResult.matched || eventResult.universal != nil || legacyResult.matched || legacyResult.detected {
+		t.Fatalf("non-matching path universal=%+v legacy=%+v", eventResult, legacyResult)
 	}
 	for index := 1; index <= 8; index++ {
-		universalResult, legacyResult := processLine(base.Add(time.Duration(index)*time.Second), "/")
-		if !universalResult.matched {
+		eventResult, legacyResult := processLine(base.Add(time.Duration(index)*time.Second), "/")
+		if !eventResult.matched {
 			t.Fatalf("matching record %d was not reported as matched", index)
 		}
-		if index < 8 && universalResult.universal != nil {
-			t.Fatalf("record %d detected before threshold: %+v", index, universalResult.universal)
+		if index < 8 && eventResult.universal != nil {
+			t.Fatalf("record %d detected before threshold: %+v", index, eventResult.universal)
 		}
 		if index == 8 {
-			if universalResult.universal == nil || universalResult.universal.Action != "challenge_1" || universalResult.universal.SourceID != "nginx_access_log1" || universalResult.universal.ParserID != "nginx_access_1" || universalResult.universal.Count != 8 {
-				t.Fatalf("threshold detection = %+v", universalResult.universal)
+			if eventResult.universal == nil || eventResult.universal.Action != "challenge_1" || eventResult.universal.SourceID != "nginx_access_log1" || eventResult.universal.ParserID != "nginx_access_1" || eventResult.universal.Count != 8 {
+				t.Fatalf("threshold detection = %+v", eventResult.universal)
 			}
 			if legacyResult.count != 8 || !legacyResult.detected {
 				t.Fatalf("legacy threshold result = %+v", legacyResult)

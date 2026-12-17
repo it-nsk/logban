@@ -33,10 +33,10 @@ func (s *Service) ReadYAML() (Document, error) {
 	if err != nil {
 		return Document{}, fmt.Errorf("invalid YAML 0.9 configuration: %w", err)
 	}
-	return yaml09Document(data, cfg)
+	return yamlDocument(data, cfg)
 }
 
-func yaml09Document(data []byte, cfg config.Config) (Document, error) {
+func yamlDocument(data []byte, cfg config.Config) (Document, error) {
 	doc := Document{
 		Revision: revision(data), IgnoreIPs: append([]string{}, cfg.System.Whitelist...),
 		Rules: []Rule{}, Sources: []Source{}, Actions: []config.CustomActionConfig{},
@@ -188,7 +188,7 @@ func (s *Service) SaveYAML(update Update) (Document, error) {
 		return Document{}, err
 	}
 	if !changed {
-		return yaml09Document(data, cfg)
+		return yamlDocument(data, cfg)
 	}
 	validated, err := config.Decode(bytes.NewReader(patched))
 	if err != nil {
@@ -197,7 +197,7 @@ func (s *Service) SaveYAML(update Update) (Document, error) {
 	if err := s.writeYAML(patched, info, update.Revision); err != nil {
 		return Document{}, err
 	}
-	return yaml09Document(patched, validated)
+	return yamlDocument(patched, validated)
 }
 
 func patchYAMLPanel(data []byte, cfg config.Config, update Update) ([]byte, bool, error) {

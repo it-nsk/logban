@@ -26,15 +26,14 @@ import (
 	"github.com/it-nsk/logban/internal/storage"
 )
 
-// ImportOptions configures an isolated history replay using the YAML
-// 0.9 event and rule model. The embedded options carry archive/resource bounds;
-// their legacy Config field is ignored.
+// ImportOptions configures an isolated history replay using the YAML event
+// and rule model.
 type ImportOptions struct {
-	LegacyImportOptions
+	ReplayOptions
 	YAMLConfig config.Config
 }
 
-type universalSortRecord struct {
+type eventSortRecord struct {
 	TimestampUnixNano int64
 	EventJSON         []byte
 	SourceID          string
@@ -46,34 +45,34 @@ type universalSortRecord struct {
 	LineMetricsJSON   []byte
 }
 
-type universalLineKey struct {
+type eventLineKey struct {
 	FileOrdinal int
 	LineNumber  int64
 }
 
-type universalLineState struct {
+type eventLineState struct {
 	Remaining int
 	Metrics   metrics.EventLineMetrics
 	Matched   bool
 	Eligible  bool
 }
 
-type universalChunkStream struct {
+type eventChunkStream struct {
 	file    *os.File
 	decoder *gob.Decoder
-	record  universalSortRecord
+	record  eventSortRecord
 }
-type universalMergeHeap []*universalChunkStream
+type eventMergeHeap []*eventChunkStream
 
-func (items universalMergeHeap) Len() int { return len(items) }
-func (items universalMergeHeap) Less(i, j int) bool {
-	return universalRecordLess(items[i].record, items[j].record)
+func (items eventMergeHeap) Len() int { return len(items) }
+func (items eventMergeHeap) Less(i, j int) bool {
+	return eventRecordLess(items[i].record, items[j].record)
 }
-func (items universalMergeHeap) Swap(i, j int) { items[i], items[j] = items[j], items[i] }
-func (items *universalMergeHeap) Push(value any) {
-	*items = append(*items, value.(*universalChunkStream))
+func (items eventMergeHeap) Swap(i, j int) { items[i], items[j] = items[j], items[i] }
+func (items *eventMergeHeap) Push(value any) {
+	*items = append(*items, value.(*eventChunkStream))
 }
-func (items *universalMergeHeap) Pop() any {
+func (items *eventMergeHeap) Pop() any {
 	old := *items
 	last := old[len(old)-1]
 	*items = old[:len(old)-1]
@@ -84,7 +83,7 @@ func (items *universalMergeHeap) Pop() any {
 // It shares discovery, limits, and atomic publication rules with Import while
 // keeping Event payloads in a JSON codec for the external sort.
 func Import(ctx context.Context, options ImportOptions) (ImportResult, error) {
-	base := options.LegacyImportOptions
+	base := options.ReplayOptions
 	if err := validateImportOptions(base, options.YAMLConfig.System.Database); err != nil {
 		return ImportResult{}, err
 	}
@@ -225,7 +224,7 @@ func Import(ctx context.Context, options ImportOptions) (ImportResult, error) {
 		ParentImportID: base.ParentImportID, Format: "yaml09", NameRegex: base.NameRegex,
 		AnalysisConfigID: analysisConfigID, GlobalIgnoreIPs: canonicalStrings(options.YAMLConfig.System.Whitelist),
 		Files: manifestFiles, WarmupComplete: result.WarmupComplete, EventConfig: configSnapshot,
-		Rules: universalManifestRules(options.YAMLConfig),
+		Rules: eventManifestRules(options.YAMLConfig),
 	}
 	if !result.From.IsZero() {
 		manifest.From = result.From.UTC().Format(time.RFC3339Nano)
@@ -250,7 +249,7 @@ func Import(ctx context.Context, options ImportOptions) (ImportResult, error) {
 	return finishEventImport(ctx, base, ruleEngine, result, chunks, manifestDocument, analysisConfigID)
 }
 
-func validateImportOptions(options LegacyImportOptions, configuredDatabase string) error {
+func validateImportOptions(options ReplayOptions, configuredDatabase string) error {
 	if options.SourceID == "" {
 		return fmt.Errorf("source ID must not be empty")
 	}
@@ -284,7 +283,7 @@ func maxRuleWindow(cfg config.Config) time.Duration {
 	return maximum
 }
 
-func universalManifestRules(cfg config.Config) []manifestRule {
+func eventManifestRules(cfg config.Config) []manifestRule {
 	ids := make([]string, 0, len(cfg.Rules))
 	for id := range cfg.Rules {
 		ids = append(ids, id)
@@ -293,18 +292,18 @@ func universalManifestRules(cfg config.Config) []manifestRule {
 	result := make([]manifestRule, 0, len(ids))
 	for _, id := range ids {
 		rule := cfg.Rules[id]
-		result = append(result, manifestRule{ID: id, Type: "universal", LogSource: rule.Event, PathRegex: universalRuleJSON(rule), WindowNS: int64(rule.Window), Threshold: rule.Threshold, GroupBy: strings.Join(rule.GroupBy, ",")})
+		result = append(result, manifestRule{ID: id, Type: "universal", LogSource: rule.Event, PathRegex: eventRuleJSON(rule), WindowNS: int64(rule.Window), Threshold: rule.Threshold, GroupBy: strings.Join(rule.GroupBy, ",")})
 	}
 	return result
 }
 
-func universalRuleJSON(rule config.YAMLRule) string {
+func eventRuleJSON(rule config.YAMLRule) string {
 	data, _ := json.Marshal(rule)
 	return string(data)
 }
 
-func buildEventSortChunks(ctx context.Context, files []candidate, logParser *parser.YAMLSourceParser, sourceParsers map[string]*parser.YAMLSourceParser, strictParsing bool, preview PreviewOptions, options LegacyImportOptions, directory string, result *ImportResult) ([]string, []manifestFile, error) {
-	var records []universalSortRecord
+func buildEventSortChunks(ctx context.Context, files []candidate, logParser *parser.YAMLSourceParser, sourceParsers map[string]*parser.YAMLSourceParser, strictParsing bool, preview PreviewOptions, options ReplayOptions, directory string, result *ImportResult) ([]string, []manifestFile, error) {
+	var records []eventSortRecord
 	var memoryBytes, diskBytes int64
 	var chunks []string
 	manifests := make([]manifestFile, 0, len(files))
@@ -313,7 +312,7 @@ func buildEventSortChunks(ctx context.Context, files []candidate, logParser *par
 		if len(records) == 0 {
 			return nil
 		}
-		sort.Slice(records, func(i, j int) bool { return universalRecordLess(records[i], records[j]) })
+		sort.Slice(records, func(i, j int) bool { return eventRecordLess(records[i], records[j]) })
 		path, size, err := writeEventChunk(directory, records)
 		if err != nil {
 			return err
@@ -431,7 +430,7 @@ func buildEventSortChunks(ctx context.Context, files []candidate, logParser *par
 					closeOpened()
 					return nil, nil, fmt.Errorf("encode universal sort event at %s:%d: %w", file.path, lineNumber, encodeErr)
 				}
-				record := universalSortRecord{
+				record := eventSortRecord{
 					TimestampUnixNano: event.Timestamp.UnixNano(), EventJSON: encoded,
 					SourceID:    event.SourceID,
 					FileOrdinal: fileOrdinal, LineNumber: lineNumber, ParserID: event.ParserID,
@@ -493,7 +492,7 @@ func buildEventSortChunks(ctx context.Context, files []candidate, logParser *par
 	return chunks, manifests, nil
 }
 
-func universalRecordLess(a, b universalSortRecord) bool {
+func eventRecordLess(a, b eventSortRecord) bool {
 	if a.TimestampUnixNano != b.TimestampUnixNano {
 		return a.TimestampUnixNano < b.TimestampUnixNano
 	}
@@ -509,7 +508,7 @@ func universalRecordLess(a, b universalSortRecord) bool {
 	return a.ParserID < b.ParserID
 }
 
-func writeEventChunk(directory string, records []universalSortRecord) (string, int64, error) {
+func writeEventChunk(directory string, records []eventSortRecord) (string, int64, error) {
 	file, err := os.CreateTemp(directory, "chunk-universal-*.gob")
 	if err != nil {
 		return "", 0, err
@@ -542,9 +541,9 @@ func writeEventChunk(directory string, records []universalSortRecord) (string, i
 	return path, info.Size(), nil
 }
 
-func mergeEventChunks(ctx context.Context, paths []string, consume func(universalSortRecord) error) error {
-	streams := make([]*universalChunkStream, 0, len(paths))
-	queue := universalMergeHeap{}
+func mergeEventChunks(ctx context.Context, paths []string, consume func(eventSortRecord) error) error {
+	streams := make([]*eventChunkStream, 0, len(paths))
+	queue := eventMergeHeap{}
 	defer func() {
 		for _, stream := range streams {
 			_ = stream.file.Close()
@@ -555,7 +554,7 @@ func mergeEventChunks(ctx context.Context, paths []string, consume func(universa
 		if err != nil {
 			return fmt.Errorf("open universal sort chunk: %w", err)
 		}
-		stream := &universalChunkStream{file: file, decoder: gob.NewDecoder(bufio.NewReaderSize(file, 256*1024))}
+		stream := &eventChunkStream{file: file, decoder: gob.NewDecoder(bufio.NewReaderSize(file, 256*1024))}
 		streams = append(streams, stream)
 		if err := stream.decoder.Decode(&stream.record); err != nil {
 			if errors.Is(err, io.EOF) {
@@ -569,7 +568,7 @@ func mergeEventChunks(ctx context.Context, paths []string, consume func(universa
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		stream := heap.Pop(&queue).(*universalChunkStream)
+		stream := heap.Pop(&queue).(*eventChunkStream)
 		if err := consume(stream.record); err != nil {
 			return err
 		}
@@ -584,7 +583,7 @@ func mergeEventChunks(ctx context.Context, paths []string, consume func(universa
 	return nil
 }
 
-func finishEventImport(ctx context.Context, options LegacyImportOptions, ruleEngine *engine.Engine, result ImportResult, chunks []string, manifestDocument []byte, analysisConfigID string) (ImportResult, error) {
+func finishEventImport(ctx context.Context, options ReplayOptions, ruleEngine *engine.Engine, result ImportResult, chunks []string, manifestDocument []byte, analysisConfigID string) (ImportResult, error) {
 	stagingPath, err := newStagingPath(options.OutputPath)
 	if err != nil {
 		return ImportResult{}, err
@@ -606,17 +605,17 @@ func finishEventImport(ctx context.Context, options LegacyImportOptions, ruleEng
 	}
 	collector := metrics.NewCollector()
 	var processed int64
-	lineStates := make(map[universalLineKey]*universalLineState)
+	lineStates := make(map[eventLineKey]*eventLineState)
 	maxPendingLines := int(options.SortMemoryBytes / 256)
 	if maxPendingLines < 1024 {
 		maxPendingLines = 1024
 	}
-	processErr := mergeEventChunks(ctx, chunks, func(record universalSortRecord) error {
+	processErr := mergeEventChunks(ctx, chunks, func(record eventSortRecord) error {
 		var event request.Event
 		if err := json.Unmarshal(record.EventJSON, &event); err != nil {
 			return fmt.Errorf("decode universal sorted event: %w", err)
 		}
-		key := universalLineKey{FileOrdinal: record.FileOrdinal, LineNumber: record.LineNumber}
+		key := eventLineKey{FileOrdinal: record.FileOrdinal, LineNumber: record.LineNumber}
 		state, exists := lineStates[key]
 		if !exists {
 			if record.LineEventIndex != 0 {
@@ -629,7 +628,7 @@ func finishEventImport(ctx context.Context, options LegacyImportOptions, ruleEng
 			if err := json.Unmarshal(record.LineMetricsJSON, &lineMetrics); err != nil {
 				return fmt.Errorf("decode universal source-line metrics: %w", err)
 			}
-			state = &universalLineState{Remaining: record.LineEventCount, Metrics: lineMetrics}
+			state = &eventLineState{Remaining: record.LineEventCount, Metrics: lineMetrics}
 			lineStates[key] = state
 		}
 		finishLine := func() error {

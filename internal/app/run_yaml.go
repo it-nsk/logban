@@ -35,13 +35,13 @@ import (
 	"github.com/it-nsk/logban/internal/webcontrol"
 )
 
-type universalBackendFactory struct {
+type eventBackendFactory struct {
 	nftables func([]uint16) action.Action
 	iptables func([]uint16) action.Action
 }
 
-func defaultEventBackendFactory() universalBackendFactory {
-	return universalBackendFactory{
+func defaultEventBackendFactory() eventBackendFactory {
+	return eventBackendFactory{
 		nftables: func(ports []uint16) action.Action {
 			return &action.NFTables{BlockTCPPorts: append([]uint16(nil), ports...)}
 		},
@@ -55,7 +55,7 @@ func runYAML(ctx context.Context, opts RunOptions, logger *slog.Logger, data []b
 	return runYAMLWithBackendFactory(ctx, opts, logger, data, defaultEventBackendFactory())
 }
 
-func runYAMLWithBackendFactory(ctx context.Context, opts RunOptions, logger *slog.Logger, data []byte, factory universalBackendFactory) (runErr error) {
+func runYAMLWithBackendFactory(ctx context.Context, opts RunOptions, logger *slog.Logger, data []byte, factory eventBackendFactory) (runErr error) {
 	ctx, cancelCause := context.WithCancelCause(ctx)
 	defer cancelCause(nil)
 	defer func() {
@@ -66,18 +66,18 @@ func runYAMLWithBackendFactory(ctx context.Context, opts RunOptions, logger *slo
 	if opts.LogFile != "" {
 		return fmt.Errorf("--log-file cannot be used with YAML 0.9; configure sources.<id>.path or paths")
 	}
-	config09, err := config.Decode(strings.NewReader(string(data)))
+	yamlConfig, err := config.Decode(strings.NewReader(string(data)))
 	if err != nil {
 		return fmt.Errorf("load YAML 0.9 config: %w", err)
 	}
 	if !factoryValid(factory) {
 		return fmt.Errorf("YAML 0.9 firewall backend factory is incomplete")
 	}
-	if config09HasFirewall(config09) && opts.ControlSocketPath == "" {
+	if config09HasFirewall(yamlConfig) && opts.ControlSocketPath == "" {
 		return fmt.Errorf("YAML 0.9 firewall actions require --control-socket")
 	}
-	definitions := make(map[string]*parser.YAMLSourceParser, len(config09.Sources))
-	for sourceID, source := range config09.Sources {
+	definitions := make(map[string]*parser.YAMLSourceParser, len(yamlConfig.Sources))
+	for sourceID, source := range yamlConfig.Sources {
 		var compiled *parser.YAMLSourceParser
 		if source.Type == "file" || source.Type == "pipe" {
 			compiled, err = source.CompileParser(sourceID)
@@ -91,22 +91,22 @@ func runYAMLWithBackendFactory(ctx context.Context, opts RunOptions, logger *slo
 		}
 		definitions[sourceID] = compiled
 	}
-	universalEngine, err := config09.BuildEngineWithOptions(engine.Options{LiveClock: !opts.FromStart})
+	eventEngine, err := yamlConfig.BuildEngineWithOptions(engine.Options{LiveClock: !opts.FromStart})
 	if err != nil {
 		return fmt.Errorf("initialize YAML 0.9 engine: %w", err)
 	}
-	canonicalConfig, err := json.Marshal(config09)
+	canonicalConfig, err := json.Marshal(yamlConfig)
 	if err != nil {
 		return fmt.Errorf("encode YAML 0.9 analysis config: %w", err)
 	}
 	configDigest := sha256.Sum256(canonicalConfig)
 	analysisConfigID := hex.EncodeToString(configDigest[:])
 
-	policy, err := blockpolicy.New(config09.System.BlockDuration)
+	policy, err := blockpolicy.New(yamlConfig.System.BlockDuration)
 	if err != nil {
 		return fmt.Errorf("initialize YAML 0.9 block policy: %w", err)
 	}
-	runtimeLock, err := storage.AcquireDatabaseRuntimeLock(config09.System.Database)
+	runtimeLock, err := storage.AcquireDatabaseRuntimeLock(yamlConfig.System.Database)
 	if err != nil {
 		return fmt.Errorf("lock database runtime: %w", err)
 	}
@@ -115,7 +115,7 @@ func runYAMLWithBackendFactory(ctx context.Context, opts RunOptions, logger *slo
 			logger.Error("release database runtime lock", "error", err)
 		}
 	}()
-	database, err := storage.Open(config09.System.Database)
+	database, err := storage.Open(yamlConfig.System.Database)
 	if err != nil {
 		return fmt.Errorf("initialize SQLite storage: %w", err)
 	}
@@ -125,8 +125,8 @@ func runYAMLWithBackendFactory(ctx context.Context, opts RunOptions, logger *slo
 		}
 	}()
 
-	blockAction, allFirewallActions := buildEventFirewallAction(config09, factory)
-	blockManager, err := blockmanager.New(policy, config09.System.BlockDuration, blockAction, database)
+	blockAction, allFirewallActions := buildEventFirewallAction(yamlConfig, factory)
+	blockManager, err := blockmanager.New(policy, yamlConfig.System.BlockDuration, blockAction, database)
 	if err != nil {
 		return err
 	}
@@ -134,8 +134,8 @@ func runYAMLWithBackendFactory(ctx context.Context, opts RunOptions, logger *slo
 	permanentRules := map[string]bool{}
 	repeatRules := map[string]blockmanager.RepeatRule{}
 	ruleActionIDs := map[string]string{}
-	for ruleID, rule := range config09.Rules {
-		actionDefinition := config09.Actions[rule.Action]
+	for ruleID, rule := range yamlConfig.Rules {
+		actionDefinition := yamlConfig.Actions[rule.Action]
 		ruleActionIDs[ruleID] = rule.Action
 		if actionDefinition.Type == "firewall" {
 			if rule.BlockDuration > 0 {
@@ -152,7 +152,7 @@ func runYAMLWithBackendFactory(ctx context.Context, opts RunOptions, logger *slo
 	blockManager.SetRuleDurations(ruleDurations, permanentRules)
 	blockManager.SetRepeatRules(repeatRules)
 	blockManager.SetRuleActions(ruleActionIDs)
-	whitelist := universalWhitelist(config09.System.Whitelist)
+	whitelist := eventWhitelist(yamlConfig.System.Whitelist)
 	blockManager.SetWhitelist(whitelist)
 	if len(allFirewallActions) > 0 {
 		if _, err := blockManager.Reconcile(ctx, time.Now()); err != nil {
@@ -172,10 +172,10 @@ func runYAMLWithBackendFactory(ctx context.Context, opts RunOptions, logger *slo
 	if err := softManager.SetConfigRevision(analysisConfigID); err != nil {
 		return err
 	}
-	if err := softManager.RestoreChallenges(ctx, config09, time.Now(), whitelist); err != nil {
+	if err := softManager.RestoreChallenges(ctx, yamlConfig, time.Now(), whitelist); err != nil {
 		return fmt.Errorf("restore YAML 0.9 challenge decisions: %w", err)
 	}
-	softFeedEnabled := config09HasChallenge(config09)
+	softFeedEnabled := config09HasChallenge(yamlConfig)
 	softFeedPath := opts.SoftFeedSocketPath
 	softFeedGroupID := -1
 	var softFeedEpoch string
@@ -219,7 +219,7 @@ func runYAMLWithBackendFactory(ctx context.Context, opts RunOptions, logger *slo
 	}
 	if opts.WebSocketPath != "" {
 		digest := sha256.Sum256(data)
-		webReader, err := storage.OpenReader(config09.System.Database)
+		webReader, err := storage.OpenReader(yamlConfig.System.Database)
 		if err != nil {
 			return fmt.Errorf("open YAML web statistics reader: %w", err)
 		}
@@ -237,7 +237,7 @@ func runYAMLWithBackendFactory(ctx context.Context, opts RunOptions, logger *slo
 			service.Unblock = blockManager.Unblock
 			service.ManualBlock = blockManager.ManualBlock
 			service.OnConfigSaved = func(ctx context.Context, document configservice.Document) error {
-				blockManager.SetWhitelist(universalWhitelist(document.IgnoreIPs))
+				blockManager.SetWhitelist(eventWhitelist(document.IgnoreIPs))
 				return blockManager.RemoveConfiguredWhitelist(ctx, nil)
 			}
 		}
@@ -311,15 +311,15 @@ func runYAMLWithBackendFactory(ctx context.Context, opts RunOptions, logger *slo
 	followers := make([]interface {
 		Run(context.Context, chan<- reader.Line) error
 		Close()
-	}, 0, len(config09.Sources))
+	}, 0, len(yamlConfig.Sources))
 	sourcePaths := map[string]string{}
-	sourceIDs := make([]string, 0, len(config09.Sources))
-	for sourceID := range config09.Sources {
+	sourceIDs := make([]string, 0, len(yamlConfig.Sources))
+	for sourceID := range yamlConfig.Sources {
 		sourceIDs = append(sourceIDs, sourceID)
 	}
 	sort.Strings(sourceIDs)
 	for _, sourceID := range sourceIDs {
-		source := config09.Sources[sourceID]
+		source := yamlConfig.Sources[sourceID]
 		startPosition := reader.StartPosition(source.StartPosition)
 		if opts.FromStart {
 			startPosition = reader.StartAtBeginning
@@ -333,7 +333,7 @@ func runYAMLWithBackendFactory(ctx context.Context, opts RunOptions, logger *slo
 			follower, err = reader.Open(reader.Options{Source: sourceID, Path: source.Path, StartPosition: startPosition, Once: opts.Once}, logger)
 		} else if source.Type == "journald" {
 			sourcePaths[sourceID] = "journald"
-			cursorPath := config09.System.Database + ".journal-" + sourceID + ".cursor"
+			cursorPath := yamlConfig.System.Database + ".journal-" + sourceID + ".cursor"
 			follower = reader.NewJournalEvent(sourceID, cursorPath, logger, opts.Once)
 		} else {
 			sourcePaths[sourceID] = "pipe"
@@ -384,7 +384,7 @@ func runYAMLWithBackendFactory(ctx context.Context, opts RunOptions, logger *slo
 		expiryTicker = time.NewTicker(time.Second)
 		expiryTick = expiryTicker.C
 		defer expiryTicker.Stop()
-		universalEngine.AdvanceWallClock(time.Now())
+		eventEngine.AdvanceWallClock(time.Now())
 	}
 	defer func() {
 		if err := metricCollector.Flush(context.Background(), database); err != nil {
@@ -395,7 +395,7 @@ func runYAMLWithBackendFactory(ctx context.Context, opts RunOptions, logger *slo
 			}
 		}
 	}()
-	logger.Info("YAML 0.9 service started", "database_file", config09.System.Database, "sources", sourcePaths, "rules", len(config09.Rules), "analysis_config_id", analysisConfigID)
+	logger.Info("YAML 0.9 service started", "database_file", yamlConfig.System.Database, "sources", sourcePaths, "rules", len(yamlConfig.Rules), "analysis_config_id", analysisConfigID)
 	var processingError error
 	var sourceError error
 	for readerRemaining > 0 || len(lines) > 0 {
@@ -440,18 +440,18 @@ func runYAMLWithBackendFactory(ctx context.Context, opts RunOptions, logger *slo
 			})
 			statistics.parsedRequests += uint64(len(parsed.Events))
 			lineMatched := false
-			for _, universalEvent := range parsed.Events {
+			for _, eventEvent := range parsed.Events {
 				if opts.PrintEvents {
-					logEvent(logger, universalEvent)
+					logEvent(logger, eventEvent)
 				}
-				evaluations, matched, processErr := universalEngine.Process(universalEvent)
+				evaluations, matched, processErr := eventEngine.Process(eventEvent)
 				lineMatched = lineMatched || matched
 				if matched {
 					statistics.matchingRequests++
 				}
 				if processErr != nil {
 					statistics.lateEvents++
-					logger.Warn("YAML 0.9 late event excluded from rule windows", "source", line.Source, "timestamp", universalEvent.Timestamp, "error", processErr)
+					logger.Warn("YAML 0.9 late event excluded from rule windows", "source", line.Source, "timestamp", eventEvent.Timestamp, "error", processErr)
 					continue
 				}
 				statistics.engineProcessedRequests++
@@ -468,7 +468,7 @@ func runYAMLWithBackendFactory(ctx context.Context, opts RunOptions, logger *slo
 					if detection == nil {
 						continue
 					}
-					detectionID, err := database.RecordDetectionID(ctx, *detection, universalEvent)
+					detectionID, err := database.RecordDetectionID(ctx, *detection, eventEvent)
 					if err != nil {
 						processingError = fmt.Errorf("persist YAML 0.9 detection: %w", err)
 						break
@@ -524,7 +524,7 @@ func runYAMLWithBackendFactory(ctx context.Context, opts RunOptions, logger *slo
 				cancelReader()
 			}
 		case now := <-expiryTick:
-			universalEngine.AdvanceWallClock(now)
+			eventEngine.AdvanceWallClock(now)
 		case <-metricsTicker.C:
 			if err := metricCollector.Flush(context.Background(), database); err != nil {
 				processingError = fmt.Errorf("persist YAML 0.9 traffic statistics: %w", err)
@@ -566,7 +566,7 @@ func acknowledgeJournalLine(ctx context.Context, line reader.Line) {
 	}
 }
 
-func factoryValid(factory universalBackendFactory) bool {
+func factoryValid(factory eventBackendFactory) bool {
 	return factory.nftables != nil && factory.iptables != nil
 }
 
@@ -588,7 +588,7 @@ func config09HasChallenge(cfg config.Config) bool {
 	return false
 }
 
-func buildEventFirewallAction(cfg config.Config, factory universalBackendFactory) (action.Action, []action.Action) {
+func buildEventFirewallAction(cfg config.Config, factory eventBackendFactory) (action.Action, []action.Action) {
 	byRule := make(map[string]action.Action)
 	byBackend := map[string]action.Action{}
 	backendByRule := make(map[string]string)
@@ -633,7 +633,7 @@ func buildEventFirewallAction(cfg config.Config, factory universalBackendFactory
 	return action.Router{ByRule: byRule, All: all, ByBackend: byBackend, BackendByRule: backendByRule}, all
 }
 
-func universalWhitelist(values []string) func(netip.Addr, string) bool {
+func eventWhitelist(values []string) func(netip.Addr, string) bool {
 	return func(ip netip.Addr, _ string) bool { return isEventWhitelisted(values, ip) }
 }
 

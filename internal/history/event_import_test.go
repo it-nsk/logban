@@ -14,7 +14,7 @@ import (
 	"github.com/it-nsk/logban/internal/request"
 )
 
-func universalTestConfig(t *testing.T, fields map[string]request.FieldType, withIP bool, conditionField, conditionValue, actionType string) config.Config {
+func eventTestConfig(t *testing.T, fields map[string]request.FieldType, withIP bool, conditionField, conditionValue, actionType string) config.Config {
 	t.Helper()
 	ipCapture := ""
 	pattern := `^(?P<timestamp>\S+) `
@@ -47,8 +47,8 @@ func universalTestConfig(t *testing.T, fields map[string]request.FieldType, with
 	}
 }
 
-func universalTestOptions(directory, output string, cfg config.Config) ImportOptions {
-	return ImportOptions{YAMLConfig: cfg, LegacyImportOptions: LegacyImportOptions{
+func eventTestOptions(directory, output string, cfg config.Config) ImportOptions {
+	return ImportOptions{YAMLConfig: cfg, ReplayOptions: ReplayOptions{
 		SourceID: "auth", Directory: directory, NameRegex: `^access\.log(?:\.[0-9]+)?$`, OutputPath: output,
 		Order: OrderNatural, Location: time.UTC, MaxFiles: 10, MaxInputBytes: 1 << 20,
 		MaxExpandedBytes: 1 << 20, MaxLineBytes: 64 << 10, SortMemoryBytes: 1,
@@ -68,8 +68,8 @@ func TestImportEventForcedSpillSortsAndPersistsHTTPDetection(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(logs, "access.log"), []byte("2024-01-01T00:00:03Z 192.0.2.7 /other 30 8\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := universalTestConfig(t, map[string]request.FieldType{"path": request.FieldString, "bytes": request.FieldInt, "response_time_ms": request.FieldInt}, true, "path", "/login", "challenge")
-	options := universalTestOptions(logs, filepath.Join(root, "result.sqlite"), cfg)
+	cfg := eventTestConfig(t, map[string]request.FieldType{"path": request.FieldString, "bytes": request.FieldInt, "response_time_ms": request.FieldInt}, true, "path", "/login", "challenge")
+	options := eventTestOptions(logs, filepath.Join(root, "result.sqlite"), cfg)
 	result, err := Import(context.Background(), options)
 	if err != nil {
 		t.Fatal(err)
@@ -119,13 +119,13 @@ func TestImportEventIncludesBoundedCurrentLogSnapshot(t *testing.T) {
 	if err := os.WriteFile(active, []byte("2024-01-01T00:00:02Z 192.0.2.7 /login\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := universalTestConfig(t, map[string]request.FieldType{"path": request.FieldString}, true, "path", "/login", "void")
+	cfg := eventTestConfig(t, map[string]request.FieldType{"path": request.FieldString}, true, "path", "/login", "void")
 	source := cfg.Sources["auth"]
 	source.Path = active
 	cfg.Sources["auth"] = source
-	options := universalTestOptions(logs, filepath.Join(root, "result.sqlite"), cfg)
+	options := eventTestOptions(logs, filepath.Join(root, "result.sqlite"), cfg)
 	options.NameRegex = `^access\.log\.[0-9]+$`
-	options.LegacyImportOptions.CurrentSnapshotPath = active
+	options.ReplayOptions.CurrentSnapshotPath = active
 	result, err := Import(context.Background(), options)
 	if err != nil {
 		t.Fatal(err)
@@ -145,8 +145,8 @@ func TestImportEventSecurityFieldsNoHTTPMetricsAndProvenance(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(logs, "access.log"), []byte(lines), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := universalTestConfig(t, map[string]request.FieldType{"path": request.FieldString, "user": request.FieldString}, true, "user", "root", "void")
-	options := universalTestOptions(logs, filepath.Join(root, "result.sqlite"), cfg)
+	cfg := eventTestConfig(t, map[string]request.FieldType{"path": request.FieldString, "user": request.FieldString}, true, "user", "root", "void")
+	options := eventTestOptions(logs, filepath.Join(root, "result.sqlite"), cfg)
 	result, err := Import(context.Background(), options)
 	if err != nil {
 		t.Fatal(err)
@@ -190,7 +190,7 @@ func TestImportEventFanoutProcessesEventsAndCountsOneSourceLine(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(logs, "access.log"), []byte(lines), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := universalTestConfig(t, map[string]request.FieldType{"path": request.FieldString}, true, "path", "/login", "challenge")
+	cfg := eventTestConfig(t, map[string]request.FieldType{"path": request.FieldString}, true, "path", "/login", "challenge")
 	cfg.Sources["auth"] = config.YAMLSource{Type: "file", Path: "/tmp/auth.log", Events: map[string]config.YAMLEvent{
 		"event_a": {Match: `^(?P<timestamp>\S+) (?P<later>\S+) (?P<ip>\S+) (?P<path>\S+)$`, Parse: config.YAMLParse{Timestamp: config.YAMLTimestamp{Type: "datetime", Format: "2006-01-02T15:04:05Z07:00"}, IP: "ip", Fields: map[string]request.FieldType{"path": request.FieldString}}},
 		"event_b": {Match: `^(?P<earlier>\S+) (?P<timestamp>\S+) (?P<ip>\S+) (?P<path>\S+)$`, Parse: config.YAMLParse{Timestamp: config.YAMLTimestamp{Type: "datetime", Format: "2006-01-02T15:04:05Z07:00"}, IP: "ip", Fields: map[string]request.FieldType{"path": request.FieldString}}},
@@ -199,7 +199,7 @@ func TestImportEventFanoutProcessesEventsAndCountsOneSourceLine(t *testing.T) {
 	ruleA.Event = "auth.event_a"
 	copyRule := ruleA
 	cfg.Rules = map[string]config.YAMLRule{"detect_a": ruleA, "detect_b": {Event: "auth.event_b", Conditions: copyRule.Conditions, Window: copyRule.Window, Threshold: copyRule.Threshold, GroupBy: copyRule.GroupBy, Action: copyRule.Action}}
-	options := universalTestOptions(logs, filepath.Join(root, "result.sqlite"), cfg)
+	options := eventTestOptions(logs, filepath.Join(root, "result.sqlite"), cfg)
 	result, err := Import(context.Background(), options)
 	if err != nil {
 		t.Fatal(err)
@@ -228,8 +228,8 @@ func TestImportEventNoIPMalformedNoMatchAndRepeatIdentity(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(logs, "access.log"), []byte(lines), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := universalTestConfig(t, map[string]request.FieldType{"path": request.FieldString}, false, "path", "/login", "challenge")
-	firstOptions := universalTestOptions(logs, filepath.Join(root, "first.sqlite"), cfg)
+	cfg := eventTestConfig(t, map[string]request.FieldType{"path": request.FieldString}, false, "path", "/login", "challenge")
+	firstOptions := eventTestOptions(logs, filepath.Join(root, "first.sqlite"), cfg)
 	first, err := Import(context.Background(), firstOptions)
 	if err != nil {
 		t.Fatal(err)
@@ -244,7 +244,7 @@ func TestImportEventNoIPMalformedNoMatchAndRepeatIdentity(t *testing.T) {
 	assertSQLCount(t, db, "SELECT SUM(requests) FROM traffic_samples", 2)
 	assertSQLCount(t, db, "SELECT SUM(matched_requests) FROM traffic_samples", 2)
 	db.Close()
-	secondOptions := universalTestOptions(logs, filepath.Join(root, "second.sqlite"), cfg)
+	secondOptions := eventTestOptions(logs, filepath.Join(root, "second.sqlite"), cfg)
 	second, err := Import(context.Background(), secondOptions)
 	if err != nil {
 		t.Fatal(err)
@@ -260,7 +260,7 @@ func TestImportEventNoIPMalformedNoMatchAndRepeatIdentity(t *testing.T) {
 	changedEvent.Match = "(?:" + changedEvent.Match + ")"
 	changedSource.Events["access"] = changedEvent
 	changedConfig.Sources["auth"] = changedSource
-	changedOptions := universalTestOptions(logs, filepath.Join(root, "changed.sqlite"), changedConfig)
+	changedOptions := eventTestOptions(logs, filepath.Join(root, "changed.sqlite"), changedConfig)
 	changed, err := Import(context.Background(), changedOptions)
 	if err != nil {
 		t.Fatal(err)
@@ -287,7 +287,7 @@ func TestImportEventNoIPMalformedNoMatchAndRepeatIdentity(t *testing.T) {
 	if _, err := Import(context.Background(), firstOptions); err == nil {
 		t.Fatal("existing output path was overwritten")
 	}
-	collision := universalTestOptions(logs, cfg.System.Database, cfg)
+	collision := eventTestOptions(logs, cfg.System.Database, cfg)
 	if _, err := Import(context.Background(), collision); err == nil || !strings.Contains(err.Error(), "configured live database") {
 		t.Fatalf("configured database collision error = %v", err)
 	}
@@ -307,8 +307,8 @@ func TestImportEventPeriodWarmupAndHalfOpenRange(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(logs, "access.log"), []byte(strings.Join(lines, "\n")+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := universalTestConfig(t, map[string]request.FieldType{"path": request.FieldString}, true, "path", "/login", "challenge")
-	options := universalTestOptions(logs, filepath.Join(root, "period.sqlite"), cfg)
+	cfg := eventTestConfig(t, map[string]request.FieldType{"path": request.FieldString}, true, "path", "/login", "challenge")
+	options := eventTestOptions(logs, filepath.Join(root, "period.sqlite"), cfg)
 	options.From = base.Add(10 * time.Second)
 	options.To = base.Add(20 * time.Second)
 	result, err := Import(context.Background(), options)

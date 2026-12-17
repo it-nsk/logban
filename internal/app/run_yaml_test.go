@@ -492,10 +492,10 @@ func TestRunYAMLFirewallUsesConfiguredBackendPortsAndRepeatTTL(t *testing.T) {
 	if err := os.WriteFile(configPath, []byte(document), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ipTables := &yaml09TestBackend{sleepFirst: 1100 * time.Millisecond}
-	nfTables := &yaml09TestBackend{}
+	ipTables := &yamlTestBackend{sleepFirst: 1100 * time.Millisecond}
+	nfTables := &yamlTestBackend{}
 	nftFactories, iptablesFactories := 0, 0
-	factory := universalBackendFactory{
+	factory := eventBackendFactory{
 		nftables: func(ports []uint16) action.Action {
 			nftFactories++
 			nfTables.ports = append([]uint16(nil), ports...)
@@ -559,11 +559,11 @@ func TestRunYAMLPermanentFirewallUsesNftablesLease(t *testing.T) {
 	if err := os.WriteFile(configPath, []byte(document), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	nftables := &yaml09TestBackend{}
+	nftables := &yamlTestBackend{}
 	nftFactories, iptablesFactories := 0, 0
-	factory := universalBackendFactory{
+	factory := eventBackendFactory{
 		nftables: func([]uint16) action.Action { nftFactories++; return nftables },
-		iptables: func([]uint16) action.Action { iptablesFactories++; return &yaml09TestBackend{} },
+		iptables: func([]uint16) action.Action { iptablesFactories++; return &yamlTestBackend{} },
 	}
 	err = runYAMLWithBackendFactory(context.Background(), RunOptions{
 		Config: configPath, ControlSocketPath: filepath.Join(directory, "control.sock"), FromStart: true, Once: true,
@@ -593,9 +593,9 @@ func TestYAMLManualBlockRoutesToPreferredFirewallBackend(t *testing.T) {
 		},
 	}
 	var factoryOrder []string
-	ipTables := &yaml09TestBackend{}
-	nftables := &yaml09TestBackend{}
-	blockAction, _ := buildEventFirewallAction(cfg, universalBackendFactory{
+	ipTables := &yamlTestBackend{}
+	nftables := &yamlTestBackend{}
+	blockAction, _ := buildEventFirewallAction(cfg, eventBackendFactory{
 		nftables: func([]uint16) action.Action {
 			factoryOrder = append(factoryOrder, "nftables")
 			return nftables
@@ -634,7 +634,7 @@ func TestYAMLManualBlockRoutesToPreferredFirewallBackend(t *testing.T) {
 	}
 }
 
-type yaml09TestBackend struct {
+type yamlTestBackend struct {
 	mu         sync.Mutex
 	ports      []uint16
 	requests   []action.BlockRequest
@@ -642,7 +642,7 @@ type yaml09TestBackend struct {
 	sleepFirst time.Duration
 }
 
-func (backend *yaml09TestBackend) Apply(_ context.Context, request action.BlockRequest) action.Result {
+func (backend *yamlTestBackend) Apply(_ context.Context, request action.BlockRequest) action.Result {
 	backend.mu.Lock()
 	backend.requests = append(backend.requests, request)
 	backend.appliedAt = append(backend.appliedAt, time.Now())
@@ -654,15 +654,15 @@ func (backend *yaml09TestBackend) Apply(_ context.Context, request action.BlockR
 	return action.Result{Status: action.StatusApplied, IP: request.IP, ExpiresAt: request.ExpiresAt}
 }
 
-func (backend *yaml09TestBackend) Remove(_ context.Context, ip netip.Addr) action.Result {
+func (backend *yamlTestBackend) Remove(_ context.Context, ip netip.Addr) action.Result {
 	return action.Result{Status: action.StatusAlreadyAbsent, IP: ip}
 }
 
-func (backend *yaml09TestBackend) ReadManagedBlocks(context.Context) ([]action.ManagedBlock, error) {
+func (backend *yamlTestBackend) ReadManagedBlocks(context.Context) ([]action.ManagedBlock, error) {
 	return nil, nil
 }
 
-var _ action.ManagedBlockReader = (*yaml09TestBackend)(nil)
+var _ action.ManagedBlockReader = (*yamlTestBackend)(nil)
 
 func waitForAppPath(t *testing.T, path string) {
 	t.Helper()

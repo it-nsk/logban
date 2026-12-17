@@ -31,8 +31,18 @@ import (
 
 const importAlgorithmVersion = "history-import-v4-response-time-published"
 
-type LegacyImportOptions struct {
-	Config              config.LegacyConfig
+const (
+	DefaultMaxHistoryFiles         = 64
+	DefaultMaxHistoryInputBytes    = 10 << 30
+	DefaultMaxHistoryExpandedBytes = 20 << 30
+	DefaultMaxHistoryLineBytes     = 1 << 20
+	DefaultHistorySortMemoryBytes  = 64 << 20
+	DefaultMaxHistorySortBytes     = 10 << 30
+)
+
+// ReplayOptions contains archive discovery, resource bounds, and output
+// settings shared by the legacy and event-based importers.
+type ReplayOptions struct {
 	SourceID            string
 	Directory           string
 	AllowedRoots        []string
@@ -59,6 +69,13 @@ type LegacyImportOptions struct {
 	ComparisonRule      string
 	ParentImportID      string
 	CurrentSnapshotPath string
+}
+
+// LegacyImportOptions configures the compatibility importer for pre-event
+// configurations and records.
+type LegacyImportOptions struct {
+	ReplayOptions
+	Config config.LegacyConfig
 }
 
 type ImportProgress struct {

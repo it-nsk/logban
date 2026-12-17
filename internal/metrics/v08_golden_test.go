@@ -87,7 +87,7 @@ func TestEventMetricsParityAndSecurityWithoutHTTPAggregates(t *testing.T) {
 	legacyCollector := NewCollector()
 	legacyCollector.Add("web", request.LegacyEvent{Timestamp: base, ResponseBytes: &bytes, ResponseTimeMillis: &responseTime}, true)
 
-	universalCollector := NewCollector()
+	eventCollector := NewCollector()
 	httpEvent := request.Event{
 		Timestamp: base, SourceID: "web", ParserID: "nginx_access",
 		Fields: map[string]request.TypedField{
@@ -95,21 +95,21 @@ func TestEventMetricsParityAndSecurityWithoutHTTPAggregates(t *testing.T) {
 			"response_time_ms": {Type: request.FieldInt, Value: responseTime},
 		},
 	}
-	if err := universalCollector.AddEvent(httpEvent, true); err != nil {
+	if err := eventCollector.AddEvent(httpEvent, true); err != nil {
 		t.Fatal(err)
 	}
-	legacyWriter, universalWriter := &goldenSampleWriter{}, &goldenSampleWriter{}
+	legacyWriter, eventWriter := &goldenSampleWriter{}, &goldenSampleWriter{}
 	if err := legacyCollector.Flush(context.Background(), legacyWriter); err != nil {
 		t.Fatal(err)
 	}
-	if err := universalCollector.Flush(context.Background(), universalWriter); err != nil {
+	if err := eventCollector.Flush(context.Background(), eventWriter); err != nil {
 		t.Fatal(err)
 	}
-	if len(legacyWriter.calls) != 1 || len(universalWriter.calls) != 1 || len(legacyWriter.calls[0]) != 1 || len(universalWriter.calls[0]) != 1 {
-		t.Fatalf("legacy/universal metric batches = %#v / %#v", legacyWriter.calls, universalWriter.calls)
+	if len(legacyWriter.calls) != 1 || len(eventWriter.calls) != 1 || len(legacyWriter.calls[0]) != 1 || len(eventWriter.calls[0]) != 1 {
+		t.Fatalf("legacy/universal metric batches = %#v / %#v", legacyWriter.calls, eventWriter.calls)
 	}
-	if !reflect.DeepEqual(legacyWriter.calls[0][0], universalWriter.calls[0][0]) {
-		t.Fatalf("legacy/universal samples differ: %+v / %+v", legacyWriter.calls[0][0], universalWriter.calls[0][0])
+	if !reflect.DeepEqual(legacyWriter.calls[0][0], eventWriter.calls[0][0]) {
+		t.Fatalf("legacy/universal samples differ: %+v / %+v", legacyWriter.calls[0][0], eventWriter.calls[0][0])
 	}
 
 	securityCollector := NewCollector()

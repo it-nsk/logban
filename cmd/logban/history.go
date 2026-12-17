@@ -105,12 +105,12 @@ func historyRunCommand(ctx context.Context, args []string, out io.Writer) error 
 	f.StringVar(&order, "order", history.OrderNatural, "discovery order: natural, lexical, or first-event")
 	f.StringVar(&timezone, "timezone", "", "IANA timezone for records without an offset")
 	f.IntVar(&syslogYear, "syslog-year", 0, "explicit year for legacy syslog records")
-	f.IntVar(&maxFiles, "max-files", 1000, "maximum matched files")
-	f.Int64Var(&maxInputBytes, "max-input-bytes", 100<<30, "maximum total compressed/input bytes")
-	f.Int64Var(&maxExpandedBytes, "max-expanded-bytes", 200<<30, "maximum total expanded bytes")
-	f.IntVar(&maxLineBytes, "max-line-bytes", 1<<20, "maximum bytes in one log line")
-	f.Int64Var(&sortMemoryBytes, "sort-memory-bytes", 256<<20, "approximate in-memory external-sort chunk size")
-	f.Int64Var(&maxSortBytes, "max-sort-bytes", 50<<30, "maximum temporary external-sort disk usage")
+	f.IntVar(&maxFiles, "max-files", history.DefaultMaxHistoryFiles, "maximum matched files")
+	f.Int64Var(&maxInputBytes, "max-input-bytes", history.DefaultMaxHistoryInputBytes, "maximum total compressed/input bytes")
+	f.Int64Var(&maxExpandedBytes, "max-expanded-bytes", history.DefaultMaxHistoryExpandedBytes, "maximum total expanded bytes")
+	f.IntVar(&maxLineBytes, "max-line-bytes", history.DefaultMaxHistoryLineBytes, "maximum bytes in one log line")
+	f.Int64Var(&sortMemoryBytes, "sort-memory-bytes", history.DefaultHistorySortMemoryBytes, "approximate in-memory external-sort chunk size")
+	f.Int64Var(&maxSortBytes, "max-sort-bytes", history.DefaultMaxHistorySortBytes, "maximum temporary external-sort disk usage")
 	f.Int64Var(&allowMalformed, "allow-malformed", 0, "explicit maximum malformed lines which may be skipped")
 	f.StringVar(&fromText, "from", "", "optional period start, inclusive (RFC3339; requires --to)")
 	f.StringVar(&toText, "to", "", "optional period end, exclusive (RFC3339; requires --from)")
@@ -217,7 +217,7 @@ func historyRunEvent(
 	sort.Strings(ruleIDs)
 	fmt.Fprintf(out, "Historical analysis: source=%s files=%s/%s rules=%s target=%s\n", sourceID, directory, nameRegex, strings.Join(ruleIDs, ","), cfg.System.Database)
 	fmt.Fprintln(out, "Enforcement is disabled: no real blocks, soft-block decisions, or notifications will be created.")
-	options := history.LegacyImportOptions{
+	options := history.ReplayOptions{
 		SourceID: sourceID, Directory: directory, NameRegex: nameRegex, OutputPath: resultPath,
 		Order: order, Location: location, SyslogYear: syslogYear, MaxFiles: maxFiles,
 		MaxInputBytes: maxInputBytes, MaxExpandedBytes: maxExpandedBytes, MaxLineBytes: maxLineBytes,
@@ -231,7 +231,7 @@ func historyRunEvent(
 			}
 		},
 	}
-	result, err := history.Import(ctx, history.ImportOptions{LegacyImportOptions: options, YAMLConfig: cfg})
+	result, err := history.Import(ctx, history.ImportOptions{ReplayOptions: options, YAMLConfig: cfg})
 	if err != nil {
 		return err
 	}
@@ -537,7 +537,7 @@ func buildEventRewriteArtifact(ctx context.Context, cfg config.Config, manifest 
 	if err != nil {
 		return history.EventRewritePlanArtifact{}, fmt.Errorf("initialize historical lease projection: %w", err)
 	}
-	snapshot, err := history.ReplayEventSnapshot(ctx, history.EventSnapshotOptions{YAMLConfig: cfg, SourceFiles: manifest, TempDirectory: tempDirectory, MaxFiles: 1000, MaxInputBytes: 100 << 30, MaxExpandedBytes: 200 << 30, MaxLineBytes: 1 << 20, SortMemoryBytes: 256 << 20, MaxSortBytes: 50 << 30, Consume: func(_ context.Context, d engine.Detection) error { return projector.Add(d) }})
+	snapshot, err := history.ReplayEventSnapshot(ctx, history.EventSnapshotOptions{YAMLConfig: cfg, SourceFiles: manifest, TempDirectory: tempDirectory, MaxFiles: history.DefaultMaxHistoryFiles, MaxInputBytes: history.DefaultMaxHistoryInputBytes, MaxExpandedBytes: history.DefaultMaxHistoryExpandedBytes, MaxLineBytes: history.DefaultMaxHistoryLineBytes, SortMemoryBytes: history.DefaultHistorySortMemoryBytes, MaxSortBytes: history.DefaultMaxHistorySortBytes, Consume: func(_ context.Context, d engine.Detection) error { return projector.Add(d) }})
 	if err != nil {
 		return history.EventRewritePlanArtifact{}, fmt.Errorf("rewrite snapshot incomplete; no plan produced: %w", err)
 	}
@@ -933,12 +933,12 @@ func historyImportCommand(ctx context.Context, args []string, out io.Writer) err
 	f.StringVar(&filenameTimeLayout, "filename-time-layout", "", "Go time layout for --filename-time-regex capture")
 	f.StringVar(&timezone, "timezone", "", "IANA timezone for records without an offset")
 	f.IntVar(&syslogYear, "syslog-year", 0, "explicit year for legacy syslog records")
-	f.IntVar(&maxFiles, "max-files", 1000, "maximum matched files")
-	f.Int64Var(&maxInputBytes, "max-input-bytes", 100<<30, "maximum total compressed/input bytes")
-	f.Int64Var(&maxExpandedBytes, "max-expanded-bytes", 200<<30, "maximum total expanded bytes")
-	f.IntVar(&maxLineBytes, "max-line-bytes", 1<<20, "maximum bytes in one log line")
-	f.Int64Var(&sortMemoryBytes, "sort-memory-bytes", 256<<20, "approximate in-memory external-sort chunk size")
-	f.Int64Var(&maxSortBytes, "max-sort-bytes", 50<<30, "maximum temporary external-sort disk usage")
+	f.IntVar(&maxFiles, "max-files", history.DefaultMaxHistoryFiles, "maximum matched files")
+	f.Int64Var(&maxInputBytes, "max-input-bytes", history.DefaultMaxHistoryInputBytes, "maximum total compressed/input bytes")
+	f.Int64Var(&maxExpandedBytes, "max-expanded-bytes", history.DefaultMaxHistoryExpandedBytes, "maximum total expanded bytes")
+	f.IntVar(&maxLineBytes, "max-line-bytes", history.DefaultMaxHistoryLineBytes, "maximum bytes in one log line")
+	f.Int64Var(&sortMemoryBytes, "sort-memory-bytes", history.DefaultHistorySortMemoryBytes, "approximate in-memory external-sort chunk size")
+	f.Int64Var(&maxSortBytes, "max-sort-bytes", history.DefaultMaxHistorySortBytes, "maximum temporary external-sort disk usage")
 	f.StringVar(&tempDirectory, "temp-directory", "", "existing directory for external-sort chunks (defaults beside output)")
 	f.Int64Var(&allowMalformed, "allow-malformed", 0, "explicit maximum malformed lines which may be skipped")
 	f.StringVar(&fromText, "from", "", "period start, inclusive (RFC3339; requires --to)")
@@ -953,7 +953,7 @@ func historyImportCommand(ctx context.Context, args []string, out io.Writer) err
 	if err != nil {
 		return err
 	}
-	cfg, yamlConfig, err := loadHistoryImportConfig(configFile)
+	_, yamlConfig, err := loadHistoryImportConfig(configFile)
 	if err != nil {
 		return err
 	}
@@ -965,8 +965,8 @@ func historyImportCommand(ctx context.Context, args []string, out io.Writer) err
 		}
 	}
 	fmt.Fprintf(out, "Historical import started: source=%s output=%s; actions and live database are disabled.\n", sourceID, outputPath)
-	importOptions := history.LegacyImportOptions{
-		Config: cfg, SourceID: sourceID, Directory: directory, NameRegex: nameRegex, OutputPath: outputPath,
+	importOptions := history.ReplayOptions{
+		SourceID: sourceID, Directory: directory, NameRegex: nameRegex, OutputPath: outputPath,
 		Order: order, Location: location, SyslogYear: syslogYear, MaxFiles: maxFiles,
 		MaxInputBytes: maxInputBytes, MaxExpandedBytes: maxExpandedBytes, MaxLineBytes: maxLineBytes,
 		SortMemoryBytes: sortMemoryBytes, MaxSortBytes: maxSortBytes, TempDirectory: tempDirectory, AllowMalformed: allowMalformed,
@@ -980,7 +980,7 @@ func historyImportCommand(ctx context.Context, args []string, out io.Writer) err
 			}
 		},
 	}
-	result, err := history.Import(ctx, history.ImportOptions{LegacyImportOptions: importOptions, YAMLConfig: *yamlConfig})
+	result, err := history.Import(ctx, history.ImportOptions{ReplayOptions: importOptions, YAMLConfig: *yamlConfig})
 	if err != nil {
 		return err
 	}
@@ -1045,10 +1045,10 @@ func historyPreviewCommand(ctx context.Context, args []string, out io.Writer) er
 	f.StringVar(&filenameTimeLayout, "filename-time-layout", "", "Go time layout for --filename-time-regex capture")
 	f.StringVar(&timezone, "timezone", "", "IANA timezone for records without an offset")
 	f.IntVar(&syslogYear, "syslog-year", 0, "explicit year for legacy syslog records")
-	f.IntVar(&maxFiles, "max-files", 1000, "maximum matched files")
-	f.Int64Var(&maxInputBytes, "max-input-bytes", 100<<30, "maximum total compressed/input bytes")
-	f.Int64Var(&maxExpandedBytes, "max-expanded-bytes", 200<<30, "maximum total expanded bytes")
-	f.IntVar(&maxLineBytes, "max-line-bytes", 1<<20, "maximum bytes in one log line")
+	f.IntVar(&maxFiles, "max-files", history.DefaultMaxHistoryFiles, "maximum matched files")
+	f.Int64Var(&maxInputBytes, "max-input-bytes", history.DefaultMaxHistoryInputBytes, "maximum total compressed/input bytes")
+	f.Int64Var(&maxExpandedBytes, "max-expanded-bytes", history.DefaultMaxHistoryExpandedBytes, "maximum total expanded bytes")
+	f.IntVar(&maxLineBytes, "max-line-bytes", history.DefaultMaxHistoryLineBytes, "maximum bytes in one log line")
 	if err := f.Parse(args); err != nil {
 		return err
 	}

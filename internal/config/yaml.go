@@ -19,7 +19,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-var yaml09IDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+var yamlIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 // Config is the validated, source-independent shape of the YAML 0.9
 // document. It is intentionally separate from Config, which remains the JSON
@@ -109,15 +109,15 @@ type YAMLAction struct {
 	Backend   string        `yaml:"backend,omitempty"`
 }
 
-type yaml09Raw struct {
-	System    *yaml09RawSystem           `yaml:"system"`
-	SoftBlock *yaml09RawSoftBlock        `yaml:"soft_block,omitempty"`
-	Sources   map[string]yaml09RawSource `yaml:"sources"`
-	Rules     map[string]yaml09RawRule   `yaml:"rules"`
-	Actions   map[string]yaml09RawAction `yaml:"actions"`
+type yamlRaw struct {
+	System    *yamlRawSystem           `yaml:"system"`
+	SoftBlock *yamlRawSoftBlock        `yaml:"soft_block,omitempty"`
+	Sources   map[string]yamlRawSource `yaml:"sources"`
+	Rules     map[string]yamlRawRule   `yaml:"rules"`
+	Actions   map[string]yamlRawAction `yaml:"actions"`
 }
 
-type yaml09RawSystem struct {
+type yamlRawSystem struct {
 	Database       string    `yaml:"database"`
 	Whitelist      *[]string `yaml:"whitelist"`
 	RewriteHistory *bool     `yaml:"rewrite_history"`
@@ -126,69 +126,69 @@ type yaml09RawSystem struct {
 	BlockTCPPorts  []int     `yaml:"block_tcp_ports,omitempty"`
 }
 
-type yaml09RawSoftBlock struct {
-	CookieTTL string                   `yaml:"cookie_ttl"`
-	Sites     map[string]yaml09RawSite `yaml:"sites"`
+type yamlRawSoftBlock struct {
+	CookieTTL string                 `yaml:"cookie_ttl"`
+	Sites     map[string]yamlRawSite `yaml:"sites"`
 }
 
-type yaml09RawSite struct {
+type yamlRawSite struct {
 	Hosts      []string `yaml:"hosts"`
 	LogSources []string `yaml:"log_sources"`
 }
 
-type yaml09RawSource struct {
-	Type          string                    `yaml:"type"`
-	Path          string                    `yaml:"path"`
-	LogFormat     string                    `yaml:"log_format,omitempty"`
-	Command       []string                  `yaml:"command,omitempty"`
-	StartPosition string                    `yaml:"start_position,omitempty"`
-	Journal       *yaml09RawJournal         `yaml:"journal,omitempty"`
-	Events        map[string]yaml09RawEvent `yaml:"events"`
+type yamlRawSource struct {
+	Type          string                  `yaml:"type"`
+	Path          string                  `yaml:"path"`
+	LogFormat     string                  `yaml:"log_format,omitempty"`
+	Command       []string                `yaml:"command,omitempty"`
+	StartPosition string                  `yaml:"start_position,omitempty"`
+	Journal       *yamlRawJournal         `yaml:"journal,omitempty"`
+	Events        map[string]yamlRawEvent `yaml:"events"`
 }
 
-type yaml09RawJournal struct {
+type yamlRawJournal struct {
 	UID      string   `yaml:"uid,omitempty"`
 	Units    []string `yaml:"units"`
 	Commands []string `yaml:"commands,omitempty"`
 }
 
-type yaml09RawEvent struct {
-	Match string          `yaml:"match"`
-	Parse *yaml09RawParse `yaml:"parse"`
+type yamlRawEvent struct {
+	Match string        `yaml:"match"`
+	Parse *yamlRawParse `yaml:"parse"`
 }
 
-type yaml09RawParse struct {
-	Timestamp *yaml09RawTimestamp `yaml:"timestamp"`
-	IP        string              `yaml:"ip,omitempty"`
-	Fields    map[string]string   `yaml:"fields"`
+type yamlRawParse struct {
+	Timestamp *yamlRawTimestamp `yaml:"timestamp"`
+	IP        string            `yaml:"ip,omitempty"`
+	Fields    map[string]string `yaml:"fields"`
 }
 
-type yaml09RawTimestamp struct {
+type yamlRawTimestamp struct {
 	Type   string `yaml:"type"`
 	Format string `yaml:"format,omitempty"`
 }
 
-type yaml09RawRule struct {
-	Event                  string               `yaml:"event"`
-	Conditions             []yaml09RawCondition `yaml:"conditions"`
-	Window                 string               `yaml:"window"`
-	Threshold              int                  `yaml:"threshold"`
-	GroupBy                []string             `yaml:"group_by"`
-	UniqueBy               string               `yaml:"unique_by,omitempty"`
-	Action                 string               `yaml:"action"`
-	BlockDuration          string               `yaml:"block_duration,omitempty"`
-	RepeatBlockMultiplier  *int                 `yaml:"repeat_block_multiplier,omitempty"`
-	RepeatBlockMaxDuration string               `yaml:"repeat_block_max_duration,omitempty"`
+type yamlRawRule struct {
+	Event                  string             `yaml:"event"`
+	Conditions             []yamlRawCondition `yaml:"conditions"`
+	Window                 string             `yaml:"window"`
+	Threshold              int                `yaml:"threshold"`
+	GroupBy                []string           `yaml:"group_by"`
+	UniqueBy               string             `yaml:"unique_by,omitempty"`
+	Action                 string             `yaml:"action"`
+	BlockDuration          string             `yaml:"block_duration,omitempty"`
+	RepeatBlockMultiplier  *int               `yaml:"repeat_block_multiplier,omitempty"`
+	RepeatBlockMaxDuration string             `yaml:"repeat_block_max_duration,omitempty"`
 }
 
-type yaml09RawCondition struct {
+type yamlRawCondition struct {
 	Field    string
 	Operator string
 	Value    any
 	HasValue bool
 }
 
-func (condition *yaml09RawCondition) UnmarshalYAML(node *yaml.Node) error {
+func (condition *yamlRawCondition) UnmarshalYAML(node *yaml.Node) error {
 	if node.Kind != yaml.MappingNode {
 		return fmt.Errorf("condition must be a mapping")
 	}
@@ -225,7 +225,7 @@ func (condition *yaml09RawCondition) UnmarshalYAML(node *yaml.Node) error {
 	return nil
 }
 
-type yaml09RawAction struct {
+type yamlRawAction struct {
 	Type      string `yaml:"type"`
 	DedupeFor string `yaml:"dedupe_for,omitempty"`
 	Backend   string `yaml:"backend,omitempty"`
@@ -236,7 +236,7 @@ type yaml09RawAction struct {
 func Decode(input io.Reader) (Config, error) {
 	decoder := yaml.NewDecoder(input)
 	decoder.KnownFields(true)
-	var raw yaml09Raw
+	var raw yamlRaw
 	if err := decoder.Decode(&raw); err != nil {
 		return Config{}, fmt.Errorf("decode YAML 0.9 config: %w", err)
 	}
@@ -250,7 +250,7 @@ func Decode(input io.Reader) (Config, error) {
 	return validateYAML(raw)
 }
 
-func validateYAML(raw yaml09Raw) (Config, error) {
+func validateYAML(raw yamlRaw) (Config, error) {
 	if raw.System == nil {
 		return Config{}, fmt.Errorf("system is required")
 	}
@@ -440,7 +440,7 @@ func validateYAML(raw yaml09Raw) (Config, error) {
 			if result.SoftBlock == nil {
 				return Config{}, fmt.Errorf("rules[%q] uses challenge action without soft_block configuration", ruleID)
 			}
-			if !yaml09SiteHasSource(*result.SoftBlock, sourceID) {
+			if !yamlSiteHasSource(*result.SoftBlock, sourceID) {
 				return Config{}, fmt.Errorf("rules[%q] challenge source %q is not assigned to a soft_block site", ruleID, sourceID)
 			}
 		}
@@ -449,7 +449,7 @@ func validateYAML(raw yaml09Raw) (Config, error) {
 	return result, nil
 }
 
-func validateYAMLEvent(sourceID, eventID string, event yaml09RawEvent, journal bool) (YAMLEvent, error) {
+func validateYAMLEvent(sourceID, eventID string, event yamlRawEvent, journal bool) (YAMLEvent, error) {
 	if event.Match == "" {
 		return YAMLEvent{}, fmt.Errorf("sources[%q].events[%q].match is required", sourceID, eventID)
 	}
@@ -499,7 +499,7 @@ func validateYAMLEvent(sourceID, eventID string, event yaml09RawEvent, journal b
 	}, nil
 }
 
-func validateYAMLJournal(sourceID string, journal yaml09RawJournal) error {
+func validateYAMLJournal(sourceID string, journal yamlRawJournal) error {
 	for i, unit := range journal.Units {
 		if strings.TrimSpace(unit) == "" {
 			return fmt.Errorf("sources[%q].journal.units[%d] must not be blank", sourceID, i)
@@ -518,7 +518,7 @@ func validateYAMLJournal(sourceID string, journal yaml09RawJournal) error {
 	return nil
 }
 
-func validateYAMLRule(ruleID string, raw yaml09RawRule, config Config) (YAMLRule, string, error) {
+func validateYAMLRule(ruleID string, raw yamlRawRule, config Config) (YAMLRule, string, error) {
 	parts := strings.Split(raw.Event, ".")
 	if len(parts) != 2 || validateYAMLID(parts[0]) != nil || validateYAMLID(parts[1]) != nil {
 		return YAMLRule{}, "", fmt.Errorf("rules[%q].event must reference source_id.event_id", ruleID)
@@ -626,7 +626,7 @@ func validateYAMLRule(ruleID string, raw yaml09RawRule, config Config) (YAMLRule
 	}, parts[0], nil
 }
 
-func validateYAMLCondition(ruleID string, index int, raw yaml09RawCondition, fields map[string]request.FieldType) (YAMLCondition, error) {
+func validateYAMLCondition(ruleID string, index int, raw yamlRawCondition, fields map[string]request.FieldType) (YAMLCondition, error) {
 	fieldType, exists := fields[raw.Field]
 	if !exists || raw.Field == "" {
 		return YAMLCondition{}, fmt.Errorf("rules[%q].conditions[%d] references unknown event field %q", ruleID, index, raw.Field)
@@ -641,7 +641,7 @@ func validateYAMLCondition(ruleID string, index int, raw yaml09RawCondition, fie
 		if fieldType != request.FieldString {
 			return YAMLCondition{}, fmt.Errorf("rules[%q].conditions[%d] regex requires a string field", ruleID, index)
 		}
-		value, err := yaml09Scalar(raw.Value, request.FieldString)
+		value, err := yamlScalar(raw.Value, request.FieldString)
 		if err != nil {
 			return YAMLCondition{}, fmt.Errorf("rules[%q].conditions[%d].value: %w", ruleID, index, err)
 		}
@@ -651,7 +651,7 @@ func validateYAMLCondition(ruleID string, index int, raw yaml09RawCondition, fie
 		}
 		return YAMLCondition{Field: raw.Field, Operator: raw.Operator, Value: pattern}, nil
 	case "equals":
-		value, err := yaml09Scalar(raw.Value, fieldType)
+		value, err := yamlScalar(raw.Value, fieldType)
 		if err != nil {
 			return YAMLCondition{}, fmt.Errorf("rules[%q].conditions[%d].value: %w", ruleID, index, err)
 		}
@@ -663,7 +663,7 @@ func validateYAMLCondition(ruleID string, index int, raw yaml09RawCondition, fie
 		}
 		values := make([]any, 0, len(valuesRaw))
 		for valueIndex, valueRaw := range valuesRaw {
-			value, err := yaml09Scalar(valueRaw, fieldType)
+			value, err := yamlScalar(valueRaw, fieldType)
 			if err != nil {
 				return YAMLCondition{}, fmt.Errorf("rules[%q].conditions[%d].value[%d]: %w", ruleID, index, valueIndex, err)
 			}
@@ -675,7 +675,7 @@ func validateYAMLCondition(ruleID string, index int, raw yaml09RawCondition, fie
 	}
 }
 
-func yaml09Scalar(raw any, fieldType request.FieldType) (any, error) {
+func yamlScalar(raw any, fieldType request.FieldType) (any, error) {
 	switch fieldType {
 	case request.FieldString:
 		value, ok := raw.(string)
@@ -745,7 +745,7 @@ func yaml09Scalar(raw any, fieldType request.FieldType) (any, error) {
 	}
 }
 
-func validateYAMLAction(actionID string, raw yaml09RawAction) (YAMLAction, error) {
+func validateYAMLAction(actionID string, raw yamlRawAction) (YAMLAction, error) {
 	result := YAMLAction{Type: raw.Type}
 	switch raw.Type {
 	case "void":
@@ -778,7 +778,7 @@ func validateYAMLAction(actionID string, raw yaml09RawAction) (YAMLAction, error
 	return result, nil
 }
 
-func validateYAMLSoftBlock(raw yaml09RawSoftBlock, sources map[string]YAMLSource) (YAMLSoftBlock, error) {
+func validateYAMLSoftBlock(raw yamlRawSoftBlock, sources map[string]YAMLSource) (YAMLSoftBlock, error) {
 	if raw.CookieTTL == "" {
 		return YAMLSoftBlock{}, fmt.Errorf("soft_block.cookie_ttl is required")
 	}
@@ -833,7 +833,7 @@ func validateYAMLSoftBlock(raw yaml09RawSoftBlock, sources map[string]YAMLSource
 	return result, nil
 }
 
-func yaml09SiteHasSource(soft YAMLSoftBlock, sourceID string) bool {
+func yamlSiteHasSource(soft YAMLSoftBlock, sourceID string) bool {
 	for _, site := range soft.Sites {
 		for _, source := range site.LogSources {
 			if source == sourceID {
@@ -882,8 +882,8 @@ func validYAMLFieldType(fieldType request.FieldType) bool {
 }
 
 func validateYAMLID(id string) error {
-	if !yaml09IDPattern.MatchString(id) {
-		return fmt.Errorf("ID must match %q", yaml09IDPattern.String())
+	if !yamlIDPattern.MatchString(id) {
+		return fmt.Errorf("ID must match %q", yamlIDPattern.String())
 	}
 	return nil
 }

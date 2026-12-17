@@ -7,7 +7,7 @@ import (
 	"github.com/it-nsk/logban/internal/request"
 )
 
-const yaml09NginxBenchmarkLine = `203.0.113.7 - - [10/Oct/2000:13:55:36 -0700] "GET /?a=1 HTTP/1.1" 200 123 "-" "fixture-agent" "origin.test"`
+const yamlNginxBenchmarkLine = `203.0.113.7 - - [10/Oct/2000:13:55:36 -0700] "GET /?a=1 HTTP/1.1" 200 123 "-" "fixture-agent" "origin.test"`
 
 // BenchmarkYAMLNginxParserParity compares the current legacy custom parser
 // with the standalone YAML 0.9 parser on the same repeated access-log input.
@@ -36,12 +36,12 @@ func BenchmarkYAMLNginxParserParity(b *testing.B) {
 	const inputSize = 256
 	lines := make([]string, inputSize)
 	for index := range lines {
-		lines[index] = yaml09NginxBenchmarkLine
+		lines[index] = yamlNginxBenchmarkLine
 	}
 
 	b.Run("legacy_custom", func(b *testing.B) {
 		b.ReportAllocs()
-		b.SetBytes(int64(len(yaml09NginxBenchmarkLine)))
+		b.SetBytes(int64(len(yamlNginxBenchmarkLine)))
 		for index := 0; index < b.N; index++ {
 			if _, err := legacy.Parse(lines[index%len(lines)]); err != nil {
 				b.Fatal(err)
@@ -50,7 +50,7 @@ func BenchmarkYAMLNginxParserParity(b *testing.B) {
 	})
 	b.Run("yaml09", func(b *testing.B) {
 		b.ReportAllocs()
-		b.SetBytes(int64(len(yaml09NginxBenchmarkLine)))
+		b.SetBytes(int64(len(yamlNginxBenchmarkLine)))
 		context := YAMLParseContext{}
 		for index := 0; index < b.N; index++ {
 			if _, err := yaml09.ParseRecord(lines[index%len(lines)], context); err != nil {

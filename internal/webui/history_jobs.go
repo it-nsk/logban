@@ -592,7 +592,7 @@ func (m *historyJobs) previewConfig(ctx context.Context, request HistoryJobReque
 			return HistoryPreview{}, fmt.Errorf("load timezone: %w", err)
 		}
 	}
-	report, err := history.Preview(ctx, history.PreviewOptions{Directory: request.Directory, AllowedRoots: m.archiveRoots(request.Directory), NameRegex: request.NameRegex, Format: source.Format, LogFormat: source.LogFormat, Order: request.Order, Location: location, SyslogYear: request.SyslogYear, MaxFiles: 1000, MaxInputBytes: 100 << 30, MaxExpandedBytes: 200 << 30, MaxLineBytes: 1 << 20})
+	report, err := history.Preview(ctx, history.PreviewOptions{Directory: request.Directory, AllowedRoots: m.archiveRoots(request.Directory), NameRegex: request.NameRegex, Format: source.Format, LogFormat: source.LogFormat, Order: request.Order, Location: location, SyslogYear: request.SyslogYear, MaxFiles: history.DefaultMaxHistoryFiles, MaxInputBytes: history.DefaultMaxHistoryInputBytes, MaxExpandedBytes: history.DefaultMaxHistoryExpandedBytes, MaxLineBytes: history.DefaultMaxHistoryLineBytes})
 	if err != nil {
 		return HistoryPreview{}, err
 	}
@@ -696,11 +696,11 @@ func (m *historyJobs) runYAML(ctx context.Context, id string, request HistoryJob
 	var result history.ImportResult
 	if err == nil {
 		lastProgressSave := time.Time{}
-		result, err = history.Import(ctx, history.ImportOptions{YAMLConfig: cfg, LegacyImportOptions: history.LegacyImportOptions{
+		result, err = history.Import(ctx, history.ImportOptions{YAMLConfig: cfg, ReplayOptions: history.ReplayOptions{
 			SourceID: request.SourceID, Directory: request.Directory, OutputPath: output, AllowedRoots: m.archiveRoots(request.Directory),
 			NameRegex: request.NameRegex, Order: request.Order, Location: location, SyslogYear: request.SyslogYear,
-			MaxFiles: 1000, MaxInputBytes: 100 << 30, MaxExpandedBytes: 200 << 30, MaxLineBytes: 1 << 20,
-			SortMemoryBytes: 64 << 20, MaxSortBytes: 50 << 30, TempDirectory: m.workDir,
+			MaxFiles: history.DefaultMaxHistoryFiles, MaxInputBytes: history.DefaultMaxHistoryInputBytes, MaxExpandedBytes: history.DefaultMaxHistoryExpandedBytes, MaxLineBytes: history.DefaultMaxHistoryLineBytes,
+			SortMemoryBytes: history.DefaultHistorySortMemoryBytes, MaxSortBytes: history.DefaultMaxHistorySortBytes, TempDirectory: m.workDir,
 			AllowMalformed: request.AllowMalformed, CurrentSnapshotPath: request.CurrentSnapshotPath,
 			Progress: func(progress history.ImportProgress) {
 				m.mu.Lock()
@@ -850,13 +850,15 @@ func (m *historyJobs) run(ctx context.Context, id string, configuration []config
 			}
 		}
 		if err == nil {
-			maxSortBytes, preflightBytes := preview.EstimatedBytes, preview.EstimatedBytes
+			maxSortBytes := min(preview.EstimatedBytes, int64(history.DefaultMaxHistorySortBytes))
+			preflightBytes := maxSortBytes
 			if snapshotPath != "" {
 				// The bounded live snapshot can add data beyond the archive preview.
-				maxSortBytes, preflightBytes = 800<<30, preview.EstimatedBytes
+				maxSortBytes = history.DefaultMaxHistorySortBytes
+				preflightBytes = min(preview.EstimatedBytes, maxSortBytes)
 			}
 			lastProgressSave := time.Time{}
-			result, err = history.ImportLegacy(ctx, history.LegacyImportOptions{CurrentSnapshotPath: snapshotPath, CountMalformedOnly: snapshotPath != "", Config: cfg, SourceID: request.SourceID, Directory: request.Directory, AllowedRoots: m.archiveRoots(request.Directory), NameRegex: request.NameRegex, OutputPath: output, Order: request.Order, Location: location, SyslogYear: request.SyslogYear, MaxFiles: 1000, MaxInputBytes: 100 << 30, MaxExpandedBytes: 200 << 30, MaxLineBytes: 1 << 20, SortMemoryBytes: 64 << 20, MaxSortBytes: maxSortBytes, PreflightBytes: preflightBytes, TempDirectory: m.workDir, AllowMalformed: request.AllowMalformed, From: from, To: to, ComparisonRule: request.ComparisonRule, ParentImportID: request.ParentImportID, Progress: func(progress history.ImportProgress) {
+			result, err = history.ImportLegacy(ctx, history.LegacyImportOptions{Config: cfg, ReplayOptions: history.ReplayOptions{CurrentSnapshotPath: snapshotPath, CountMalformedOnly: snapshotPath != "", SourceID: request.SourceID, Directory: request.Directory, AllowedRoots: m.archiveRoots(request.Directory), NameRegex: request.NameRegex, OutputPath: output, Order: request.Order, Location: location, SyslogYear: request.SyslogYear, MaxFiles: history.DefaultMaxHistoryFiles, MaxInputBytes: history.DefaultMaxHistoryInputBytes, MaxExpandedBytes: history.DefaultMaxHistoryExpandedBytes, MaxLineBytes: history.DefaultMaxHistoryLineBytes, SortMemoryBytes: history.DefaultHistorySortMemoryBytes, MaxSortBytes: maxSortBytes, PreflightBytes: preflightBytes, TempDirectory: m.workDir, AllowMalformed: request.AllowMalformed, From: from, To: to, ComparisonRule: request.ComparisonRule, Progress: func(progress history.ImportProgress) {
 				m.mu.Lock()
 				if current := m.jobs[id]; current != nil {
 					progress.TotalLines = preview.Lines
@@ -871,7 +873,7 @@ func (m *historyJobs) run(ctx context.Context, id string, configuration []config
 					}
 				}
 				m.mu.Unlock()
-			}})
+			}}})
 		}
 	}
 	m.mu.Lock()

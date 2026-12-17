@@ -19,7 +19,7 @@ import (
 	"github.com/it-nsk/logban/internal/storage"
 )
 
-const universalRewritePlanVersion = "universal-rewrite-plan-v3"
+const eventRewritePlanVersion = "universal-rewrite-plan-v3"
 
 const maxEventRewritePlanArtifactBytes = 64 << 20
 
@@ -53,7 +53,7 @@ type rewriteLeaseFingerprint struct {
 	Origin    string `json:"origin"`
 }
 
-type universalRewritePlanIdentity struct {
+type eventRewritePlanIdentity struct {
 	Version                 string               `json:"version"`
 	ConfigFingerprint       string               `json:"config_fingerprint"`
 	SourceFingerprint       string               `json:"source_fingerprint"`
@@ -118,13 +118,13 @@ func NewEventRewritePlanArtifact(cfg config.Config, snapshot EventSnapshotResult
 	// as_of is recorded in the artifact but omitted from semantic identity: the
 	// content/config/current-lease fingerprints and resulting targets define it.
 	identityPlan.AsOf = time.Time{}
-	identity := universalRewritePlanIdentity{Version: universalRewritePlanVersion, ConfigFingerprint: configFingerprint, SourceFingerprint: sourceFingerprint, CurrentLeaseFingerprint: leaseFingerprint, Snapshot: summary, Plan: identityPlan}
+	identity := eventRewritePlanIdentity{Version: eventRewritePlanVersion, ConfigFingerprint: configFingerprint, SourceFingerprint: sourceFingerprint, CurrentLeaseFingerprint: leaseFingerprint, Snapshot: summary, Plan: identityPlan}
 	identityJSON, err := json.Marshal(identity)
 	if err != nil {
 		return EventRewritePlanArtifact{}, fmt.Errorf("encode rewrite plan identity: %w", err)
 	}
 	artifact := EventRewritePlanArtifact{
-		Version: universalRewritePlanVersion, PlanID: sha256Hex(identityJSON),
+		Version: eventRewritePlanVersion, PlanID: sha256Hex(identityJSON),
 		ConfigFingerprint: configFingerprint, SourceFingerprint: sourceFingerprint, CurrentLeaseFingerprint: leaseFingerprint,
 		Inputs: inputs, Snapshot: summary, Plan: plan,
 	}
@@ -137,7 +137,7 @@ func NewEventRewritePlanArtifact(cfg config.Config, snapshot EventSnapshotResult
 // Validate checks the semantic self-hash and the embedded input/source
 // fingerprint relation before a caller uses the artifact as a confirmation.
 func (artifact EventRewritePlanArtifact) Validate() error {
-	if artifact.Version != universalRewritePlanVersion {
+	if artifact.Version != eventRewritePlanVersion {
 		return fmt.Errorf("unsupported rewrite plan artifact version %q", artifact.Version)
 	}
 	if !artifact.Plan.Complete || artifact.PlanID == "" {
@@ -179,7 +179,7 @@ func (artifact EventRewritePlanArtifact) Validate() error {
 	}
 	identityPlan := artifact.Plan
 	identityPlan.AsOf = time.Time{}
-	identity := universalRewritePlanIdentity{
+	identity := eventRewritePlanIdentity{
 		Version: artifact.Version, ConfigFingerprint: artifact.ConfigFingerprint,
 		SourceFingerprint: artifact.SourceFingerprint, CurrentLeaseFingerprint: artifact.CurrentLeaseFingerprint,
 		Snapshot: artifact.Snapshot, Plan: identityPlan,

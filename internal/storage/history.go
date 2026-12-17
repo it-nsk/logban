@@ -468,20 +468,20 @@ func scanHistoryImports(rows *sql.Rows, coverage bool) ([]HistoryImportSummary, 
 // HistoryBatch keeps an isolated import in one transaction. It is not used by
 // live runtime and has no block-related methods.
 type HistoryBatch struct {
-	tx                 *sql.Tx
-	importID           string
-	detection          *sql.Stmt
-	universalDetection *sql.Stmt
-	detectionOrigin    *sql.Stmt
-	traffic            *sql.Stmt
-	source             *sql.Stmt
-	newTraffic         *sql.Stmt
-	newSource          *sql.Stmt
-	trafficOrigin      *sql.Stmt
-	responseTime       *sql.Stmt
-	newTrafficOrigin   *sql.Stmt
-	newResponseTime    *sql.Stmt
-	closed             bool
+	tx               *sql.Tx
+	importID         string
+	detection        *sql.Stmt
+	eventDetection   *sql.Stmt
+	detectionOrigin  *sql.Stmt
+	traffic          *sql.Stmt
+	source           *sql.Stmt
+	newTraffic       *sql.Stmt
+	newSource        *sql.Stmt
+	trafficOrigin    *sql.Stmt
+	responseTime     *sql.Stmt
+	newTrafficOrigin *sql.Stmt
+	newResponseTime  *sql.Stmt
+	closed           bool
 }
 
 func (store *Store) BeginHistoryBatch(ctx context.Context, importID string) (*HistoryBatch, error) {
@@ -503,7 +503,7 @@ func (store *Store) BeginHistoryBatch(ctx context.Context, importID string) (*Hi
 		rollback()
 		return nil, fmt.Errorf("prepare historical detection: %w", err)
 	}
-	universalDetection, err := tx.PrepareContext(ctx, `INSERT INTO detections (
+	eventDetection, err := tx.PrepareContext(ctx, `INSERT INTO detections (
 		log_source, source_id, event_id, fields_json, is_void,
 		event_time_unix_ns, event_time_text, recorded_at_unix_ms, rule_id, grouping_id,
 		group_values_json, trigger_ip, trigger_user_agent, raw_event, request_count, window_millis, threshold, dry_run
@@ -515,7 +515,7 @@ func (store *Store) BeginHistoryBatch(ctx context.Context, importID string) (*Hi
 	}
 	detectionOrigin, err := tx.PrepareContext(ctx, `INSERT INTO history_detection_provenance (import_id, detection_id) VALUES (?, ?)`)
 	if err != nil {
-		universalDetection.Close()
+		eventDetection.Close()
 		detection.Close()
 		rollback()
 		return nil, fmt.Errorf("prepare historical detection provenance: %w", err)
@@ -531,7 +531,7 @@ func (store *Store) BeginHistoryBatch(ctx context.Context, importID string) (*Hi
 		known_response_byte_rows = traffic_samples.known_response_byte_rows + excluded.known_response_byte_rows`)
 	if err != nil {
 		detectionOrigin.Close()
-		universalDetection.Close()
+		eventDetection.Close()
 		detection.Close()
 		rollback()
 		return nil, fmt.Errorf("prepare historical traffic: %w", err)
@@ -548,7 +548,7 @@ func (store *Store) BeginHistoryBatch(ctx context.Context, importID string) (*Hi
 	if err != nil {
 		traffic.Close()
 		detectionOrigin.Close()
-		universalDetection.Close()
+		eventDetection.Close()
 		detection.Close()
 		rollback()
 		return nil, fmt.Errorf("prepare historical source traffic: %w", err)
@@ -566,7 +566,7 @@ func (store *Store) BeginHistoryBatch(ctx context.Context, importID string) (*Hi
 		source.Close()
 		traffic.Close()
 		detectionOrigin.Close()
-		universalDetection.Close()
+		eventDetection.Close()
 		detection.Close()
 		rollback()
 		return nil, fmt.Errorf("prepare new historical traffic: %w", err)
@@ -585,7 +585,7 @@ func (store *Store) BeginHistoryBatch(ctx context.Context, importID string) (*Hi
 		source.Close()
 		traffic.Close()
 		detectionOrigin.Close()
-		universalDetection.Close()
+		eventDetection.Close()
 		detection.Close()
 		rollback()
 		return nil, fmt.Errorf("prepare new historical source traffic: %w", err)
@@ -600,7 +600,7 @@ func (store *Store) BeginHistoryBatch(ctx context.Context, importID string) (*Hi
 		source.Close()
 		traffic.Close()
 		detectionOrigin.Close()
-		universalDetection.Close()
+		eventDetection.Close()
 		detection.Close()
 		rollback()
 		return nil, fmt.Errorf("prepare historical traffic provenance: %w", err)
@@ -613,7 +613,7 @@ func (store *Store) BeginHistoryBatch(ctx context.Context, importID string) (*Hi
 		source.Close()
 		traffic.Close()
 		detectionOrigin.Close()
-		universalDetection.Close()
+		eventDetection.Close()
 		detection.Close()
 		rollback()
 		return nil, err
@@ -627,7 +627,7 @@ func (store *Store) BeginHistoryBatch(ctx context.Context, importID string) (*Hi
 		source.Close()
 		traffic.Close()
 		detectionOrigin.Close()
-		universalDetection.Close()
+		eventDetection.Close()
 		detection.Close()
 		rollback()
 		return nil, fmt.Errorf("prepare new historical traffic provenance: %w", err)
@@ -642,12 +642,12 @@ func (store *Store) BeginHistoryBatch(ctx context.Context, importID string) (*Hi
 		source.Close()
 		traffic.Close()
 		detectionOrigin.Close()
-		universalDetection.Close()
+		eventDetection.Close()
 		detection.Close()
 		rollback()
 		return nil, fmt.Errorf("prepare new historical response time provenance: %w", err)
 	}
-	return &HistoryBatch{tx: tx, importID: importID, detection: detection, universalDetection: universalDetection, detectionOrigin: detectionOrigin, traffic: traffic, source: source, newTraffic: newTraffic, newSource: newSource, trafficOrigin: trafficOrigin, responseTime: responseTime, newTrafficOrigin: newTrafficOrigin, newResponseTime: newResponseTime}, nil
+	return &HistoryBatch{tx: tx, importID: importID, detection: detection, eventDetection: eventDetection, detectionOrigin: detectionOrigin, traffic: traffic, source: source, newTraffic: newTraffic, newSource: newSource, trafficOrigin: trafficOrigin, responseTime: responseTime, newTrafficOrigin: newTrafficOrigin, newResponseTime: newResponseTime}, nil
 }
 
 func (batch *HistoryBatch) RecordLegacyDetection(ctx context.Context, detection engine.LegacyDetection, event request.LegacyEvent) error {
@@ -704,7 +704,7 @@ func (batch *HistoryBatch) RecordDetection(ctx context.Context, detection engine
 	default:
 		return fmt.Errorf("unsupported universal action type %q", detection.ActionType)
 	}
-	result, err := batch.universalDetection.ExecContext(ctx,
+	result, err := batch.eventDetection.ExecContext(ctx,
 		detection.SourceID, detection.SourceID, detection.ParserID, string(fieldsJSON), isVoid,
 		event.Timestamp.UnixNano(), event.Timestamp.Format(time.RFC3339Nano), time.Now().UnixMilli(),
 		detection.RuleID, "ip", string(groupValues), detection.GroupIP.Unmap().String(), "",
@@ -815,7 +815,7 @@ func (batch *HistoryBatch) Rollback() error {
 
 func (batch *HistoryBatch) closeStatements() {
 	_ = batch.detection.Close()
-	_ = batch.universalDetection.Close()
+	_ = batch.eventDetection.Close()
 	_ = batch.detectionOrigin.Close()
 	_ = batch.traffic.Close()
 	_ = batch.source.Close()
