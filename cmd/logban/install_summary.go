@@ -100,6 +100,18 @@ func printYAMLInstallSummary(out io.Writer, cfg config.YAML09Config) error {
 			fmt.Fprintf(out, "      %s\n", terminalText(source.Path))
 		}
 	}
+	siteIDs := []string{}
+	if cfg.SoftBlock != nil {
+		for id := range cfg.SoftBlock.Sites {
+			siteIDs = append(siteIDs, id)
+		}
+	}
+	sort.Strings(siteIDs)
+	fmt.Fprintf(out, "\n  CAPTCHA sites (%d)\n", len(siteIDs))
+	for _, id := range siteIDs {
+		site := cfg.SoftBlock.Sites[id]
+		fmt.Fprintf(out, "    %s  [hosts: %s; sources: %s]\n", terminalText(id), terminalText(strings.Join(site.Hosts, ", ")), terminalText(strings.Join(site.LogSources, ", ")))
+	}
 	ruleIDs := make([]string, 0, len(cfg.Rules))
 	for id := range cfg.Rules {
 		ruleIDs = append(ruleIDs, id)
