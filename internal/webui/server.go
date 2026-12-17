@@ -237,7 +237,7 @@ func yamlDocumentBody(w http.ResponseWriter, r *http.Request, dst any) error {
 	if strings.Split(r.Header.Get("Content-Type"), ";")[0] != "application/json" {
 		return fmt.Errorf("Content-Type must be application/json")
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
+	r.Body = http.MaxBytesReader(w, r.Body, (2<<20)+4096)
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
 	if err := d.Decode(dst); err != nil {

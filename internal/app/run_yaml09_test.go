@@ -408,7 +408,7 @@ func TestRunYAML09WebControl(t *testing.T) {
 		t.Fatalf("read YAML document through socket: %+v err=%v", yamlDocument, err)
 	}
 	yamlSaved, err := client.SaveYAMLDocument(context.Background(), configservice.YAMLDocumentUpdate{
-		Revision: yamlDocument.Revision, Content: yamlDocument.Content + "\n# saved through panel YAML editor\n",
+		Revision: yamlDocument.Revision, Content: yamlDocument.Content + "\n# saved through panel YAML editor\n#" + strings.Repeat("x", 140<<10) + "\n",
 	})
 	if err != nil || yamlSaved.Revision == yamlDocument.Revision {
 		t.Fatalf("save YAML document through socket: %+v err=%v", yamlSaved, err)

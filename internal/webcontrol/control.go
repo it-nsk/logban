@@ -88,7 +88,7 @@ func (s *Service) handler() http.Handler {
 		})
 		mux.HandleFunc("PUT /v1/config/yaml", func(w http.ResponseWriter, r *http.Request) {
 			var update configservice.YAMLDocumentUpdate
-			if err := decodeBody(w, r, &update); err != nil {
+			if err := decodeYAMLDocumentBody(w, r, &update); err != nil {
 				writeError(w, http.StatusBadRequest, err)
 				return
 			}
@@ -343,6 +343,23 @@ func (s *Service) handler() http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{"status": string(result.Status), "ip": ip.Unmap().String(), "rule_id": input.RuleID, "expires_at": input.ExpiresAt})
 	})
 	return mux
+}
+
+func decodeYAMLDocumentBody(w http.ResponseWriter, r *http.Request, target *configservice.YAMLDocumentUpdate) error {
+	if r.Header.Get("Content-Type") != "application/json" {
+		return fmt.Errorf("Content-Type must be application/json")
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, (2<<20)+4096)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return fmt.Errorf("invalid YAML document request")
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return fmt.Errorf("one JSON object required")
+	}
+	return nil
 }
 
 func Serve(ctx context.Context, path string, service *Service) error {
