@@ -48,7 +48,7 @@ const usage = `Usage:
   logban unblock IP          remove one IP from the firewall block set
   logban blocks reconcile    reconcile SQLite from managed firewall sets
 
-The systemd service reads /etc/logban/config.json. Values from
+The systemd service reads /etc/logban/config.yaml. Values from
 /etc/default/logban can override its paths:
   LOGBAN_LOG_FILE=/var/log/nginx/access.log
 
@@ -573,6 +573,9 @@ func configPath() string {
 		return path
 	}
 	if _, err := os.Stat(config.DefaultPath); errors.Is(err, os.ErrNotExist) {
+		if _, compatibilityErr := os.Stat(config.CompatibilityJSONPath); compatibilityErr == nil {
+			return config.CompatibilityJSONPath
+		}
 		if _, legacyErr := os.Stat(config.LegacyPath); legacyErr == nil {
 			return config.LegacyPath
 		}

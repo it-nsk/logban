@@ -8,7 +8,7 @@ User=logban
 Group=logban
 SupplementaryGroups=systemd-journal
 Environment=LOGBAN_AUTO_APPLY=1
-Environment=LOGBAN_CONFIG=/etc/logban/config.json
+Environment=LOGBAN_CONFIG=/etc/logban/config.yaml
 EnvironmentFile=-/etc/default/logban
 ExecStart=/usr/local/bin/logban launch
 Restart=on-failure

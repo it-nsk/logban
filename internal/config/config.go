@@ -18,7 +18,8 @@ import (
 	"github.com/it-nsk/logban/internal/parser"
 )
 
-const DefaultPath = "/etc/logban/config.json"
+const DefaultPath = "/etc/logban/config.yaml"
+const CompatibilityJSONPath = "/etc/logban/config.json"
 const DefaultDatabasePath = "/var/lib/logban/logban.sqlite"
 
 // Legacy paths are retained for upgrades from pre-LogBan installations.
@@ -102,8 +103,8 @@ type SiteConfig struct {
 type LogSourceConfig struct {
 	Domains        []string                `json:"domains,omitempty"`
 	JournalParsers []parser.JournalPattern `json:"journal_parsers,omitempty"`
-	ID             string `json:"-"`
-	Path           string `json:"path"`
+	ID             string                  `json:"-"`
+	Path           string                  `json:"path"`
 	// Paths are physical files belonging to this one logical source.  Path is
 	// retained as the primary path for old configurations and API clients.
 	Paths     []string `json:"paths,omitempty"`
