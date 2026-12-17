@@ -233,6 +233,22 @@ func body(w http.ResponseWriter, r *http.Request, dst any) error {
 	}
 	return nil
 }
+func yamlDocumentBody(w http.ResponseWriter, r *http.Request, dst any) error {
+	if strings.Split(r.Header.Get("Content-Type"), ";")[0] != "application/json" {
+		return fmt.Errorf("Content-Type must be application/json")
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
+	d := json.NewDecoder(r.Body)
+	d.DisallowUnknownFields()
+	if err := d.Decode(dst); err != nil {
+		return fmt.Errorf("invalid YAML document request")
+	}
+	var extra any
+	if err := d.Decode(&extra); err != io.EOF {
+		return fmt.Errorf("one JSON object required")
+	}
+	return nil
+}
 func (s *Server) protected(admin bool, next func(http.ResponseWriter, *http.Request, webauth.Session)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		c, err := r.Cookie(cookieName)
@@ -806,7 +822,7 @@ func (s *Server) readYAMLDocument(w http.ResponseWriter, r *http.Request, v weba
 }
 func (s *Server) saveYAMLDocument(w http.ResponseWriter, r *http.Request, v webauth.Session) {
 	var update configservice.YAMLDocumentUpdate
-	if err := body(w, r, &update); err != nil {
+	if err := yamlDocumentBody(w, r, &update); err != nil {
 		fail(w, 400, err.Error())
 		return
 	}

@@ -252,6 +252,10 @@ func TestWebAuthenticationRolesAndWhitelist(t *testing.T) {
 	if w := request(s, "PUT", "/api/config/yaml", `{"revision":"yaml-revision","content":"system: {}\n"}`, admin, as.CSRF, s.origin.String()); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "yaml-updated") {
 		t.Fatalf("admin YAML document save: %d %s", w.Code, w.Body.String())
 	}
+	largeYAML, _ := json.Marshal(configservice.YAMLDocumentUpdate{Revision: "yaml-revision", Content: strings.Repeat("#", 140<<10)})
+	if w := request(s, "PUT", "/api/config/yaml", string(largeYAML), admin, as.CSRF, s.origin.String()); w.Code != http.StatusOK {
+		t.Fatalf("YAML editor rejected a document larger than the generic JSON limit: %d %s", w.Code, w.Body.String())
+	}
 	if w := request(s, "PUT", "/api/config/yaml", `{"revision":"stale","content":"system: {}\n"}`, admin, as.CSRF, s.origin.String()); w.Code != http.StatusConflict {
 		t.Fatalf("stale YAML document accepted: %d %s", w.Code, w.Body.String())
 	}
