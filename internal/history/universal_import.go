@@ -335,6 +335,10 @@ func buildUniversalSortChunks(ctx context.Context, files []candidate, logParser 
 		for scanner.Scan() {
 			lineNumber++
 			result.Lines++
+			if err := historicalYield(ctx, result.Lines); err != nil {
+				opened.Close()
+				return nil, nil, err
+			}
 			if err := ctx.Err(); err != nil {
 				opened.Close()
 				return nil, nil, err
@@ -601,6 +605,9 @@ func finishUniversalImport(ctx context.Context, options ImportOptions, ruleEngin
 			return fmt.Errorf("process sorted universal event: %w", err)
 		}
 		processed++
+		if err := historicalYield(ctx, processed); err != nil {
+			return err
+		}
 		if !options.From.IsZero() && event.Timestamp.Before(options.From) {
 			result.Warmup++
 			return finishLine()
@@ -622,7 +629,7 @@ func finishUniversalImport(ctx context.Context, options ImportOptions, ruleEngin
 			}
 			result.Detections++
 		}
-		if options.Progress != nil && processed%1_000_000 == 0 {
+		if options.Progress != nil && processed%100_000 == 0 {
 			options.Progress(ImportProgress{Stage: "analyze", Files: result.Files, Lines: result.Lines, Parsed: result.Parsed, Processed: processed, Detections: result.Detections})
 		}
 		return finishLine()

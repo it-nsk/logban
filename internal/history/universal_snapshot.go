@@ -197,7 +197,12 @@ func ReplayUniversalSnapshot(ctx context.Context, options UniversalSnapshotOptio
 			SourceID: files[index].sourceID, Path: manifest.Path, Size: manifest.Size, SHA256: manifest.SHA256,
 		})
 	}
+	var processed int64
 	processErr := mergeUniversalChunks(ctx, chunks, func(record universalSortRecord) error {
+		processed++
+		if err := historicalYield(ctx, processed); err != nil {
+			return err
+		}
 		var event request.UniversalEvent
 		if err := json.Unmarshal(record.EventJSON, &event); err != nil {
 			return fmt.Errorf("decode sorted snapshot event: %w", err)

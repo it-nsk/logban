@@ -71,6 +71,23 @@ type ImportProgress struct {
 	Detections int64  `json:"detections"`
 }
 
+// historicalYield caps uninterrupted replay work and keeps cancellation
+// responsive. The fixed batch pause trades historical throughput for headroom
+// for the live daemon and web UI.
+func historicalYield(ctx context.Context, count int64) error {
+	if count == 0 || count%1000 != 0 {
+		return nil
+	}
+	timer := time.NewTimer(50 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
 type ImportResult struct {
 	ImportID       string    `json:"import_id"`
 	OutputPath     string    `json:"output_path"`
@@ -336,14 +353,8 @@ func Import(ctx context.Context, options ImportOptions) (ImportResult, error) {
 			return fmt.Errorf("process sorted event: %w", err)
 		}
 		processed++
-		// Keep long replays responsive to cancellation and let live daemon work run.
-		if processed%1000 == 0 {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			default:
-			}
-			time.Sleep(2 * time.Millisecond)
+		if err := historicalYield(ctx, processed); err != nil {
+			return err
 		}
 		if !options.From.IsZero() && event.Timestamp.Before(options.From) {
 			result.Warmup++
@@ -593,6 +604,10 @@ func buildSortChunks(ctx context.Context, files []candidate, logParser parser.Pa
 		for scanner.Scan() {
 			lineNumber++
 			result.Lines++
+			if err := historicalYield(ctx, result.Lines); err != nil {
+				opened.Close()
+				return nil, nil, err
+			}
 			if options.Progress != nil && result.Lines%10_000 == 0 {
 				options.Progress(ImportProgress{Stage: "read-sort", Files: int64(fileOrdinal), Lines: result.Lines, Parsed: result.Parsed})
 			}
