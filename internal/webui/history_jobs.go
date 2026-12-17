@@ -5,6 +5,7 @@ package webui
 // explicit roots and output directory passed at startup.
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -650,11 +651,11 @@ func (m *historyJobs) publish(ctx context.Context, id string) (HistoryJob, error
 	if job.LivePublished {
 		return *job, nil
 	}
-	cfg, err := config.LoadLegacy(m.configPath)
+	cfg, err := loadHistoryYAMLConfig(m.configPath)
 	if err != nil {
 		return HistoryJob{}, err
 	}
-	if _, err := history.PublishToDatabase(ctx, job.OutputPath, cfg.DatabasePath, job.Result.ImportID); err != nil {
+	if _, err := history.PublishToDatabase(ctx, job.OutputPath, cfg.System.Database, job.Result.ImportID); err != nil {
 		return HistoryJob{}, err
 	}
 	job.LivePublished = true
@@ -679,11 +680,11 @@ func (m *historyJobs) publishResult(ctx context.Context, name, importID string) 
 	if !info.Mode().IsRegular() {
 		return history.PublishResult{}, fmt.Errorf("result must be a regular SQLite file")
 	}
-	cfg, err := config.LoadLegacy(m.configPath)
+	cfg, err := loadHistoryYAMLConfig(m.configPath)
 	if err != nil {
 		return history.PublishResult{}, err
 	}
-	return history.PublishToDatabase(ctx, resultPath, cfg.DatabasePath, importID)
+	return history.PublishToDatabase(ctx, resultPath, cfg.System.Database, importID)
 }
 
 func (m *historyJobs) runYAML(ctx context.Context, id string, request HistoryJobRequest, output string, cfg config.Config) {
@@ -912,4 +913,12 @@ func (m *historyJobs) run(ctx context.Context, id string, configuration []config
 	for _, old := range replaced {
 		_ = os.Remove(old.OutputPath)
 	}
+}
+
+func loadHistoryYAMLConfig(path string) (config.Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return config.Config{}, err
+	}
+	return config.Decode(bytes.NewReader(data))
 }

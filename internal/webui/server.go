@@ -431,7 +431,12 @@ func (s *Server) historyStart(w http.ResponseWriter, r *http.Request, _ webauth.
 		fail(w, http.StatusBadRequest, "Use the rule recalculation endpoint for comparison jobs")
 		return
 	}
-	job, err := s.history.start(request)
+	cfg, err := s.readHistoryYAMLConfig(r.Context())
+	if err != nil {
+		fail(w, http.StatusServiceUnavailable, "Не удалось прочитать YAML-конфигурацию источников и правил.")
+		return
+	}
+	job, err := s.history.startYAML(request, cfg)
 	if err != nil {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
