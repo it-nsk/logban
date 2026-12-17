@@ -201,7 +201,7 @@ func (s *Service) SaveYAML09(update Update) (Document, error) {
 }
 
 func patchYAML09Panel(data []byte, cfg config.YAML09Config, update Update) ([]byte, bool, error) {
-	if len(update.AddRules)+len(update.DeleteRules)+len(update.AddSources) > 0 || update.Actions != nil || update.PrepareCaptcha != nil || update.CaptchaSubdomains != nil || update.BlockMode != nil {
+	if len(update.AddSources) > 0 || update.Actions != nil || update.PrepareCaptcha != nil || update.CaptchaSubdomains != nil || update.BlockMode != nil {
 		return nil, false, fmt.Errorf("this panel change is not supported for YAML 0.9")
 	}
 	var document yaml.Node
@@ -209,8 +209,34 @@ func patchYAML09Panel(data []byte, cfg config.YAML09Config, update Update) ([]by
 		return nil, false, err
 	}
 	root := document.Content[0]
+	rulesNode := mappingValue(root, "rules")
+	if rulesNode == nil || rulesNode.Kind != yaml.MappingNode {
+		return nil, false, fmt.Errorf("YAML rules mapping is missing")
+	}
 	system := mappingValue(root, "system")
 	changed := false
+	for _, id := range update.DeleteRules {
+		if _, exists := cfg.Rules[id]; !exists {
+			return nil, false, fmt.Errorf("unknown rule %q", id)
+		}
+		removeMappingValue(rulesNode, id)
+		changed = true
+	}
+	for _, added := range update.AddRules {
+		if added.ID == "" {
+			return nil, false, fmt.Errorf("new rule ID is required")
+		}
+		if _, exists := cfg.Rules[added.ID]; exists || mappingValue(rulesNode, added.ID) != nil {
+			return nil, false, fmt.Errorf("rule %q already exists", added.ID)
+		}
+		encoded, err := panelRuleYAML(cfg, added)
+		if err != nil {
+			return nil, false, err
+		}
+		rulesNode.Content = append(rulesNode.Content,
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: added.ID}, encoded)
+		changed = true
+	}
 	if update.IgnoreIPs != nil {
 		if len(*update.IgnoreIPs) > 4096 {
 			return nil, false, fmt.Errorf("at most 4096 whitelist entries")
@@ -256,12 +282,220 @@ func patchYAML09Panel(data []byte, cfg config.YAML09Config, update Update) ([]by
 			}
 			changed = true
 		}
+		if patch.Action != nil && *patch.Action != panelAction(cfg.Actions[rule.Action]) {
+			actionID, created, err := ensurePanelAction(root, cfg, *patch.Action)
+			if err != nil {
+				return nil, false, err
+			}
+			setScalar(node, "action", actionID)
+			changed = true
+			if created {
+				cfg.Actions[actionID] = actionForPanel(*patch.Action)
+			}
+		}
+		if patch.BlockDuration != nil && *patch.BlockDuration != panelRule(cfg, id).BlockDuration {
+			if *patch.BlockDuration == "permanent" {
+				setScalar(node, "block_permanent", "true")
+				removeMappingValue(node, "block_duration")
+			} else if *patch.BlockDuration == "" {
+				removeMappingValue(node, "block_duration")
+				removeMappingValue(node, "block_permanent")
+			} else {
+				setScalar(node, "block_duration", *patch.BlockDuration)
+				removeMappingValue(node, "block_permanent")
+			}
+			changed = true
+		}
+		if patch.RepeatBlockMultiplier != nil && *patch.RepeatBlockMultiplier != panelRule(cfg, id).RepeatBlockMultiplier {
+			if *patch.RepeatBlockMultiplier <= 1 {
+				removeMappingValue(node, "repeat_block_multiplier")
+				removeMappingValue(node, "repeat_block_max_duration")
+			} else {
+				setInteger(node, "repeat_block_multiplier", strconv.Itoa(*patch.RepeatBlockMultiplier))
+			}
+			changed = true
+		}
+		if patch.RepeatBlockMaxDuration != nil && *patch.RepeatBlockMaxDuration != panelRule(cfg, id).RepeatBlockMaxDuration {
+			if *patch.RepeatBlockMaxDuration == "" {
+				removeMappingValue(node, "repeat_block_max_duration")
+			} else {
+				setScalar(node, "repeat_block_max_duration", *patch.RepeatBlockMaxDuration)
+			}
+			changed = true
+		}
 	}
 	if !changed {
 		return data, false, nil
 	}
 	encoded, err := yaml.Marshal(&document)
 	return encoded, true, err
+}
+
+func actionForPanel(action string) config.YAML09Action {
+	switch action {
+	case config.RuleActionSoftBlock:
+		return config.YAML09Action{Type: "challenge"}
+	case config.RuleActionNFTables:
+		return config.YAML09Action{Type: "firewall", Backend: "nftables"}
+	case config.RuleActionIPTables:
+		return config.YAML09Action{Type: "firewall", Backend: "iptables"}
+	default:
+		return config.YAML09Action{Type: "void", DedupeFor: time.Minute}
+	}
+}
+
+func ensurePanelAction(root *yaml.Node, cfg config.YAML09Config, action string) (string, bool, error) {
+	for _, id := range sortedYAMLKeys(cfg.Actions) {
+		if panelAction(cfg.Actions[id]) == action {
+			return id, false, nil
+		}
+	}
+	if action != config.RuleActionDryRun && action != config.RuleActionSoftBlock && action != config.RuleActionNFTables && action != config.RuleActionIPTables {
+		return "", false, fmt.Errorf("unsupported YAML rule action %q", action)
+	}
+	base := map[string]string{
+		config.RuleActionDryRun: "panel_observe", config.RuleActionSoftBlock: "panel_challenge",
+		config.RuleActionNFTables: "panel_firewall_nftables", config.RuleActionIPTables: "panel_firewall_iptables",
+	}[action]
+	id := base
+	for suffix := 2; mappingValue(mappingValue(root, "actions"), id) != nil; suffix++ {
+		id = fmt.Sprintf("%s_%d", base, suffix)
+	}
+	actions := mappingValue(root, "actions")
+	if actions == nil {
+		actions = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		setMappingValue(root, "actions", actions)
+	}
+	actionValue := map[string]any{"type": actionForPanel(action).Type}
+	if action == config.RuleActionDryRun {
+		actionValue["dedupe_for"] = "1m"
+	}
+	if action == config.RuleActionNFTables || action == config.RuleActionIPTables {
+		actionValue["backend"] = actionForPanel(action).Backend
+	}
+	encoded, err := yaml.Marshal(actionValue)
+	if err != nil {
+		return "", false, err
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(encoded, &doc); err != nil || len(doc.Content) != 1 {
+		return "", false, fmt.Errorf("encode YAML action %q", action)
+	}
+	setMappingValue(actions, id, doc.Content[0])
+	return id, true, nil
+}
+
+func removeMappingValue(mapping *yaml.Node, key string) {
+	for index := 0; index+1 < len(mapping.Content); index += 2 {
+		if mapping.Content[index].Value == key {
+			mapping.Content = append(mapping.Content[:index], mapping.Content[index+2:]...)
+			return
+		}
+	}
+}
+
+func panelRuleYAML(cfg config.YAML09Config, rule Rule) (*yaml.Node, error) {
+	if rule.Type != "" && rule.Type != "rate" {
+		return nil, fmt.Errorf("new YAML rule %q must be a rate rule", rule.ID)
+	}
+	if rule.GroupBy != "" && rule.GroupBy != "ip" {
+		return nil, fmt.Errorf("new YAML rule %q must group by ip", rule.ID)
+	}
+	window, err := time.ParseDuration(rule.Window)
+	if err != nil || window <= 0 || rule.Threshold < 1 {
+		return nil, fmt.Errorf("new YAML rule %q has an invalid window or threshold", rule.ID)
+	}
+	actionID := ""
+	for _, id := range sortedYAMLKeys(cfg.Actions) {
+		if panelAction(cfg.Actions[id]) == rule.Action {
+			actionID = id
+			break
+		}
+	}
+	if actionID == "" {
+		return nil, fmt.Errorf("no existing YAML action matches %q", rule.Action)
+	}
+	source, exists := cfg.Sources[rule.LogSource]
+	if !exists {
+		return nil, fmt.Errorf("unknown source %q", rule.LogSource)
+	}
+	var eventID string
+	for _, id := range sortedYAMLKeys(source.Events) {
+		candidate := source.Events[id]
+		if rule.PathRegex != "" && candidate.Parse.Fields["path"] != request.FieldString {
+			continue
+		}
+		if rule.QueryRegex != "" && candidate.Parse.Fields["query"] != request.FieldString {
+			continue
+		}
+		if len(rule.Statuses) > 0 && candidate.Parse.Fields["status"] != request.FieldInt {
+			continue
+		}
+		if len(rule.Methods) > 0 && candidate.Parse.Fields["method"] != request.FieldString {
+			continue
+		}
+		eventID = id
+		break
+	}
+	if eventID == "" {
+		return nil, fmt.Errorf("source %q has no event with fields required by rule %q", rule.LogSource, rule.ID)
+	}
+	conditions := make([]config.YAML09Condition, 0, 4)
+	if rule.PathRegex != "" {
+		conditions = append(conditions, config.YAML09Condition{Field: "path", Operator: "regex", Value: rule.PathRegex})
+	}
+	if rule.QueryRegex != "" {
+		conditions = append(conditions, config.YAML09Condition{Field: "query", Operator: "regex", Value: rule.QueryRegex})
+	}
+	if len(rule.Statuses) > 0 {
+		conditions = append(conditions, config.YAML09Condition{Field: "status", Operator: "in", Value: rule.Statuses})
+	}
+	if len(rule.Methods) > 0 {
+		conditions = append(conditions, config.YAML09Condition{Field: "method", Operator: "in", Value: rule.Methods})
+	}
+	if len(conditions) == 0 {
+		conditions = append(conditions, config.YAML09Condition{Field: "ip", Operator: "exists"})
+	}
+	blockDuration := time.Duration(0)
+	permanent := rule.BlockDuration == "permanent"
+	if rule.BlockDuration != "" && !permanent {
+		blockDuration, err = time.ParseDuration(rule.BlockDuration)
+		if err != nil || blockDuration <= 0 {
+			return nil, fmt.Errorf("invalid block duration for rule %q", rule.ID)
+		}
+	}
+	repeatMax := time.Duration(0)
+	if rule.RepeatBlockMaxDuration != "" {
+		repeatMax, err = time.ParseDuration(rule.RepeatBlockMaxDuration)
+		if err != nil || repeatMax <= 0 {
+			return nil, fmt.Errorf("invalid repeat block maximum for rule %q", rule.ID)
+		}
+	}
+	value := map[string]any{
+		"event": rule.LogSource + "." + eventID, "conditions": conditions, "window": window.String(),
+		"threshold": rule.Threshold, "group_by": []string{"ip"}, "action": actionID,
+	}
+	if blockDuration > 0 {
+		value["block_duration"] = blockDuration.String()
+	}
+	if permanent {
+		value["block_permanent"] = true
+	}
+	if rule.RepeatBlockMultiplier > 1 {
+		value["repeat_block_multiplier"] = rule.RepeatBlockMultiplier
+	}
+	if repeatMax > 0 {
+		value["repeat_block_max_duration"] = repeatMax.String()
+	}
+	encoded, err := yaml.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(encoded, &doc); err != nil || len(doc.Content) != 1 {
+		return nil, fmt.Errorf("encode YAML rule %q", rule.ID)
+	}
+	return doc.Content[0], nil
 }
 
 func panelRule(cfg config.YAML09Config, id string) Rule {
@@ -321,17 +555,23 @@ func validatePanelRuleNoop(cfg config.YAML09Config, id string, patch RuleUpdate)
 	if patch.IgnoreIPs != nil && len(*patch.IgnoreIPs) > 0 {
 		return unsupported("ignore_ips")
 	}
-	if patch.Action != nil && *patch.Action != projected.Action {
-		return unsupported("action")
+	if patch.Action != nil && *patch.Action != config.RuleActionDryRun && *patch.Action != config.RuleActionSoftBlock && *patch.Action != config.RuleActionNFTables && *patch.Action != config.RuleActionIPTables {
+		return fmt.Errorf("unsupported action %q for rule %q", *patch.Action, id)
 	}
-	if patch.BlockDuration != nil && *patch.BlockDuration != projected.BlockDuration {
-		return unsupported("block_duration")
+	if patch.BlockDuration != nil && *patch.BlockDuration != "" && *patch.BlockDuration != "permanent" {
+		duration, err := time.ParseDuration(*patch.BlockDuration)
+		if err != nil || duration <= 0 {
+			return fmt.Errorf("invalid block duration for rule %q", id)
+		}
 	}
-	if patch.RepeatBlockMultiplier != nil && *patch.RepeatBlockMultiplier != projected.RepeatBlockMultiplier {
-		return unsupported("repeat_block_multiplier")
+	if patch.RepeatBlockMultiplier != nil && (*patch.RepeatBlockMultiplier < 1 || *patch.RepeatBlockMultiplier > 100) {
+		return fmt.Errorf("invalid repeat block multiplier for rule %q", id)
 	}
-	if patch.RepeatBlockMaxDuration != nil && *patch.RepeatBlockMaxDuration != projected.RepeatBlockMaxDuration {
-		return unsupported("repeat_block_max_duration")
+	if patch.RepeatBlockMaxDuration != nil && *patch.RepeatBlockMaxDuration != "" {
+		duration, err := time.ParseDuration(*patch.RepeatBlockMaxDuration)
+		if err != nil || duration <= 0 {
+			return fmt.Errorf("invalid repeat block maximum for rule %q", id)
+		}
 	}
 	if patch.Threshold != nil && *patch.Threshold < 1 {
 		return fmt.Errorf("threshold for rule %q must be at least 1", id)

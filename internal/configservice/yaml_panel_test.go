@@ -75,6 +75,79 @@ func TestSaveYAML09PanelChangesPreservesArbitraryConditions(t *testing.T) {
 	}
 }
 
+func TestSaveYAML09PanelAddsAndDeletesRulesThroughExistingForm(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(yamlEditFixture), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := &Service{Path: path}
+	before, err := s.ReadYAML09()
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := s.SaveYAML09(Update{
+		Revision:    before.Revision,
+		DeleteRules: []string{"second"},
+		AddRules: []Rule{{
+			ID: "api", Enabled: true, Type: "rate", Action: config.RuleActionNFTables,
+			LogSource: "access", PathRegex: `^/api/`, Window: "30s", Threshold: 5,
+			GroupBy: "ip", RepeatBlockMultiplier: 1,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(updated.Rules) != 2 || updated.Rules[0].ID != "api" {
+		t.Fatalf("updated rule list = %+v", updated.Rules)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.DecodeYAML09(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("saved YAML is invalid: %v", err)
+	}
+	if _, exists := cfg.Rules["second"]; exists {
+		t.Fatal("deleted rule remains in YAML")
+	}
+	created, exists := cfg.Rules["api"]
+	if !exists || created.Event != "access.request" || created.Window.String() != "30s" || created.Threshold != 5 || created.Action != "firewall" {
+		t.Fatalf("created YAML rule = %+v", created)
+	}
+}
+
+func TestSaveYAML09PanelEditsActionAndLeaseFields(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(yamlEditFixture), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := &Service{Path: path}
+	before, err := s.ReadYAML09()
+	if err != nil {
+		t.Fatal(err)
+	}
+	action, duration, multiplier, maximum := config.RuleActionIPTables, "2h", 3, "24h"
+	_, err = s.SaveYAML09(Update{Revision: before.Revision, Rules: map[string]RuleUpdate{
+		"home": {Action: &action, BlockDuration: &duration, RepeatBlockMultiplier: &multiplier, RepeatBlockMaxDuration: &maximum},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.DecodeYAML09(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("saved YAML is invalid: %v", err)
+	}
+	rule := cfg.Rules["home"]
+	if cfg.Actions[rule.Action].Backend != "iptables" || rule.BlockDuration.String() != "2h0m0s" || rule.RepeatBlockMultiplier != 3 || rule.RepeatBlockMaxDuration.String() != "24h0m0s" {
+		t.Fatalf("saved rule/action = %+v / %+v", rule, cfg.Actions[rule.Action])
+	}
+}
+
 func TestSaveYAML09PanelRejectsUnsupportedMutationWithoutWriting(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(path, []byte(yamlEditFixture), 0600); err != nil {
