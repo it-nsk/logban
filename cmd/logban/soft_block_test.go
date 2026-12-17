@@ -35,3 +35,21 @@ func TestSoftBlockDoctorRejectsUnreadableConfig(t *testing.T) {
 		t.Fatalf("expected config error, got %v", err)
 	}
 }
+
+func TestSoftBlockDoctorReadsYAML09Configuration(t *testing.T) {
+	var out bytes.Buffer
+	err := softBlockCommand(context.Background(), []string{
+		"doctor", "--config", "../../config.yaml", "--site", "main",
+		"--feed-socket", filepath.Join(t.TempDir(), "missing-feed.sock"),
+		"--check-socket", filepath.Join(t.TempDir(), "missing-check.sock"),
+		"--nginx-binary", filepath.Join(t.TempDir(), "missing-nginx"),
+	}, &out)
+	if err != nil {
+		t.Fatalf("doctor returned command error: %v", err)
+	}
+	for _, expected := range []string{"config: OK (rule actions)", "site main: OK", "feed socket: MISSING"} {
+		if !strings.Contains(out.String(), expected) {
+			t.Errorf("doctor output missing %q:\n%s", expected, out.String())
+		}
+	}
+}
