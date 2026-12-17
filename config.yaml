@@ -23,6 +23,7 @@ sources:
   nginx_access_log1:
     type: file
     path: /var/log/nginx/site_logban.log
+    log_format: '$remote_addr - - [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" "$logban_response_origin"'
     events:
       nginx_access_1:
         # Имена capture-групп совпадают с именами полей в parse.

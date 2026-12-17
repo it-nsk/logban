@@ -423,7 +423,7 @@ function initRules(samples, sourceList) {
     const hostNeedle = escapedHost || 'ВАШ_ДОМЕН';
     const documentText =
       '# 1. Сгенерировать Nginx-файлы для сайта ' + id + '\n' +
-      'sudo /usr/local/bin/logban nginx-snippet --config /etc/logban/config.json --site ' + id +
+      'sudo /usr/local/bin/logban nginx-snippet --config /etc/logban/config.yaml --site ' + id +
       ' --output ' + snippet + ' --write\n\n' +
       (hasWildcard ? '# При обновлении существующего сайта замените старые include на новые пути ниже. Старые файлы сохранены для отката.\n\n' : '') +
       '# 2. Открыть главный конфиг Nginx. Внутри http { ... } вставить:\n' +

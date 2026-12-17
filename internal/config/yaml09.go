@@ -54,6 +54,7 @@ type YAML09Site struct {
 type YAML09Source struct {
 	Type          string                 `yaml:"type"`
 	Path          string                 `yaml:"path"`
+	LogFormat     string                 `yaml:"log_format,omitempty"`
 	Command       []string               `yaml:"command,omitempty"`
 	StartPosition string                 `yaml:"start_position"`
 	Journal       *YAML09Journal         `yaml:"journal,omitempty"`
@@ -137,6 +138,7 @@ type yaml09RawSite struct {
 type yaml09RawSource struct {
 	Type          string                    `yaml:"type"`
 	Path          string                    `yaml:"path"`
+	LogFormat     string                    `yaml:"log_format,omitempty"`
 	Command       []string                  `yaml:"command,omitempty"`
 	StartPosition string                    `yaml:"start_position,omitempty"`
 	Journal       *yaml09RawJournal         `yaml:"journal,omitempty"`
@@ -323,6 +325,11 @@ func validateYAML09(raw yaml09Raw) (YAML09Config, error) {
 		if source.Type != "file" && source.Type != "journald" && source.Type != "pipe" {
 			return YAML09Config{}, fmt.Errorf("sources[%q].type must be file, journald, or pipe", sourceID)
 		}
+		if source.LogFormat != "" {
+			if source.Type != "file" || strings.ContainsAny(source.LogFormat, "\x00\r\n") {
+				return YAML09Config{}, fmt.Errorf("sources[%q].log_format is only valid for a single-line file source", sourceID)
+			}
+		}
 		if len(source.Events) == 0 {
 			return YAML09Config{}, fmt.Errorf("sources[%q].events must contain at least one event", sourceID)
 		}
@@ -397,7 +404,7 @@ func validateYAML09(raw yaml09Raw) (YAML09Config, error) {
 			}
 			events[eventID] = parsed
 		}
-		result.Sources[sourceID] = YAML09Source{Type: source.Type, Path: path, Command: command, StartPosition: startPosition, Journal: journal, Events: events}
+		result.Sources[sourceID] = YAML09Source{Type: source.Type, Path: path, LogFormat: source.LogFormat, Command: command, StartPosition: startPosition, Journal: journal, Events: events}
 	}
 
 	for actionID, action := range raw.Actions {

@@ -142,6 +142,14 @@ func TestRunYAML09PipeProcessesUniversalEventBeforeReturningEOF(t *testing.T) {
 		t.Fatal(err)
 	}
 	document := strings.ReplaceAll(string(sample), "/var/lib/logban/db.sqlite", databasePath)
+	lines := strings.Split(document, "\n")
+	filtered := lines[:0]
+	for _, line := range lines {
+		if !strings.HasPrefix(line, "    log_format:") {
+			filtered = append(filtered, line)
+		}
+	}
+	document = strings.Join(filtered, "\n")
 	document = strings.Replace(document, "    type: file\n    path: /var/log/nginx/site_logban.log", fmt.Sprintf("    type: pipe\n    command:\n      - %q\n      - %q\n      - %q", executable, "-test.run=^TestRunYAML09PipeProcessesUniversalEventBeforeReturningEOF$", "arg with spaces"), 1)
 	document = strings.Replace(document, "    threshold: 8\n", "    threshold: 1\n", 1)
 	document = strings.Replace(document, "    action: challenge_1\n", "    action: observe\n", 1)

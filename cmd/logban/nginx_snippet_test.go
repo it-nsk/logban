@@ -69,3 +69,19 @@ func TestNginxSnippetPreviewAndWrite(t *testing.T) {
 		t.Fatalf("modified file error = %v", err)
 	}
 }
+
+func TestNginxSnippetReadsYAML09Configuration(t *testing.T) {
+	outputDir := filepath.Join(t.TempDir(), "snippets")
+	var output bytes.Buffer
+	err := executeCommand(context.Background(), []string{
+		"nginx-snippet", "--config", "../../config.yaml", "--site", "main", "--output", outputDir,
+	}, slog.Default(), &output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []string{"log_format logban_main_nginx_access_log1", "$logban_response_origin", "auth_request /__logban_check;"} {
+		if !strings.Contains(output.String(), expected) {
+			t.Errorf("YAML snippet output missing %q:\n%s", expected, output.String())
+		}
+	}
+}
