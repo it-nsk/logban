@@ -215,7 +215,12 @@ func patchYAML09Panel(data []byte, cfg config.YAML09Config, update Update) ([]by
 	}
 	system := mappingValue(root, "system")
 	changed := false
+	deletedIDs := make(map[string]bool, len(update.DeleteRules))
 	for _, id := range update.DeleteRules {
+		if deletedIDs[id] {
+			return nil, false, fmt.Errorf("rule %q appears more than once in delete_rules", id)
+		}
+		deletedIDs[id] = true
 		if _, exists := cfg.Rules[id]; !exists {
 			return nil, false, fmt.Errorf("unknown rule %q", id)
 		}
@@ -262,6 +267,11 @@ func patchYAML09Panel(data []byte, cfg config.YAML09Config, update Update) ([]by
 		changed = true
 	}
 	for id, patch := range update.Rules {
+		for _, added := range update.AddRules {
+			if added.ID == id {
+				return nil, false, fmt.Errorf("rule %q cannot be added and updated in one request", id)
+			}
+		}
 		rule, exists := cfg.Rules[id]
 		if !exists {
 			return nil, false, fmt.Errorf("unknown rule %q", id)
@@ -273,6 +283,19 @@ func patchYAML09Panel(data []byte, cfg config.YAML09Config, update Update) ([]by
 		if node == nil || node.Kind != yaml.MappingNode {
 			return nil, false, fmt.Errorf("cannot edit indirect YAML rule %q", id)
 		}
+		if patch.LogSource != nil && *patch.LogSource != strings.SplitN(rule.Event, ".", 2)[0] {
+			source, exists := cfg.Sources[*patch.LogSource]
+			if !exists {
+				return nil, false, fmt.Errorf("unknown source %q", *patch.LogSource)
+			}
+			eventID := matchingPanelEvent(source, rule.Conditions)
+			if eventID == "" {
+				return nil, false, fmt.Errorf("source %q has no event matching the rule conditions", *patch.LogSource)
+			}
+			setScalar(node, "event", *patch.LogSource+"."+eventID)
+			rule.Event = *patch.LogSource + "." + eventID
+			changed = true
+		}
 		if patch.Window != nil && rule.Window.String() != *patch.Window {
 			setScalar(node, "window", *patch.Window)
 			changed = true
@@ -282,7 +305,31 @@ func patchYAML09Panel(data []byte, cfg config.YAML09Config, update Update) ([]by
 			changed = true
 		}
 		if patch.PathRegex != nil && *patch.PathRegex != panelConditionValue(rule.Conditions, "path", "regex") {
-			if err := patchPathRegex(root, cfg, id, *patch.PathRegex); err != nil {
+			pathCfg := cfg
+			pathCfg.Rules = make(map[string]config.YAML09Rule, len(cfg.Rules))
+			for key, value := range cfg.Rules {
+				pathCfg.Rules[key] = value
+			}
+			pathCfg.Rules[id] = rule
+			if err := patchPathRegex(root, pathCfg, id, *patch.PathRegex); err != nil {
+				return nil, false, err
+			}
+			changed = true
+		}
+		if patch.QueryRegex != nil && *patch.QueryRegex != panelConditionValue(rule.Conditions, "query", "regex") {
+			if err := patchPanelCondition(node, "query", "regex", *patch.QueryRegex, *patch.QueryRegex != ""); err != nil {
+				return nil, false, err
+			}
+			changed = true
+		}
+		if patch.Statuses != nil && !slices.Equal(*patch.Statuses, panelIntConditions(rule.Conditions, "status")) {
+			if err := patchPanelCondition(node, "status", "in", *patch.Statuses, len(*patch.Statuses) != 0); err != nil {
+				return nil, false, err
+			}
+			changed = true
+		}
+		if patch.Methods != nil && !slices.Equal(*patch.Methods, panelStringConditions(rule.Conditions, "method")) {
+			if err := patchPanelCondition(node, "method", "in", *patch.Methods, len(*patch.Methods) != 0); err != nil {
 				return nil, false, err
 			}
 			changed = true
@@ -334,6 +381,59 @@ func patchYAML09Panel(data []byte, cfg config.YAML09Config, update Update) ([]by
 	}
 	encoded, err := yaml.Marshal(&document)
 	return encoded, true, err
+}
+
+func matchingPanelEvent(source config.YAML09Source, conditions []config.YAML09Condition) string {
+	for _, eventID := range sortedYAMLKeys(source.Events) {
+		event := source.Events[eventID]
+		fields := map[string]request.FieldType{"timestamp": request.FieldDateTime}
+		if event.Parse.IP == "ip" {
+			fields["ip"] = request.FieldIP
+		}
+		for field, fieldType := range event.Parse.Fields {
+			fields[field] = fieldType
+		}
+		valid := true
+		for _, condition := range conditions {
+			fieldType, ok := fields[condition.Field]
+			if !ok || (condition.Operator == "regex" && fieldType != request.FieldString) {
+				valid = false
+				break
+			}
+		}
+		if valid {
+			return eventID
+		}
+	}
+	return ""
+}
+
+func patchPanelCondition(rule *yaml.Node, field, operator string, value any, include bool) error {
+	conditions := mappingValue(rule, "conditions")
+	if conditions == nil || conditions.Kind != yaml.SequenceNode {
+		return fmt.Errorf("rule conditions must be a sequence")
+	}
+	kept := conditions.Content[:0]
+	for _, item := range conditions.Content {
+		if scalarValue(mappingValue(item, "field")) == field {
+			continue
+		}
+		kept = append(kept, item)
+	}
+	conditions.Content = kept
+	if !include {
+		return nil
+	}
+	encoded, err := yaml.Marshal(config.YAML09Condition{Field: field, Operator: operator, Value: value})
+	if err != nil {
+		return err
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(encoded, &doc); err != nil || len(doc.Content) != 1 {
+		return fmt.Errorf("encode condition for field %q", field)
+	}
+	conditions.Content = append(conditions.Content, doc.Content[0])
+	return nil
 }
 
 func actionForPanel(action string) config.YAML09Action {
@@ -533,17 +633,26 @@ func validatePanelRuleNoop(cfg config.YAML09Config, id string, patch RuleUpdate)
 	if patch.Enabled != nil && *patch.Enabled != projected.Enabled {
 		return unsupported("enabled")
 	}
-	if patch.LogSource != nil && *patch.LogSource != projected.LogSource {
-		return unsupported("log_source")
+	if patch.QueryRegex != nil && len(*patch.QueryRegex) > 4096 {
+		return fmt.Errorf("query_regex for rule %q exceeds 4096 bytes", id)
 	}
-	if patch.QueryRegex != nil && *patch.QueryRegex != projected.QueryRegex {
-		return unsupported("query_regex")
+	if patch.QueryRegex != nil && *patch.QueryRegex != "" {
+		if _, err := regexp.Compile(*patch.QueryRegex); err != nil {
+			return fmt.Errorf("invalid query_regex for rule %q: %w", id, err)
+		}
 	}
-	if patch.Statuses != nil && !slices.Equal(*patch.Statuses, projected.Statuses) {
-		return unsupported("statuses")
+	if patch.Statuses != nil {
+		if len(*patch.Statuses) > 100 {
+			return fmt.Errorf("too many statuses for rule %q", id)
+		}
+		for _, status := range *patch.Statuses {
+			if status < 100 || status > 599 {
+				return fmt.Errorf("invalid HTTP status %d for rule %q", status, id)
+			}
+		}
 	}
-	if patch.Methods != nil && !slices.Equal(*patch.Methods, projected.Methods) {
-		return unsupported("methods")
+	if patch.Methods != nil && len(*patch.Methods) > 64 {
+		return fmt.Errorf("too many methods for rule %q", id)
 	}
 	if patch.GroupBy != nil && *patch.GroupBy != projected.GroupBy {
 		return unsupported("group_by")

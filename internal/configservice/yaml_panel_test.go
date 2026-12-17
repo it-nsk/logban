@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -174,6 +175,102 @@ func TestSaveYAML09PanelUpdatesCaptchaCookieTTL(t *testing.T) {
 	if cfg.SoftBlock.CookieTTL.String() != "45m0s" {
 		t.Fatalf("cookie TTL = %s", cfg.SoftBlock.CookieTTL)
 	}
+}
+
+func TestSaveYAML09PanelEditsTypedConditions(t *testing.T) {
+	content := `system: {database: /tmp/state.sqlite, whitelist: [], rewrite_history: false, release_missing: false}
+sources:
+  access:
+    type: file
+    path: /tmp/access.log
+    events:
+      request:
+        match: '^(?P<timestamp>\S+) (?P<ip>\S+) (?P<path>\S+) (?P<method>\S+) (?P<query>\S+) (?P<status>\d+)$'
+        parse:
+          timestamp: {type: datetime, format: RFC3339Nano}
+          ip: ip
+          fields: {path: string, method: string, query: string, status: int}
+actions: {observe: {type: void, dedupe_for: 1m}}
+rules:
+  home:
+    event: access.request
+    conditions: [{field: path, operator: exists}]
+    window: 10s
+    threshold: 5
+    group_by: [ip]
+    action: observe
+`
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := &Service{Path: path}
+	before, err := s.ReadYAML09()
+	if err != nil {
+		t.Fatal(err)
+	}
+	query, methods, statuses := `^admin=`, []string{"GET", "HEAD"}, []int{403, 500}
+	if _, err := s.SaveYAML09(Update{Revision: before.Revision, Rules: map[string]RuleUpdate{
+		"home": {QueryRegex: &query, Methods: &methods, Statuses: &statuses},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.DecodeYAML09(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("saved YAML is invalid: %v", err)
+	}
+	rule := cfg.Rules["home"]
+	if panelConditionValue(rule.Conditions, "query", "regex") != query || !slices.Equal(panelStringConditions(rule.Conditions, "method"), methods) || !slices.Equal(panelIntConditions(rule.Conditions, "status"), statuses) {
+		t.Fatalf("typed conditions = %+v", rule.Conditions)
+	}
+	pathExists := false
+	for _, condition := range rule.Conditions {
+		pathExists = pathExists || condition.Field == "path" && condition.Operator == "exists"
+	}
+	if !pathExists {
+		t.Fatalf("unrelated path condition was lost: %+v", rule.Conditions)
+	}
+}
+
+func TestSaveYAML09PanelChangesRuleSource(t *testing.T) {
+	content := strings.Replace(yamlEditFixture, "actions:\n", `  second:
+    type: file
+    path: /tmp/second.log
+    events:
+      request_second:
+        match: '^(?P<timestamp>.+) (?P<ip>\\S+) (?P<path>\\S+) (?P<flag>\\S+)$'
+        parse:
+          timestamp: {type: datetime, format: RFC3339Nano}
+          ip: ip
+          fields: {path: string, flag: bool}
+actions:
+`, 1)
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := &Service{Path: path}
+	before, err := s.ReadYAML09()
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := "second"
+	updated, err := s.SaveYAML09(Update{Revision: before.Revision, Rules: map[string]RuleUpdate{
+		"home": {LogSource: &source},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rule := range updated.Rules {
+		if rule.ID == "home" && rule.LogSource == "second" {
+			return
+		}
+	}
+	t.Fatalf("updated rule source missing: %+v", updated.Rules)
 }
 
 func TestSaveYAML09PanelRejectsUnsupportedMutationWithoutWriting(t *testing.T) {
