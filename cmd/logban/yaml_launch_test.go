@@ -114,7 +114,7 @@ func TestLaunchYAML09DoesNotInitializeBackendForVoidOrChallenge(t *testing.T) {
 	}
 }
 
-func TestLaunchYAML09PassesWebSocketForReadOnlyPreview(t *testing.T) {
+func TestLaunchYAML09PassesWebSocket(t *testing.T) {
 	cfg := yamlLaunchConfig("nftables", "iptables")
 	webPath := "/tmp/config-preview.sock"
 	var got app.RunOptions

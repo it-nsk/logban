@@ -1,5 +1,4 @@
 # Целевой пример конфигурации 0.9.
-# Фиксирует согласованный контракт; текущий код пока читает JSON 0.8.x.
 
 system:
   database: /var/lib/logban/db.sqlite
@@ -71,6 +70,4 @@ actions:
     type: firewall
     backend: iptables
 
-# challenge и firewall хранят текущие leases в общей таблице действий.
-# История действий хранится отдельно; ключи таблицы и миграция фиксируются
-# отдельным контрактом перед этапом DB-миграции.
+# CAPTCHA хранится в soft_block_decisions, сетевые блокировки — в active_blocks.

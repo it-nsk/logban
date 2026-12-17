@@ -7,7 +7,7 @@ async function loadPanel() {
   const names = configState.config.rules.map(r=>r.id);
   const palette = ['#d78c34','#10828f','#9370b5','#4385f5'];
   const rules = names.map((name,index)=>({name,color:palette[index%palette.length]}));
-  const sources = configState.config.sources.filter(s => ['nginx_combined','nginx_custom'].includes(s.format) &&
+  const sources = configState.config.sources.filter(s => s.traffic || ['nginx_combined','nginx_custom'].includes(s.format) &&
     (s.format === 'nginx_combined' || (s.log_format || '').includes('$request') && (s.log_format || '').includes('$body_bytes_sent'))).map(s=>s.id);
   const renderBlocks = initBlocks(blocks, configState.config.manual_action, () => configState.config);
   const range = initIncidents({snapshot:Date.now(),rules,frames},incidents);

@@ -325,7 +325,9 @@ func TestRunYAML09RequiresSupportedSockets(t *testing.T) {
 	}
 }
 
-func TestRunYAML09StartsReadOnlyConfigPreviewSocket(t *testing.T) {
+func TestRunYAML09WebControl(t *testing.T) {
+	t.Setenv("LOGBAN_AUTO_APPLY", "0")
+
 	directory := t.TempDir()
 	databasePath := filepath.Join(directory, "state.sqlite")
 	logPath := filepath.Join(directory, "access.log")
@@ -378,11 +380,18 @@ func TestRunYAML09StartsReadOnlyConfigPreviewSocket(t *testing.T) {
 	if err != nil || updated.Revision == preview.Revision {
 		t.Fatalf("YAML rule update through preview socket: revision %q err=%v", updated.Revision, err)
 	}
-	if _, err := client.Config(context.Background()); err == nil {
-		t.Fatal("preview-only socket exposed legacy config API")
+	state, err := client.Config(ctx)
+	if err != nil || state.Config.Revision != updated.Revision || len(state.Config.Rules) != 1 || state.Config.Rules[0].Threshold != threshold || state.RestartRequired == nil || !*state.RestartRequired {
+		t.Fatalf("config after save = %+v, err=%v", state, err)
 	}
-	if _, err := client.SaveRules(context.Background(), configservice.Update{}); err == nil {
-		t.Fatal("preview-only socket exposed config mutation API")
+	if _, err := client.Dashboard(ctx, time.Now().Add(-time.Hour), time.Now(), 0, 100); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.SoftBlocks(ctx, 100); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.ReconcileBlocks(ctx); err == nil {
+		t.Fatal("unexpected firewall without enabled backend")
 	}
 	cancel()
 	select {

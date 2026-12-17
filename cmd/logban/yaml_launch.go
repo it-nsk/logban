@@ -147,9 +147,6 @@ func launchYAML09(ctx context.Context, args []string, options runOptions, cfg co
 			return fmt.Errorf("reconcile disabled YAML 0.9 firewalls: %w", err)
 		}
 	}
-	if options.WebSocket != "" {
-		logger.Warn("YAML 0.9 web socket exposes read-only config preview; config editing is unavailable")
-	}
 	if len(plan.DropCaps) == 0 {
 		return hooks.run(ctx, yamlRunOptions(options, plan, softFeedGroupID), logger)
 	}

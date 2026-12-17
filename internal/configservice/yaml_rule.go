@@ -3,11 +3,8 @@ package configservice
 import (
 	"bytes"
 	"fmt"
-	"os"
-	"path/filepath"
 
 	"github.com/it-nsk/logban/internal/config"
-	"golang.org/x/sys/unix"
 	"gopkg.in/yaml.v3"
 )
 
@@ -35,15 +32,11 @@ type YAML09RuleUpdate struct {
 func (s *Service) SaveYAML09Rule(ruleID string, update YAML09RuleUpdate) (YAMLPreview, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	lock, err := os.OpenFile(s.Path+".lock", os.O_CREATE|os.O_RDWR, 0600)
+	lock, err := acquireYAMLConfigLock(s.Path)
 	if err != nil {
-		return YAMLPreview{}, fmt.Errorf("config directory is not writable: %w", err)
+		return YAMLPreview{}, err
 	}
-	defer lock.Close()
-	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		return YAMLPreview{}, ErrConflict
-	}
-	defer unix.Flock(int(lock.Fd()), unix.LOCK_UN)
+	defer releaseYAMLConfigLock(lock)
 
 	data, info, err := s.read()
 	if err != nil {
@@ -66,49 +59,7 @@ func (s *Service) SaveYAML09Rule(ruleID string, update YAML09RuleUpdate) (YAMLPr
 	if _, err := config.DecodeYAML09(bytes.NewReader(patched)); err != nil {
 		return YAMLPreview{}, fmt.Errorf("invalid YAML 0.9 rule update: %w", err)
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(s.Path), ".logban-config-*")
-	if err != nil {
-		return YAMLPreview{}, err
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if err := tmp.Chmod(info.Mode().Perm()); err != nil {
-		_ = tmp.Close()
-		return YAMLPreview{}, err
-	}
-	if stat, ok := info.Sys().(*unix.Stat_t); ok {
-		if err := tmp.Chown(-1, int(stat.Gid)); err != nil {
-			_ = tmp.Close()
-			return YAMLPreview{}, err
-		}
-	}
-	if _, err := tmp.Write(patched); err != nil {
-		_ = tmp.Close()
-		return YAMLPreview{}, err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return YAMLPreview{}, err
-	}
-	if err := tmp.Close(); err != nil {
-		return YAMLPreview{}, err
-	}
-	latest, _, err := s.read()
-	if err != nil {
-		return YAMLPreview{}, err
-	}
-	if revision(latest) != update.Revision {
-		return YAMLPreview{}, ErrConflict
-	}
-	if err := os.Rename(tmpName, s.Path); err != nil {
-		return YAMLPreview{}, err
-	}
-	dir, err := os.Open(filepath.Dir(s.Path))
-	if err != nil {
-		return YAMLPreview{}, err
-	}
-	defer dir.Close()
-	if err := dir.Sync(); err != nil {
+	if err := s.writeYAML(patched, info, update.Revision); err != nil {
 		return YAMLPreview{}, err
 	}
 	return previewFromYAML(patched)

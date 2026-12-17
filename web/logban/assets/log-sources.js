@@ -93,8 +93,8 @@ function initSources(initial) {
       const file = row.insertCell();
       file.className = 'font-monospace text-break';
       file.textContent = source.format === 'journald' ? 'journald' : source.path;
-      row.insertCell().textContent = formats[source.format].label;
-      if (editable) {
+      row.insertCell().textContent = formats[source.format]?.label ?? source.format;
+      if (editable && formats[source.format]) {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'btn btn-sm btn-outline-secondary';

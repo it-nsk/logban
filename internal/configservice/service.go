@@ -65,10 +65,13 @@ type Document struct {
 }
 type Source struct {
 	Domains   []string `json:"domains,omitempty"`
-	ID        string `json:"id"`
-	Path      string `json:"path"`
-	Format    string `json:"format"`
-	LogFormat string `json:"log_format,omitempty"`
+	ID        string   `json:"id"`
+	Path      string   `json:"path"`
+	Format    string   `json:"format"`
+	LogFormat string   `json:"log_format,omitempty"`
+	Type      string   `json:"type,omitempty"`
+	Events    []string `json:"events,omitempty"`
+	Traffic   bool     `json:"traffic,omitempty"`
 }
 type Update struct {
 	Revision  string                `json:"revision"`

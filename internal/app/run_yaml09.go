@@ -20,6 +20,7 @@ import (
 	"github.com/it-nsk/logban/internal/action"
 	"github.com/it-nsk/logban/internal/blockmanager"
 	"github.com/it-nsk/logban/internal/blockpolicy"
+	"github.com/it-nsk/logban/internal/challengeadmin"
 	"github.com/it-nsk/logban/internal/config"
 	"github.com/it-nsk/logban/internal/configservice"
 	"github.com/it-nsk/logban/internal/control"
@@ -74,10 +75,6 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 	}
 	if config09HasFirewall(config09) && opts.ControlSocketPath == "" {
 		return fmt.Errorf("YAML 0.9 firewall actions require --control-socket")
-	}
-	if opts.FromStart {
-		// YAML 0.9 has no persisted start position; the explicit CLI override
-		// remains the only way to read a complete file instead of tailing it.
 	}
 	definitions := make(map[string]*parser.YAML09SourceParser, len(config09.Sources))
 	for sourceID, source := range config09.Sources {
@@ -227,19 +224,43 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 		go func() { localErrors <- control.Serve(localCtx, opts.ControlSocketPath, blockManager) }()
 	}
 	if opts.WebSocketPath != "" {
+		digest := sha256.Sum256(data)
+		webReader, err := storage.OpenReader(config09.System.Database)
+		if err != nil {
+			return fmt.Errorf("open YAML web statistics reader: %w", err)
+		}
 		ready := make(chan struct{})
-		previewService := &webcontrol.Service{
-			Ready:       ready,
-			Config:      &configservice.Service{Path: opts.Config},
-			PreviewOnly: true,
+		service := &webcontrol.Service{
+			Ready:     ready,
+			Config:    &configservice.Service{Path: opts.Config},
+			YAML:      true,
+			Stats:     webReader,
+			Challenge: &challengeadmin.Client{},
+			Status:    webcontrol.Status{ConfigRevision: hex.EncodeToString(digest[:]), StartedAt: time.Now(), BlockMode: legacySoftConfig.BlockMode},
+		}
+		if len(allFirewallActions) > 0 {
+			service.Reconcile = blockManager.ReconcileFirewall
+			service.Unblock = blockManager.Unblock
+			service.ManualBlock = blockManager.ManualBlock
+			service.OnConfigSaved = func(ctx context.Context, document configservice.Document) error {
+				blockManager.SetWhitelist(universalWhitelist(document.IgnoreIPs))
+				return blockManager.RemoveConfiguredWhitelist(ctx, nil)
+			}
+		}
+		if !opts.Once && envValue("LOGBAN_AUTO_APPLY", "ANTIDDOS_AUTO_APPLY") == "1" {
+			service.ApplyConfig = func() { cancelCause(ErrConfigRestart) }
 		}
 		localServers++
-		go func() { localErrors <- webcontrol.Serve(localCtx, opts.WebSocketPath, previewService) }()
+		go func() {
+			err := webcontrol.Serve(localCtx, opts.WebSocketPath, service)
+			webReader.Close()
+			localErrors <- err
+		}()
 		select {
 		case <-ready:
 		case err := <-localErrors:
 			localServers--
-			return fmt.Errorf("start YAML 0.9 config preview socket: %w", err)
+			return fmt.Errorf("start YAML web control socket: %w", err)
 		case <-localCtx.Done():
 			return localCtx.Err()
 		}
