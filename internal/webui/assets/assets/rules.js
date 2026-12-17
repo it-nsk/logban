@@ -71,7 +71,6 @@ function initRules(samples, sourceList) {
       save.disabled = false;
     }
   });
-  checkYAMLAvailability();
   const pager = createTablePager(get, render);
   const defaults = {
     id: '', enabled: true, source: '', path: '^/', query: '', statuses: '',
@@ -714,6 +713,7 @@ function initRules(samples, sourceList) {
   window.logbanRuleNames = () => rules.map(rule => rule.id);
   updateActionOptions();
   document.addEventListener('logban-config', refresh);
+  checkYAMLAvailability();
   refresh();
   loadHistoryStatus();
 }
