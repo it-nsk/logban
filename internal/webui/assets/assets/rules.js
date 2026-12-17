@@ -196,6 +196,7 @@ function initRules(samples, sourceList) {
           try {
             history.disabled = true;
             let job = activeJob = await requestAPI('history/rules/' + encodeURIComponent(rule.id) + '/rewrite', 'POST', {});
+            history.hidden = true;
             cancel.hidden = false;
             const status = get('status');
             while (job.state === 'queued' || job.state === 'running') {
@@ -217,7 +218,7 @@ function initRules(samples, sourceList) {
               ' · строк: ' + result.lines + ' · распознано: ' + result.parsed +
               ' · некорректных: ' + result.malformed + ' · срабатываний: ' + result.detections;
           } catch (error) { get('status').textContent = error.message; }
-          finally { history.disabled = false; cancel.remove(); }
+          finally { history.hidden = false; history.disabled = false; cancel.remove(); }
         });
         const remove = iconButton('trash', 'Удалить ' + rule.id, 'btn-outline-danger');
         remove.addEventListener('click', () => {
