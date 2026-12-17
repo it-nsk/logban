@@ -371,6 +371,10 @@ func inspectFile(ctx context.Context, file candidate, logParser parser.Parser, o
 	scanner.Buffer(make([]byte, min(options.MaxLineBytes, 64*1024)), options.MaxLineBytes)
 	var previous time.Time
 	for scanner.Scan() {
+		if err := historicalYield(ctx, report.Lines+1); err != nil {
+			report.Err = err
+			break
+		}
 		if err := ctx.Err(); err != nil {
 			report.Err = err
 			break

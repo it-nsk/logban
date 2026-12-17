@@ -294,7 +294,7 @@ func buildUniversalSortChunks(ctx context.Context, files []candidate, logParser 
 		chunks = append(chunks, path)
 		records = nil
 		memoryBytes = 0
-		return nil
+		return historicalYield(ctx, 1000)
 	}
 	for fileOrdinal, file := range files {
 		fileParser := logParser
