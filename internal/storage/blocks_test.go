@@ -371,3 +371,108 @@ func TestDashboardMarksOnlyCurrentLeasesActive(t *testing.T) {
 		t.Fatalf("active flags = %+v", active)
 	}
 }
+
+func TestDashboardMatchesFirewallAndChallengeLeasesExactly(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dashboard-leases.sqlite")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	expires := now.Add(time.Hour)
+
+	firewallIP := netip.MustParseAddr("192.0.2.41")
+	if err := store.RecordBlock(ctx, firewallIP, "firewall-rule", now, expires); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`UPDATE active_blocks SET expires_at_unix_ms=expires_at_unix_ms+1 WHERE ip=?`, firewallIP.String()); err != nil {
+		t.Fatal(err)
+	}
+
+	challengeIP := netip.MustParseAddr("192.0.2.42")
+	challenge := SoftBlockLease{SiteID: "site", RuleID: "challenge-rule", SourceID: "access", IP: challengeIP, CreatedAt: now, ExpiresAt: expires}
+	if err := store.CreateSoftBlockLease(ctx, challenge); err != nil {
+		t.Fatal(err)
+	}
+	// These observation rows deliberately share the challenge identity. They
+	// must stay inactive even though the corresponding challenge lease is live.
+	for _, action := range []string{"void", "dry_run"} {
+		if _, err := store.db.Exec(`INSERT INTO block_history(ip,rule_id,action,started_at_unix_ms,expires_at_unix_ms) VALUES(?,?,?,?,?)`, challengeIP.String(), challenge.RuleID, action, now.UnixMilli(), expires.UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	canonicalChallengeIP := netip.MustParseAddr("192.0.2.43")
+	canonicalChallenge := SoftBlockLease{SiteID: "site", RuleID: "canonical-challenge", SourceID: "access", IP: canonicalChallengeIP, CreatedAt: now, ExpiresAt: expires}
+	if err := store.CreateSoftBlockLease(ctx, canonicalChallenge); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`INSERT INTO block_history(ip,rule_id,action,started_at_unix_ms,expires_at_unix_ms) VALUES(?,?,?,?,?)`, canonicalChallengeIP.String(), canonicalChallenge.RuleID, "challenge", now.UnixMilli(), expires.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+
+	mismatchedIP := netip.MustParseAddr("192.0.2.44")
+	mismatched := SoftBlockLease{SiteID: "site", RuleID: "mismatch-rule", SourceID: "access", IP: mismatchedIP, CreatedAt: now, ExpiresAt: expires}
+	if err := store.CreateSoftBlockLease(ctx, mismatched); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`UPDATE soft_block_decisions SET expires_at_unix_ms=expires_at_unix_ms+1 WHERE ip=?`, mismatchedIP.String()); err != nil {
+		t.Fatal(err)
+	}
+
+	releasedIP := netip.MustParseAddr("192.0.2.45")
+	released := SoftBlockLease{SiteID: "site", RuleID: "released-rule", SourceID: "access", IP: releasedIP, CreatedAt: now, ExpiresAt: expires}
+	if err := store.CreateSoftBlockLease(ctx, released); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`DELETE FROM soft_block_decisions WHERE ip=?`, releasedIP.String()); err != nil {
+		t.Fatal(err)
+	}
+	otherRule := released
+	otherRule.RuleID = "other-rule"
+	if err := store.CreateSoftBlockLease(ctx, otherRule); err != nil {
+		t.Fatal(err)
+	}
+
+	createdMismatchIP := netip.MustParseAddr("192.0.2.46")
+	createdMismatch := SoftBlockLease{SiteID: "site", RuleID: "created-mismatch-rule", SourceID: "access", IP: createdMismatchIP, CreatedAt: now, ExpiresAt: expires}
+	if err := store.CreateSoftBlockLease(ctx, createdMismatch); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`UPDATE soft_block_decisions SET created_at_unix_ms=created_at_unix_ms+1 WHERE ip=?`, createdMismatchIP.String()); err != nil {
+		t.Fatal(err)
+	}
+
+	reader, err := OpenReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	dashboard, err := reader.Dashboard(ctx, now.Add(-time.Hour), expires.Add(time.Hour), 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeByActionAndIP := map[string]bool{}
+	for _, block := range dashboard.Blocks {
+		activeByActionAndIP[block.Action+"/"+block.Rule+"/"+block.IP] = block.Active
+	}
+	want := map[string]bool{
+		"block/firewall-rule/" + firewallIP.String():                      true, // a renewed firewall lease remains active by rule/IP/start
+		"soft_block/challenge-rule/" + challengeIP.String():               true,
+		"void/challenge-rule/" + challengeIP.String():                     false,
+		"dry_run/challenge-rule/" + challengeIP.String():                  false,
+		"soft_block/canonical-challenge/" + canonicalChallengeIP.String(): true,
+		"challenge/canonical-challenge/" + canonicalChallengeIP.String():  true,
+		"soft_block/mismatch-rule/" + mismatchedIP.String():               false,
+		"soft_block/released-rule/" + releasedIP.String():                 false,
+		"soft_block/other-rule/" + releasedIP.String():                    true,
+		"soft_block/created-mismatch-rule/" + createdMismatchIP.String():  false,
+	}
+	for key, expected := range want {
+		if got, ok := activeByActionAndIP[key]; !ok || got != expected {
+			t.Errorf("active[%q] = %v (present %v), want %v; all=%+v", key, got, ok, expected, dashboard.Blocks)
+		}
+	}
+}

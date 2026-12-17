@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+
 	"sort"
 	"time"
 )
@@ -75,6 +76,11 @@ type Dashboard struct {
 	DetectionCount int64                `json:"detection_count"`
 	BlockCount     int64                `json:"block_count"`
 	NextBefore     int64                `json:"next_before"`
+}
+
+type dashboardFirewallKey struct {
+	ip, rule string
+	started  int64
 }
 
 // DetectionPage contains one bounded page of detections for the dashboard journal.
@@ -312,7 +318,7 @@ func (r *Reader) Dashboard(ctx context.Context, from, to time.Time, before int64
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM active_blocks WHERE expires_at_unix_ms>?`, d.UpdatedAt*1000).Scan(&d.BlockCount); err != nil {
 		return d, err
 	}
-	blocks, err := queryBlockHistory(ctx, tx, 1000)
+	blocks, err := queryBlockHistory(ctx, tx, time.Unix(d.UpdatedAt, 0), 1000)
 	if err != nil {
 		return d, err
 	}
@@ -323,19 +329,27 @@ func (r *Reader) Dashboard(ctx context.Context, from, to time.Time, before int64
 	if err != nil {
 		return d, err
 	}
-	activeByHistoryKey := make(map[string]struct{}, len(active))
+	activeByHistoryKey := make(map[dashboardFirewallKey]struct{}, len(active))
 	for _, b := range active {
-		activeByHistoryKey[fmt.Sprintf("%s\x00%s\x00%d", b.IP, b.RuleID, b.StartedAt.UnixMilli())] = struct{}{}
+		activeByHistoryKey[dashboardFirewallKey{ip: b.IP.String(), rule: b.RuleID, started: b.StartedAt.UnixMilli()}] = struct{}{}
 	}
-	historyKeys := make(map[string]struct{}, len(blocks))
+	historyKeys := make(map[dashboardFirewallKey]struct{}, len(blocks))
 	for _, b := range blocks {
-		key := fmt.Sprintf("%s\x00%s\x00%d", b.IP, b.RuleID, b.StartedAt.UnixMilli())
-		_, isActive := activeByHistoryKey[key]
-		historyKeys[key] = struct{}{}
+		key := dashboardFirewallKey{ip: b.IP.String(), rule: b.RuleID, started: b.StartedAt.UnixMilli()}
+		isActive := false
+		switch b.Action {
+		case "soft_block", "challenge":
+			isActive = b.activeChallenge
+		case "dry_run", "void", "observe":
+			// void and dry_run are records of observation, never active leases.
+		default:
+			_, isActive = activeByHistoryKey[key]
+			historyKeys[key] = struct{}{}
+		}
 		d.Blocks = append(d.Blocks, DashboardBlock{IP: b.IP.String(), Rule: b.RuleID, Action: b.Action, StartedAt: b.StartedAt.Unix(), StartedAtMS: b.StartedAt.UnixMilli(), ExpiresAt: b.ExpiresAt.Unix(), Origin: b.Origin, Active: isActive, DetectionID: b.DetectionID})
 	}
 	for _, b := range active {
-		key := fmt.Sprintf("%s\x00%s\x00%d", b.IP, b.RuleID, b.StartedAt.UnixMilli())
+		key := dashboardFirewallKey{ip: b.IP.String(), rule: b.RuleID, started: b.StartedAt.UnixMilli()}
 		if _, ok := historyKeys[key]; ok {
 			continue
 		}

@@ -74,13 +74,14 @@ type BlockRow struct {
 
 // BlockHistoryRow is an immutable record of a real or proposed block.
 type BlockHistoryRow struct {
-	IP          netip.Addr
-	RuleID      string
-	Action      string
-	DetectionID int64
-	StartedAt   time.Time
-	ExpiresAt   time.Time
-	Origin      string
+	activeChallenge bool
+	IP              netip.Addr
+	RuleID          string
+	Action          string
+	DetectionID     int64
+	StartedAt       time.Time
+	ExpiresAt       time.Time
+	Origin          string
 }
 
 func (r *Reader) ActiveBlocks(ctx context.Context, now time.Time, limit int) ([]BlockRow, error) {
@@ -137,9 +138,15 @@ func queryActiveBlocks(ctx context.Context, db rowsQuerier, now time.Time, limit
 	return result, rows.Err()
 }
 
-func queryBlockHistory(ctx context.Context, db rowsQuerier, limit int) ([]BlockHistoryRow, error) {
-	rows, err := db.QueryContext(ctx, `SELECT ip,rule_id,action,started_at_unix_ms,expires_at_unix_ms,COALESCE(detection_id,0)
-		FROM block_history ORDER BY started_at_unix_ms DESC,id DESC LIMIT ?`, limit)
+func queryBlockHistory(ctx context.Context, db rowsQuerier, now time.Time, limit int) ([]BlockHistoryRow, error) {
+	rows, err := db.QueryContext(ctx, `SELECT ip,rule_id,action,started_at_unix_ms,expires_at_unix_ms,COALESCE(detection_id,0),
+		CASE WHEN action IN ('soft_block','challenge') THEN
+			(rule_id,ip,started_at_unix_ms,expires_at_unix_ms) IN (
+				SELECT rule_id,ip,created_at_unix_ms,expires_at_unix_ms
+				FROM soft_block_decisions WHERE expires_at_unix_ms>?
+			)
+		ELSE 0 END
+		FROM block_history ORDER BY started_at_unix_ms DESC,id DESC LIMIT ?`, now.UnixMilli(), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -149,7 +156,7 @@ func queryBlockHistory(ctx context.Context, db rowsQuerier, limit int) ([]BlockH
 		var row BlockHistoryRow
 		var ip string
 		var startedAt, expiresAt int64
-		if err := rows.Scan(&ip, &row.RuleID, &row.Action, &startedAt, &expiresAt, &row.DetectionID); err != nil {
+		if err := rows.Scan(&ip, &row.RuleID, &row.Action, &startedAt, &expiresAt, &row.DetectionID, &row.activeChallenge); err != nil {
 			return nil, err
 		}
 		address, err := netip.ParseAddr(ip)

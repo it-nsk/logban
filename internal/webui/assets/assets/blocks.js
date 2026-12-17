@@ -75,10 +75,12 @@ function initBlocks(items, manualAction, currentConfig) {
   function zone() { return localStorage.getItem('logban-timezone') || browserZone; }
   function caption(name = zone(), at = Date.now()) { return window.logbanFormatDateTime(at, name).split(' ').at(-1); }
   const time = seconds => window.logbanFormatDateTime(seconds * 1000, zone());
+  const isObservation = action => ['dry_run', 'observe', 'void'].includes(action);
+  const isFirewall = action => !isObservation(action) && !['soft_block', 'challenge'].includes(action);
   async function unblock(ip) {
     try {
       await requestAPI('blocks/unblock', 'POST', {ip});
-      for (const item of items) if (item.ip === ip) item.active = false;
+      for (const item of items) if (item.ip === ip && isFirewall(item.action)) item.active = false;
       render();
     } catch(error) { showBackendStatus(error.message); }
   }
@@ -123,18 +125,18 @@ function initBlocks(items, manualAction, currentConfig) {
     }
     for(const item of pager.rows(filtered)) {
       const row = list.insertRow();
-      const actionNames = {dry_run:'Наблюдение', nftables:'Блокировка nftables', iptables:'Блокировка iptables', soft_block:'Проверка CAPTCHA', custom:'Своё действие', manual:'Ручная блокировка', external:'Внешний firewall', observe:'Наблюдение', block:'Блокировка (исторический тип не определён)'};
+      const actionNames = {void:'Наблюдение', challenge:'Проверка CAPTCHA', dry_run:'Наблюдение', nftables:'Блокировка nftables', iptables:'Блокировка iptables', soft_block:'Проверка CAPTCHA', custom:'Своё действие', manual:'Ручная блокировка', external:'Внешний firewall', observe:'Наблюдение', block:'Блокировка (исторический тип не определён)'};
       const action = actionNames[item.action] || item.action;
       // dry_run is a journal entry, never a firewall lease.  Calling it
       // "Снята" suggests that a block was applied and then removed.
-      const observation = ['dry_run', 'observe'].includes(item.action);
+      const observation = isObservation(item.action);
       const state = observation ? 'Наблюдение' : (item.active ? 'Активно' : (isWhitelisted(item) ? 'Whitelist' : (item.expires_at <= now ? 'Истекло' : 'Снята')));
       for(const value of [item.ip,item.rule || 'Внешняя блокировка',action,time(item.started_at)])
         row.insertCell().textContent=value;
       row.insertCell().textContent = time(item.expires_at);
       row.insertCell().textContent = state;
       const controls = row.insertCell();
-      if (!['dry_run', 'observe', 'soft_block'].includes(item.action) && item.active) {
+      if (isFirewall(item.action) && item.active) {
         const remove = document.createElement('button');
         remove.type = 'button'; remove.className = 'btn btn-danger btn-sm'; remove.textContent = '×';
         remove.title = 'Снять блокировку'; remove.setAttribute('aria-label', 'Снять блокировку ' + item.ip);

@@ -54,7 +54,7 @@ async function loadPanel() {
       }
       logFrames.splice(0,logFrames.length,...traffic.values());
       blocks.splice(0,blocks.length,...(data.blocks || []));
-      const applied = new Map((data.blocks || []).filter(b => b.detection_id && ['nftables','iptables','soft_block','custom'].includes(b.action)).map(b => [b.detection_id, b]));
+      const applied = new Map((data.blocks || []).filter(b => b.detection_id && ['nftables','iptables','soft_block','challenge','custom'].includes(b.action)).map(b => [b.detection_id, b]));
       incidents.splice(0,incidents.length,...detections.map(d => {
         const block = applied.get(d.id);
         const delay = block ? Math.max(0, (block.started_at_ms || block.started_at * 1000) - Date.parse(d.event_time)) : null;
