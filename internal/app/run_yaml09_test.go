@@ -295,6 +295,29 @@ func TestRunYAML09ChallengePublishesCookieSettingsAndLease(t *testing.T) {
 	if _, err := os.Stat(feedPath); !os.IsNotExist(err) {
 		t.Fatalf("soft-feed socket remains after graceful shutdown: %v", err)
 	}
+
+	// Disabling the last challenge must revoke the old decision, even
+	// though the next run no longer needs a feed socket.
+	disabled := strings.Replace(document, "    action: challenge_1\n", "    action: observe\n", 1)
+	if err := os.WriteFile(configPath, []byte(disabled), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Run(context.Background(), RunOptions{Config: configPath, Once: true, FromStart: true}, slog.Default()); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite3", databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var active, revoked int
+	if err := db.QueryRow(`SELECT (SELECT COUNT(*) FROM soft_block_decisions),
+		(SELECT COUNT(*) FROM soft_block_events WHERE event_type='revoked' AND reason='mode_disabled')`).Scan(&active, &revoked); err != nil {
+		t.Fatal(err)
+	}
+	if active != 0 || revoked != 1 {
+		t.Fatalf("after disabling challenge: active=%d revoked=%d", active, revoked)
+	}
 }
 
 func TestRunYAML09RequiresSupportedSockets(t *testing.T) {

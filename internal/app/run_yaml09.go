@@ -172,12 +172,10 @@ func runYAML09WithBackendFactory(ctx context.Context, opts RunOptions, logger *s
 	if err := softManager.SetConfigRevision(analysisConfigID); err != nil {
 		return err
 	}
-	softFeedEnabled := config09HasChallenge(config09)
-	if softFeedEnabled {
-		if err := softManager.RestoreChallenges(ctx, config09, time.Now(), whitelist); err != nil {
-			return fmt.Errorf("restore YAML 0.9 challenge decisions: %w", err)
-		}
+	if err := softManager.RestoreChallenges(ctx, config09, time.Now(), whitelist); err != nil {
+		return fmt.Errorf("restore YAML 0.9 challenge decisions: %w", err)
 	}
+	softFeedEnabled := config09HasChallenge(config09)
 	softFeedPath := opts.SoftFeedSocketPath
 	softFeedGroupID := -1
 	var softFeedEpoch string
