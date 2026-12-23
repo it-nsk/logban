@@ -1,0 +1,3 @@
+# One case-insensitive regex per line, applied only to the User-Agent field.
+^ThrottleLab/1\.0$
+\b(?:Googlebot|YandexBot|bingbot|Baiduspider|AhrefsBot|SemrushBot|GPTBot|ClaudeBot|PerplexityBot|ElevenlabsCrawler)\b

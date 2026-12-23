@@ -1,0 +1,8 @@
+# Always exclude local networks, monitoring, proxies and trusted clients.
+127.0.0.0/8
+10.0.0.0/8
+172.16.0.0/12
+192.168.0.0/16
+185.173.92.42
+5.44.169.92
+88.210.6.151
