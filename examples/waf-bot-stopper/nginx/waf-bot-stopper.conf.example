@@ -1,0 +1,18 @@
+# Protect the exact homepage URI. Other site locations remain unchanged.
+location = / {
+    set $waf_endpoint /check;
+    proxy_pass http://unix:/run/waf/waf.sock:$waf_endpoint$is_args$args;
+    proxy_set_header X-WAF-Client-IP $remote_addr;
+    proxy_set_header X-WAF-Path $uri;
+    proxy_read_timeout 5s;
+    proxy_intercept_errors off;
+}
+
+# WAF returns X-Accel-Redirect: @waf_php after PASS.
+location @waf_php {
+    include fastcgi_params;
+    fastcgi_param SCRIPT_FILENAME $realpath_root/index.php;
+    fastcgi_param DOCUMENT_ROOT $realpath_root;
+    fastcgi_param SCRIPT_NAME /index.php;
+    fastcgi_pass unix:/run/php/php8.3-fpm.sock;
+}

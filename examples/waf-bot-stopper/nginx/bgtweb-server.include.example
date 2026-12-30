@@ -1,0 +1,2 @@
+# Add this line inside the existing public server {} for the protected site.
+include /etc/nginx/snippets/waf-bot-stopper.conf;
