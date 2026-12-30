@@ -9,12 +9,24 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"waf-script/internal/waf"
 )
+
+var testIPPolicy = waf.IPPolicy{MaxIPs: 100_000, Observation: time.Second, BanDuration: time.Hour, Threshold: 21, Window: 10 * time.Second, Path: regexp.MustCompile("^/$")}
+
+func defaultBotPolicy(t *testing.T) waf.BotPolicy {
+	t.Helper()
+	policy, err := waf.DefaultBotConfig().Compile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return policy
+}
 
 func checkWAF(h http.Handler, ip, path, agent string) *httptest.ResponseRecorder {
 	request := httptest.NewRequest(http.MethodGet, "/check", nil)
@@ -28,7 +40,7 @@ func checkWAF(h http.Handler, ip, path, agent string) *httptest.ResponseRecorder
 
 func TestWAFNewIPAndAllowlist(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		h := waf.NewHandler([]netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}, nil, false)
+		h := waf.NewHandler([]netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}, nil, false, testIPPolicy, waf.BotPolicy{})
 		start := time.Now()
 		for i := 0; i < 32; i++ {
 			if response := checkWAF(h, "192.0.2.1", "/", "curl"); response.Header().Get("X-Accel-Redirect") != "@waf_php" {
@@ -67,7 +79,7 @@ func TestWAFBanDuringInitialWait(t *testing.T) {
 			if ip.String() != "198.51.100.1" || duration != time.Hour {
 				t.Errorf("ban action: %s for %v", ip, duration)
 			}
-		}, false)
+		}, false, testIPPolicy, waf.BotPolicy{})
 		start := time.Now()
 		responses := make(chan int, 20)
 		for i := 0; i < 20; i++ {
@@ -94,7 +106,7 @@ func TestWAFBanDuringInitialWait(t *testing.T) {
 func TestWAFNativeIPv6PassAndStats(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		bans := 0
-		h := waf.NewHandler(nil, func(netip.Addr, time.Duration) { bans++ }, true)
+		h := waf.NewHandler(nil, func(netip.Addr, time.Duration) { bans++ }, true, testIPPolicy, defaultBotPolicy(t))
 		start := time.Now()
 		for i := 0; i < 25; i++ {
 			response := checkWAF(h, "2001:db8::1", "/", "Chrome")
@@ -140,7 +152,7 @@ func TestWAFNativeIPv6PassAndStats(t *testing.T) {
 
 func TestWAFBotLimit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		h := waf.NewHandler(nil, nil, true)
+		h := waf.NewHandler(nil, nil, true, testIPPolicy, defaultBotPolicy(t))
 		for i := 0; i < 2; i++ {
 			if response := checkWAF(h, "198.51.100.1", "/asset", "curl"); response.Code != 200 {
 				t.Fatalf("bot request %d: %d", i+1, response.Code)
@@ -167,4 +179,35 @@ func TestWAFAllowlistFile(t *testing.T) {
 	if _, err := waf.LoadAllowlist(path); err == nil {
 		t.Fatal("accepted IPv6 allowlist entry")
 	}
+}
+
+func TestConfiguredDDoSPolicy(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		policy := waf.IPPolicy{
+			MaxIPs: 1, Observation: 5 * time.Second, BanDuration: 37 * time.Second,
+			Threshold: 2, Window: 8 * time.Second, Path: regexp.MustCompile("^/hot$"),
+		}
+		var ban time.Duration
+		h := waf.NewHandler(nil, func(_ netip.Addr, duration time.Duration) { ban = duration }, false, policy, waf.BotPolicy{})
+		const ip = "192.0.2.1"
+		start := time.Now()
+		for _, path := range []string{"/", "/", "/hot"} {
+			if got := checkWAF(h, ip, path, "Chrome").Code; got != 200 {
+				t.Fatalf("%s returned %d", path, got)
+			}
+		}
+		if time.Since(start) != 5*time.Second {
+			t.Fatalf("observation took %v", time.Since(start))
+		}
+		if got := checkWAF(h, ip, "/hot", "Chrome").Code; got != 503 || ban != 37*time.Second {
+			t.Fatalf("threshold returned %d, ban=%v", got, ban)
+		}
+		if got := checkWAF(h, "192.0.2.2", "/", "Chrome").Code; got != 503 {
+			t.Fatalf("IP beyond capacity returned %d", got)
+		}
+		time.Sleep(37 * time.Second)
+		if got := checkWAF(h, ip, "/hot", "Chrome").Code; got != 200 {
+			t.Fatalf("request after ban returned %d", got)
+		}
+	})
 }

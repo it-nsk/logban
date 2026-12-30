@@ -10,7 +10,7 @@ import (
 
 func TestIPTableSharedWait(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		var table ipTable
+		table := ipTable{policy: testIPPolicy}
 		ip := [4]byte{192, 0, 2, 1}
 		deadline := time.Now().Add(time.Second)
 		table.checkIPAndRecordRequest(ip, "/")
@@ -37,7 +37,7 @@ func TestIPTableWaiterCaps(t *testing.T) {
 		ip := [4]byte{192, 0, 2, 1}
 		for _, counts := range [][2]int{{20, 20}, {0, 1_000}} {
 			state := &IPState{waitUntil: time.Now().Add(time.Second), pending: make([]*pendingRequest, counts[0])}
-			table := ipTable{knownIP: map[[4]byte]*IPState{ip: state}, waiting: counts[1]}
+			table := ipTable{policy: testIPPolicy, knownIP: map[[4]byte]*IPState{ip: state}, waiting: counts[1]}
 			if rule, err := table.waitAndCheckRateLimits(t.Context(), ip, "BRO"); rule != "capacity.queue" || err != nil {
 				t.Fatalf("cap at %v: rule=%q err=%v", counts, rule, err)
 			}
@@ -50,9 +50,9 @@ func TestIPTableWaiterCaps(t *testing.T) {
 
 func TestIPTableWaitCancellationAndBan(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		var table ipTable
+		table := ipTable{policy: testIPPolicy}
 		ip := [4]byte{192, 0, 2, 1}
-		for i := 0; i < rootRequestLimit; i++ {
+		for i := 0; i < testIPPolicy.Threshold-1; i++ {
 			table.checkIPAndRecordRequest(ip, "/")
 		}
 		type outcome struct {
@@ -115,7 +115,11 @@ func TestIPTableWaitCancellationAndBan(t *testing.T) {
 
 func TestIPTableBotFIFO(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		var table ipTable
+		limits, err := DefaultBotConfig().Compile()
+		if err != nil {
+			t.Fatal(err)
+		}
+		table := ipTable{policy: testIPPolicy, botLimits: limits}
 		ip := [4]byte{192, 0, 2, 1}
 		table.checkIPAndRecordRequest(ip, "/asset")
 		var results [3]chan string

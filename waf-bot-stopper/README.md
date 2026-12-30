@@ -17,10 +17,13 @@ For regular startup, copy the example and edit the values for your installation:
 
 ```sh
 cp config.example.json config.json
+./logban -t config.json
 ./logban -config config.json
 ```
 
-The JSON fields are `socket`, `allowlist`, `bot_limits`, `nft_table`, `nft_set`, and `nft_queue_size`. Relative paths are resolved from the working directory. Explicit flags override config values. `config.json` is ignored by Git.
+Use `waf -t PATH` to validate the JSON and its IPv4 allowlist without starting the listener. The allowlist is a text file with one IPv4 address or CIDR per line.
+
+The `sys.sys_max_ips` field caps the IP table. Fields in the `ddos` object control the observation time, ban duration, request threshold, rolling window, and protected path regex. All three time values are in seconds. The example uses up to 3,000,000 IPs and a five-second observation. Omitted fields keep the previous defaults. Relative paths are resolved from the working directory. Explicit flags override config values. `config.json` is ignored by Git.
 
 To check the listener from a second terminal, substitute the printed socket path:
 
@@ -29,7 +32,7 @@ curl -i --unix-socket /path/to/waf.sock \
   -H 'X-WAF-Client-IP: 192.0.2.7' -H 'X-WAF-Path: /' http://localhost/check
 ```
 
-The first request from a non-allowlisted IPv4 address waits up to one second. A burst of 21 requests to `/` within ten seconds starts a one-hour RAM ban and returns 503 to pending requests. Native IPv6 passes after metadata validation and appears in statistics. PASS returns `X-Accel-Redirect: @waf_php`.
+The first request from a non-allowlisted IPv4 address waits up to the configured observation time. A burst of 21 requests to `/` within ten seconds starts a one-hour RAM ban and returns 503 to pending requests. Native IPv6 passes after metadata validation and appears in statistics. PASS returns `X-Accel-Redirect: @waf_php`.
 
 Stop the foreground process with Ctrl+C, or send SIGTERM to its PID. On normal shutdown the process releases its socket path so the next start can reuse it.
 
@@ -60,7 +63,7 @@ location / {
     proxy_pass http://unix:/run/waf/waf.sock:$waf_endpoint$is_args$args;
     proxy_set_header X-WAF-Client-IP $remote_addr;
     proxy_set_header X-WAF-Path $uri;
-    proxy_read_timeout 5s;
+    proxy_read_timeout 10s;
 }
 
 location @waf_php {
@@ -70,11 +73,13 @@ location @waf_php {
 }
 ```
 
-Start the WAF, validate the Nginx configuration with `nginx -t`, and verify GET, POST, and the original query through the protected route. For rollback, restore the previous application location, validate it with `nginx -t`, and reload Nginx before stopping the WAF.
+Keep the Nginx proxy read timeout above the WAF observation time. Start the WAF, validate the Nginx configuration with `nginx -t`, and verify GET, POST, and the original query through the protected route. For rollback, restore the previous application location, validate it with `nginx -t`, and reload Nginx before stopping the WAF.
 
 ## Optional enforcement
 
-Enable bot rate caps with `-bot-limits`. The windows are one, three, and ten seconds. BOT caps are 2, 8, and 30 requests. BAI caps are 5, 20, and 75. BSE caps are 15, 60, and 225. Each group is counted separately across the process. Attempts that receive 429 still count in longer windows. Browsers have no rate cap.
+Enable bot rate caps with `bot.bot_limits` or `-bot-limits`. The top-level `bot_limits` field is accepted for older configs and takes precedence over the nested value. The `bot_rps_windows` array lists rolling window lengths in seconds. Each `bot_rps_limits` array gives the request count allowed in the corresponding window. In the example the windows are 1, 3, and 10 seconds, with caps of 2/8/30 for BOT, 5/20/75 for BAI, and 15/60/225 for BSE. Groups share their quota across the process. Refused attempts count toward the longer windows. BRO has no quota.
+
+The `bot_ua_patterns` regexes are checked in BSE, BAI, BOT, BRO order. The example uses BRO as the fallback. If a custom pattern set matches no group, use BOT. `bot_retry_after` sets the retry interval returned with 429 in seconds.
 
 Set `"nft_set": "blocked_v4"` in the config, or pass `-nft-set blocked_v4`, to send new bans to a preconfigured IPv4 timeout set named `blocked_v4` in an existing `inet` table. Set `nft_table` to its name (default `waf`). Point the nftables drop rule to the same set and restart WAF after changing its configuration. The process must have permission to add elements. Scope the set's consuming rules to the intended HTTP listeners. An empty set name uses RAM bans only.
 

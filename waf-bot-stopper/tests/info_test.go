@@ -34,12 +34,14 @@ func TestInfoReadsRunningConfig(t *testing.T) {
 	var got struct {
 		Socket   string `json:"socket"`
 		NFTTable string `json:"nft_table"`
-		Bots     *bool  `json:"bot_limits"`
+		Bot      struct {
+			Enabled *bool `json:"bot_limits"`
+		} `json:"bot"`
 	}
 	if err := json.Unmarshal(output, &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Socket != socket || got.NFTTable != "web_filter" || got.Bots == nil || *got.Bots {
+	if got.Socket != socket || got.NFTTable != "web_filter" || got.Bot.Enabled == nil || *got.Bot.Enabled {
 		t.Fatalf("unexpected runtime config: %s", output)
 	}
 	resp, err := unixHTTPClient(socket).Post("http://waf/info", "text/plain", nil)

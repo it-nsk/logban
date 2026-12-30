@@ -8,7 +8,7 @@ import (
 
 func TestRequestStatsHalfOpenRangeAndOutcomes(t *testing.T) {
 	now := time.Now()
-	stats := requestStats{startedAt: now.Add(-time.Hour)}
+	stats := requestStats{startedAt: now.Add(-time.Hour), banDuration: 37 * time.Second}
 	ip1, ip2 := netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("192.0.2.2")
 	id1 := stats.start(ip1)
 	id2 := stats.start(ip2)
@@ -34,7 +34,7 @@ func TestRequestStatsHalfOpenRangeAndOutcomes(t *testing.T) {
 	if len(report.TopPass) != 1 || report.TopPass[0].IP != ip2.String() || len(report.TopRefusals) != 1 || report.TopRefusals[0].IP != ip1.String() {
 		t.Fatalf("IP rankings: pass=%v refusals=%v", report.TopPass, report.TopRefusals)
 	}
-	if len(report.NewBans) != 1 || report.NewBans[0].IP != ip1.String() || report.NewBans[0].ExpiresAt.Sub(report.NewBans[0].StartedAt) != ddosBanDuration {
+	if len(report.NewBans) != 1 || report.NewBans[0].IP != ip1.String() || report.NewBans[0].ExpiresAt.Sub(report.NewBans[0].StartedAt) != 37*time.Second {
 		t.Fatalf("ban detail: %+v", report.NewBans)
 	}
 	stats.mutex.Lock()

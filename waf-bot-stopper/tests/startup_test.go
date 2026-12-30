@@ -187,3 +187,81 @@ func unixHTTPClient(socket string) *http.Client {
 		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	}}}
 }
+
+func TestCheckConfig(t *testing.T) {
+	dir := t.TempDir()
+	binary, config := filepath.Join(dir, "waf"), filepath.Join(dir, "config.json")
+	buildWAF(t, binary)
+	if err := os.WriteFile(config, []byte(`{"socket":"waf.sock","allowlist":"allowlist.txt","sys":{"sys_max_ips":3000000},"ddos":{"ddos_observation_time":5}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		list string
+		ok   bool
+	}{
+		{"192.0.2.3\n198.51.100.0/24\n", true},
+		{"192.0.2.3\nbad-ip\n", false},
+	} {
+		if err := os.WriteFile(filepath.Join(dir, "allowlist.txt"), []byte(tc.list), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(t.Context(), binary, "-t", config)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); (err == nil) != tc.ok {
+			t.Fatalf("valid=%t: %v\n%s", tc.ok, err, out)
+		}
+		if _, err := os.Lstat(filepath.Join(dir, "waf.sock")); !os.IsNotExist(err) {
+			t.Fatalf("configuration check created a socket: %v", err)
+		}
+	}
+}
+
+func TestConfiguredBotRules(t *testing.T) {
+	dir := t.TempDir()
+	binary, config := filepath.Join(dir, "waf"), filepath.Join(dir, "config.json")
+	socket := filepath.Join(dir, "w.sock")
+	buildWAF(t, binary)
+	data := `{
+  "socket": "unused.sock",
+  "bot": {
+   "bot_limits": true,
+   "bot_retry_after": 17,
+   "bot_rps_windows": [300],
+   "bot_rps_limits": {"BOT":[1],"BAI":[3],"BSE":[4]},
+   "bot_ua_patterns": {"BOT":"^fixture$"}
+  }
+ }`
+	if err := os.WriteFile(config, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), binary, "-config", config, "-socket", socket)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitForSocket(t, cmd, socket)
+	client := unixHTTPClient(socket)
+	for i, ua := range []string{"fixture", "fixture", "browser"} {
+		req, err := http.NewRequest(http.MethodGet, "http://waf/check", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("X-WAF-Client-IP", "192.0.2.3")
+		req.Header.Set("X-WAF-Path", "/other")
+		req.Header.Set("User-Agent", ua)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		want := []int{200, 429, 200}[i]
+		if resp.StatusCode != want || (want == 429 && resp.Header.Get("Retry-After") != "17") {
+			t.Fatalf("request %d: status=%d, Retry-After=%q", i, resp.StatusCode, resp.Header.Get("Retry-After"))
+		}
+	}
+	if err := os.WriteFile(config, []byte(`{"socket":"unused.sock","bot":{"bot_ua_patterns":{"BOT":"["}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.CommandContext(t.Context(), binary, "-t", config).CombinedOutput(); err == nil {
+		t.Fatalf("config check accepted invalid pattern: %s", out)
+	}
+}

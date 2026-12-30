@@ -7,7 +7,7 @@ import (
 )
 
 func TestIPTableConcurrentBanIsolation(t *testing.T) {
-	var table ipTable
+	table := ipTable{policy: testIPPolicy}
 	const requests = 24
 	ip := [4]byte{192, 0, 2, 1}
 	start := make(chan struct{})
@@ -51,9 +51,11 @@ func TestIPTableConcurrentBanIsolation(t *testing.T) {
 }
 
 func TestIPTableCapacity(t *testing.T) {
+	const maxIPs = 2
 	shared := &IPState{lastSeen: time.Now()}
-	table := ipTable{knownIP: make(map[[4]byte]*IPState, maxKnownIPs)}
-	for i := 0; i < maxKnownIPs; i++ {
+	table := ipTable{policy: testIPPolicy, knownIP: make(map[[4]byte]*IPState, maxIPs)}
+	table.policy.MaxIPs = maxIPs
+	for i := 0; i < maxIPs; i++ {
 		table.knownIP[[4]byte{10, byte(i >> 16), byte(i >> 8), byte(i)}] = shared
 	}
 	if rule, _ := table.checkIPAndRecordRequest([4]byte{10, 0, 0, 0}, "/asset"); rule != "" {
@@ -62,8 +64,8 @@ func TestIPTableCapacity(t *testing.T) {
 	if rule, started := table.checkIPAndRecordRequest([4]byte{203, 0, 113, 1}, "/asset"); rule != "capacity.ip" || started {
 		t.Fatalf("new IP at capacity: rule=%q started=%t", rule, started)
 	}
-	if len(table.knownIP) != maxKnownIPs {
-		t.Fatalf("got %d IP states, want %d", len(table.knownIP), maxKnownIPs)
+	if len(table.knownIP) != maxIPs {
+		t.Fatalf("got %d IP states, want %d", len(table.knownIP), maxIPs)
 	}
 }
 
@@ -73,7 +75,7 @@ func TestIPTableExpiryAndActiveBan(t *testing.T) {
 	idle, prune, active := [4]byte{192, 0, 2, 1}, [4]byte{192, 0, 2, 2}, [4]byte{192, 0, 2, 3}
 	stale := &IPState{lastSeen: old}
 	blocked := &IPState{lastSeen: old, blockedUntil: now.Add(time.Hour), blockRule: "ddos"}
-	table := ipTable{knownIP: map[[4]byte]*IPState{idle: stale, active: blocked}}
+	table := ipTable{policy: testIPPolicy, knownIP: map[[4]byte]*IPState{idle: stale, active: blocked}}
 	if rule, started := table.checkIPAndRecordRequest(idle, "/asset"); rule != "" || started || table.knownIP[idle] == stale {
 		t.Fatalf("idle lookup: rule=%q started=%t", rule, started)
 	}

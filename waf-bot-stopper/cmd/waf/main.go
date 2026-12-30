@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -36,13 +37,28 @@ func main() {
 		}
 		return
 	}
-	cfg, err := readStartupConfig(flag.CommandLine, os.Args[1:])
+	args := os.Args[1:]
+	checking := len(args) > 0 && args[0] == "-t"
+	if checking {
+		if len(args) != 2 || args[1] == "" {
+			log.Fatal("usage: waf -t PATH")
+		}
+		args = []string{"-config", args[1]}
+	}
+	cfg, err := readStartupConfig(flag.CommandLine, args)
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	stop, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
+	policy, err := cfg.ipPolicy()
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	botPolicy, err := cfg.Bot.Compile()
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	var allowlist []netip.Prefix
 	if cfg.Allowlist != "" {
@@ -51,6 +67,14 @@ func main() {
 			log.Fatal(err)
 		}
 	}
+	if checking {
+		fmt.Println("WAF configuration OK")
+		return
+	}
+
+	stop, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+
 	var onBan func(netip.Addr, time.Duration)
 	if cfg.NFTSet != "" {
 		onBan, err = startNFTables(stop, cfg.NFTTable, cfg.NFTSet, cfg.NFTQueueSize)
@@ -64,7 +88,7 @@ func main() {
 	}
 	defer listener.Close()
 
-	handler := waf.NewHandler(allowlist, onBan, cfg.BotLimits)
+	handler := waf.NewHandler(allowlist, onBan, cfg.Bot.Enabled, policy, botPolicy)
 	go func() {
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()

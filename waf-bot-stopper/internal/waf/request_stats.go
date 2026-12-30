@@ -23,10 +23,11 @@ type requestRecord struct {
 }
 
 type requestStats struct {
-	mutex     sync.Mutex
-	entries   []requestRecord
-	nextID    uint64
-	startedAt time.Time
+	banDuration time.Duration
+	mutex       sync.Mutex
+	entries     []requestRecord
+	nextID      uint64
+	startedAt   time.Time
 }
 
 type IPStat struct {
@@ -171,7 +172,7 @@ func (s *requestStats) snapshot(from, to, now time.Time, activeBans map[string]t
 		if record.banStarted {
 			at := record.finishedAt
 			response.NewBans = append(response.NewBans, banEvent{
-				IP: record.ip.String(), StartedAt: at, ExpiresAt: at.Add(ddosBanDuration),
+				IP: record.ip.String(), StartedAt: at, ExpiresAt: at.Add(s.banDuration),
 			})
 		}
 		if !record.ip.IsValid() {

@@ -8,6 +8,10 @@ import (
 )
 
 func TestUserAgentClassify(t *testing.T) {
+	policy, err := waf.DefaultBotConfig().Compile()
+	if err != nil {
+		t.Fatal(err)
+	}
 	tests := []struct{ ua, want string }{
 		{"Mozilla/5.0 (compatible; Googlebot/2.1)", "BSE"},
 		{"bInGbOt/2.0", "BSE"},
@@ -32,7 +36,7 @@ func TestUserAgentClassify(t *testing.T) {
 		{"Mozilla/5.0 (X11; Linux x86_64) Chrome/125.0.0.0", "BRO"},
 	}
 	for _, tt := range tests {
-		if got := waf.UserAgentClassify(tt.ua); got != tt.want {
+		if got := policy.UserAgentClassify(tt.ua); got != tt.want {
 			t.Errorf("UserAgentClassify(%q) = %q, want %q", tt.ua, got, tt.want)
 		}
 	}

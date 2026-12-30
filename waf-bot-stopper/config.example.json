@@ -1,8 +1,36 @@
 {
   "socket": "/run/waf/waf.sock",
   "allowlist": "./allowlist.txt",
-  "bot_limits": false,
   "nft_table": "waf",
   "nft_set": "",
-  "nft_queue_size": 1000000
+  "nft_queue_size": 1000000,
+
+  "sys": {
+    "sys_max_ips": 3000000
+  },
+
+  "ddos": {
+    "ddos_observation_time": 5,
+    "ddos_ban_duration": 3600,
+    "ddos_threshold": 21,
+    "ddos_window": 10,
+    "ddos_path": "^/$"
+  },
+
+  "bot": {
+    "bot_limits": false,
+    "bot_retry_after": 60,
+    "bot_rps_windows": [1, 3, 10],
+    "bot_rps_limits": {
+      "BOT": [2, 8, 30],
+      "BAI": [5, 20, 75],
+      "BSE": [15, 60, 225]
+    },
+    "bot_ua_patterns": {
+      "BSE": "(?i)\\b(?:Googlebot|bingbot|YandexBot|DuckDuckBot)\\b",
+      "BAI": "(?i)\\b(?:GPTBot|OAI-SearchBot|ChatGPT-User|ClaudeBot|Claude-SearchBot|Claude-User)\\b",
+      "BOT": "(?i)^\\s*$|\\b(?:[a-z0-9._-]*(?:bot|crawler|spider)|curl|wget|python-requests)\\b",
+      "BRO": ".*"
+    }
+  }
 }

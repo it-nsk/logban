@@ -36,7 +36,7 @@ func TestNginxFastCGIHandoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer wafListener.Close()
-	go http.Serve(wafListener, waf.NewHandler([]netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}, nil, false))
+	go http.Serve(wafListener, waf.NewHandler([]netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}, nil, false, testIPPolicy, waf.BotPolicy{}))
 	front, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

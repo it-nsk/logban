@@ -16,12 +16,13 @@ type Handler struct {
 	botLimits bool
 }
 
-func NewHandler(allowlist []netip.Prefix, onBan func(netip.Addr, time.Duration), botLimits bool) *Handler {
+func NewHandler(allowlist []netip.Prefix, onBan func(netip.Addr, time.Duration), botLimits bool, policy IPPolicy, bots BotPolicy) *Handler {
 	return &Handler{
+		table:     ipTable{policy: policy, botLimits: bots},
 		allowlist: allowlist,
 		onBan:     onBan,
 		botLimits: botLimits,
-		stats:     requestStats{startedAt: time.Now()},
+		stats:     requestStats{startedAt: time.Now(), banDuration: policy.BanDuration},
 	}
 }
 
@@ -75,7 +76,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if rule == "" {
 			group := "BRO"
 			if h.botLimits {
-				group = UserAgentClassify(r.UserAgent())
+				group = h.table.botLimits.UserAgentClassify(r.UserAgent())
 			}
 			var err error
 			rule, err = h.table.waitAndCheckRateLimits(r.Context(), ip.As4(), group)
@@ -92,12 +93,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	case strings.HasPrefix(rule, "rate."):
 		h.stats.finish(event, "429", rule, false)
-		w.Header().Set("Retry-After", "60")
+		w.Header().Set("Retry-After", h.table.botLimits.retryAfter)
 		http.Error(w, "Too Many Requests", http.StatusTooManyRequests)
 	default:
 		h.stats.finish(event, "503", rule, banStarted)
 		if banStarted && h.onBan != nil {
-			h.onBan(ip, ddosBanDuration)
+			h.onBan(ip, h.table.policy.BanDuration)
 		}
 		http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
 	}

@@ -12,7 +12,10 @@ func TestBotLimitsCaps(t *testing.T) {
 		rule  string
 	}{{"BOT", 2, "rate.bot"}, {"BAI", 5, "rate.bai"}, {"BSE", 15, "rate.bse"}} {
 		t.Run(tc.group, func(t *testing.T) {
-			var limits botLimits
+			limits, err := DefaultBotConfig().Compile()
+			if err != nil {
+				t.Fatal(err)
+			}
 			start := time.Now()
 			for i := 0; i < tc.cap; i++ {
 				if got := limits.check(tc.group, start); got != "" {
@@ -27,7 +30,10 @@ func TestBotLimitsCaps(t *testing.T) {
 }
 
 func TestBotLimitsGroupsAndRollingExpiry(t *testing.T) {
-	var limits botLimits
+	limits, err := DefaultBotConfig().Compile()
+	if err != nil {
+		t.Fatal(err)
+	}
 	start := time.Now()
 	for i := 0; i < 2; i++ {
 		if got := limits.check("BOT", start); got != "" {
@@ -64,7 +70,10 @@ func TestBotLimitsLongerWindowsCountDeniedAttempts(t *testing.T) {
 		{"ten seconds", 30, 4 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var limits botLimits
+			limits, err := DefaultBotConfig().Compile()
+			if err != nil {
+				t.Fatal(err)
+			}
 			start := time.Now()
 			for i := 0; i < tc.count; i++ {
 				limits.check("BOT", start)

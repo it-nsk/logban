@@ -8,9 +8,8 @@ import (
 )
 
 const (
-	initialWait     = time.Second // Delay shared by requests to the same new IP.
-	maxIPWaiters    = 20          // Maximum pending requests for one IP.
-	maxTotalWaiters = 1_000       // Maximum pending requests across all IPs.
+	maxIPWaiters    = 20    // Maximum pending requests for one IP.
+	maxTotalWaiters = 1_000 // Maximum pending requests across all IPs.
 )
 
 type pendingRequest struct {
