@@ -16,6 +16,7 @@ type startupConfig struct {
 	Socket       string `json:"socket"`
 	Allowlist    string `json:"allowlist"`
 	BotLimits    bool   `json:"bot_limits"`
+	NFTTable     string `json:"nft_table"`
 	NFTSet       string `json:"nft_set"`
 	NFTQueueSize int    `json:"nft_queue_size"`
 }
@@ -26,12 +27,12 @@ func readStartupConfig(flags *flag.FlagSet, args []string) (startupConfig, error
 	flags.StringVar(&cli.Socket, "socket", "", "Unix socket path in a directory restricted to the WAF and Nginx")
 	flags.StringVar(&cli.Allowlist, "allowlist", "", "IPv4 allowlist file")
 	flags.BoolVar(&cli.BotLimits, "bot-limits", false, "Enable User-Agent bot quotas")
-	flags.StringVar(&cli.NFTSet, "nft-set", "", "Existing IPv4 timeout set in the inet waf table")
+	flags.StringVar(&cli.NFTSet, "nft-set", "", "Existing IPv4 timeout set in the configured inet table")
 	if err := flags.Parse(args); err != nil {
 		return startupConfig{}, err
 	}
 
-	cfg := &startupConfig{NFTQueueSize: maxNFTQueueSize}
+	cfg := &startupConfig{NFTTable: "waf", NFTQueueSize: maxNFTQueueSize}
 	if *path != "" {
 		file, err := os.Open(*path)
 		if err != nil {

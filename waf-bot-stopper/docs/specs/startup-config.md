@@ -17,7 +17,7 @@ Allow the WAF to load startup settings from standard-library JSON while retainin
 
 ## Data/API Contracts
 
-- Config format: standard-library JSON object with fields `socket`, `allowlist`, `bot_limits`, and `nft_set`.
+- Config format: standard-library JSON object with fields `socket`, `allowlist`, `bot_limits`, `nft_table`, `nft_set`, and `nft_queue_size`. The table defaults to `waf`. Use `waf --info -socket PATH` to read the effective startup configuration from the running process.
 - CLI: optional `-config PATH`; all existing startup flags remain supported.
 - Precedence: explicitly supplied CLI flags override JSON; unspecified flags use JSON values, then existing defaults.
 - Relative path fields resolve relative to the process working directory.

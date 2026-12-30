@@ -8,7 +8,7 @@ Enforce new DDoS bans in nftables when configured and document a manual rollout 
 
 ## Data/API Contracts
 
-With `-nft-set NAME`, enqueue an IPv4 element for a new ban in an existing timeout set in `inet waf`. Use the remaining ban lifetime as element timeout. A bounded worker runs the action outside the RAM mutex, with a one-second command timeout independent of the client connection. Isolated tests substitute a fake executable.
+With `-nft-set NAME`, enqueue an IPv4 element for a new ban in an existing timeout set in the configured `inet` table. The `nft_table` field defaults to `waf`. Use the remaining ban lifetime as element timeout. A bounded worker runs the action outside the RAM mutex, with a one-second command timeout independent of the client connection. Isolated tests substitute a fake executable.
 
 ## Edge Cases
 

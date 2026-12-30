@@ -24,6 +24,12 @@ const shutdownTimeout = 10 * time.Second
 
 // main parses startup flags, binds the socket, and shuts down HTTP on SIGINT or SIGTERM.
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "--info" {
+		if err := runInfo(os.Args[2:]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "stat" {
 		if err := runStat(os.Args[2:]); err != nil {
 			log.Fatal(err)
@@ -47,7 +53,7 @@ func main() {
 	}
 	var onBan func(netip.Addr, time.Duration)
 	if cfg.NFTSet != "" {
-		onBan, err = startNFTables(stop, cfg.NFTSet, cfg.NFTQueueSize)
+		onBan, err = startNFTables(stop, cfg.NFTTable, cfg.NFTSet, cfg.NFTQueueSize)
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -72,7 +78,13 @@ func main() {
 		}
 	}()
 	server := &http.Server{
-		Handler:           handler,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/info" {
+				serveInfo(w, r, cfg)
+				return
+			}
+			handler.ServeHTTP(w, r)
+		}),
 		ReadHeaderTimeout: requestHeaderTimeout,
 	}
 	serveErr := make(chan error, 1)

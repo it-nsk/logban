@@ -13,8 +13,14 @@ import (
 )
 
 func TestStartNFTablesValidatesSet(t *testing.T) {
-	if _, err := startNFTables(context.Background(), "bad;flush", 1); err == nil {
+	if _, err := startNFTables(context.Background(), "waf", "bad;flush", 1); err == nil {
 		t.Fatal("invalid set name accepted")
+	}
+}
+
+func TestStartNFTablesValidatesTable(t *testing.T) {
+	if _, err := startNFTables(context.Background(), "bad;flush", "blocked_v4", 1); err == nil {
+		t.Fatal("invalid table name accepted")
 	}
 }
 
@@ -31,12 +37,12 @@ func TestStartNFTablesUsesSafeIPv4ArgsAndStops(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	addBan, err := startNFTables(ctx, "blocked_v4", 1)
+	addBan, err := startNFTables(ctx, "web_filter", "blocked_v4", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	addBan(netip.MustParseAddr("192.0.2.7"), 30*time.Second)
-	want := []string{"add", "element", "inet", "waf", "blocked_v4", "{", "192.0.2.7", "timeout", "30s", "}"}
+	want := []string{"add", "element", "inet", "web_filter", "blocked_v4", "{", "192.0.2.7", "timeout", "30s", "}"}
 	deadline := time.Now().Add(time.Second)
 	var args []string
 	for time.Now().Before(deadline) {
@@ -74,7 +80,7 @@ func TestStartNFTablesQueueOverflowDropsBan(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	addBan, err := startNFTables(ctx, "blocked_v4", 1)
+	addBan, err := startNFTables(ctx, "web_filter", "blocked_v4", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
