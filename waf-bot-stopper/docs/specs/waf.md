@@ -16,6 +16,9 @@ Run one Go WAF process for all Nginx workers, with bounded IPv4 state, RAM stati
 | [Request rules](request-rules.md) | User-Agent classes and query-string signatures |
 | [Event storage](events.md) | SQLite schema, writes, and refusal statistics |
 | [HTTP integration](http.md) | Trusted input, HTTP decisions, and Nginx to PHP-FPM handoff |
+| [IPv6 pass-through](ipv6-pass-through.md) | IPv6 admission and RAM statistics |
+| [Startup configuration](startup-config.md) | JSON configuration and flag precedence |
+| [nftables action queue](nftables-queue.md) | Queue capacity and memory cost |
 | [Operations](operations.md) | nftables, isolated verification, manual rollout and rollback |
 
 ## Edge Cases

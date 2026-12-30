@@ -2,9 +2,11 @@
 package tests
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -33,6 +35,9 @@ func TestWAFNewIPAndAllowlist(t *testing.T) {
 				t.Fatal("allowlisted IP did not pass")
 			}
 		}
+		if response := checkWAF(h, "::ffff:192.0.2.1", "/", "curl"); response.Code != 200 || !time.Now().Equal(start) {
+			t.Fatal("IPv4-mapped allowlisted IP did not pass immediately")
+		}
 		if !time.Now().Equal(start) {
 			t.Fatal("allowlisted IP waited")
 		}
@@ -43,8 +48,8 @@ func TestWAFNewIPAndAllowlist(t *testing.T) {
 		if response := checkWAF(h, "198.51.100.1", "/other", "Chrome"); response.Code != 200 || time.Since(start) != time.Second {
 			t.Fatalf("known IP: response=%d elapsed=%v", response.Code, time.Since(start))
 		}
-		if response := checkWAF(h, "2001:db8::1", "/", "Chrome"); response.Code != 400 {
-			t.Fatalf("invalid client metadata: %d", response.Code)
+		if response := checkWAF(h, "::ffff:198.51.100.1", "/other", "Chrome"); response.Code != 200 || time.Since(start) != time.Second {
+			t.Fatalf("IPv4-mapped known IP: response=%d elapsed=%v", response.Code, time.Since(start))
 		}
 		for i := 0; i < 32; i++ {
 			if response := checkWAF(h, "198.51.100.1", "/other", "crawlbot"); response.Code != 200 {
@@ -79,6 +84,56 @@ func TestWAFBanDuringInitialWait(t *testing.T) {
 		}
 		if response := checkWAF(h, "198.51.100.1", "/other", "Chrome"); response.Code != 503 || bans != 1 || !time.Now().Equal(start) {
 			t.Fatalf("active ban: response=%d actions=%d elapsed=%v", response.Code, bans, time.Since(start))
+		}
+		if response := checkWAF(h, "::ffff:198.51.100.1", "/other", "Chrome"); response.Code != 503 || bans != 1 {
+			t.Fatalf("IPv4-mapped active ban: response=%d actions=%d", response.Code, bans)
+		}
+	})
+}
+
+func TestWAFNativeIPv6PassAndStats(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		bans := 0
+		h := waf.NewHandler(nil, func(netip.Addr, time.Duration) { bans++ }, true)
+		start := time.Now()
+		for i := 0; i < 25; i++ {
+			response := checkWAF(h, "2001:db8::1", "/", "Chrome")
+			if response.Code != 200 || response.Header().Get("X-Accel-Redirect") != "@waf_php" || !time.Now().Equal(start) {
+				t.Fatalf("IPv6 request %d: code=%d elapsed=%v", i+1, response.Code, time.Since(start))
+			}
+		}
+		if bans != 0 {
+			t.Fatalf("IPv6 requests started %d bans", bans)
+		}
+		for _, metadata := range [][2]string{{"not-an-ip", "/"}, {"192.0.2.2", "relative"}} {
+			if response := checkWAF(h, metadata[0], metadata[1], "Chrome"); response.Code != 400 {
+				t.Fatalf("invalid client metadata %v: %d", metadata, response.Code)
+			}
+		}
+		query := url.Values{
+			"from": {start.Add(-time.Second).Format(time.RFC3339Nano)},
+			"to":   {time.Now().Add(time.Second).Format(time.RFC3339Nano)},
+		}
+		request := httptest.NewRequest(http.MethodGet, "/stat?"+query.Encode(), nil)
+		stats := httptest.NewRecorder()
+		h.ServeHTTP(stats, request)
+		var report struct {
+			Outcomes map[string]int `json:"outcomes"`
+			TopTotal []struct {
+				IP string `json:"ip"`
+			} `json:"top_total"`
+			TopPass []struct {
+				IP string `json:"ip"`
+			} `json:"top_pass"`
+			TopRefusals []struct {
+				IP string `json:"ip"`
+			} `json:"top_refusals"`
+		}
+		if stats.Code != http.StatusOK || json.Unmarshal(stats.Body.Bytes(), &report) != nil {
+			t.Fatalf("statistics response: code=%d body=%s", stats.Code, stats.Body.String())
+		}
+		if report.Outcomes["PASS"] != 25 || report.Outcomes["400"] != 2 || len(report.TopTotal) != 2 || len(report.TopPass) != 1 || len(report.TopRefusals) != 1 || report.TopTotal[0].IP != "2001:db8::1" || report.TopTotal[1].IP != "192.0.2.2" || report.TopPass[0].IP != "2001:db8::1" || report.TopRefusals[0].IP != "192.0.2.2" {
+			t.Fatalf("IPv6 statistics: outcomes=%v top=%v", report.Outcomes, report.TopTotal)
 		}
 	})
 }

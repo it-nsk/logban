@@ -55,31 +55,34 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ip = ip.Unmap()
 	path := r.Header.Get("X-WAF-Path")
 	event := h.stats.start(ip)
-	if !ip.Is4() || !strings.HasPrefix(path, "/") {
+	if !ip.IsValid() || !strings.HasPrefix(path, "/") {
 		h.stats.finish(event, "400", "metadata", false)
 		http.Error(w, "Invalid WAF metadata", http.StatusBadRequest)
 		return
 	}
+	bypass := ip.Is6()
 	for _, prefix := range h.allowlist {
 		if prefix.Contains(ip) {
-			h.stats.finish(event, "PASS", "", false)
-			w.Header().Set("X-Accel-Redirect", "@waf_php")
-			w.WriteHeader(http.StatusOK)
-			return
+			bypass = true
+			break
 		}
 	}
 
-	rule, banStarted := h.table.checkIPAndRecordRequest(ip.As4(), path)
-	if rule == "" {
-		group := "BRO"
-		if h.botLimits {
-			group = UserAgentClassify(r.UserAgent())
-		}
-		var err error
-		rule, err = h.table.waitAndCheckRateLimits(r.Context(), ip.As4(), group)
-		if err != nil {
-			h.stats.finish(event, "cancelled", "", false)
-			return
+	var rule string
+	var banStarted bool
+	if !bypass {
+		rule, banStarted = h.table.checkIPAndRecordRequest(ip.As4(), path)
+		if rule == "" {
+			group := "BRO"
+			if h.botLimits {
+				group = UserAgentClassify(r.UserAgent())
+			}
+			var err error
+			rule, err = h.table.waitAndCheckRateLimits(r.Context(), ip.As4(), group)
+			if err != nil {
+				h.stats.finish(event, "cancelled", "", false)
+				return
+			}
 		}
 	}
 	switch {

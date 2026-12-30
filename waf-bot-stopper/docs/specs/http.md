@@ -10,7 +10,7 @@ Share one trusted WAF service between Nginx workers and hand admitted requests b
 
 ## Data/API Contracts
 
-Use a filesystem Unix socket restricted to the WAF and Nginx. Nginx replaces `X-WAF-Client-IP` with its trusted `$remote_addr` and `X-WAF-Path` with its normalized `$uri`. All proxied requests use `/check`. Accept IPv4 and IPv4-mapped addresses, and convert each to a four-byte IPv4 key. Reject native IPv6 and invalid addresses as protocol errors. The diagnostics endpoint is accessible over the local socket.
+Use a filesystem Unix socket restricted to the WAF and Nginx. Nginx replaces `X-WAF-Client-IP` with its trusted `$remote_addr` and `X-WAF-Path` with its normalized `$uri`. All proxied requests use `/check`. Convert IPv4 and IPv4-mapped addresses to four-byte IPv4 keys. Native IPv6 passes after metadata validation and appears in RAM statistics. Invalid metadata returns 400. The diagnostics endpoint is accessible over the local socket.
 
 Start the command with `waf -socket PATH`. The parent directory must exist. On SIGINT or SIGTERM, stop accepting connections, remove the socket, and allow up to 10 seconds for active handlers to finish.
 

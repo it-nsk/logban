@@ -1,0 +1,7 @@
+{
+  "socket": "/run/waf/waf.sock",
+  "allowlist": "./allowlist.txt",
+  "bot_limits": false,
+  "nft_set": "",
+  "nft_queue_size": 1000000
+}

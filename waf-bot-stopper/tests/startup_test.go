@@ -16,10 +16,7 @@ import (
 func TestSocket(t *testing.T) {
 	dir := t.TempDir()
 	binary, socket := filepath.Join(dir, "waf"), filepath.Join(dir, "s")
-	build := exec.CommandContext(t.Context(), "go", "build", "-buildvcs=false", "-o", binary, "../cmd/waf")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build waf: %v\n%s", err, output)
-	}
+	buildWAF(t, binary)
 	for _, sig := range []os.Signal{syscall.SIGTERM, os.Interrupt} {
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		cmd := exec.CommandContext(ctx, binary, "-socket", socket)
@@ -67,4 +64,126 @@ func TestSocket(t *testing.T) {
 			t.Fatalf("socket remains after %v: %v", sig, err)
 		}
 	}
+}
+
+func TestStartupJSON(t *testing.T) {
+	dir := t.TempDir()
+	binary, config := filepath.Join(dir, "waf"), filepath.Join(dir, "config.json")
+	buildWAF(t, binary)
+	if err := os.WriteFile(config, []byte(`{"socket":"relative.sock"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(binary, "-config", config)
+	cmd.Dir = dir
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitForSocket(t, cmd, filepath.Join(dir, "relative.sock"))
+	_ = cmd.Process.Signal(os.Interrupt)
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("configured WAF shutdown: %v", err)
+	}
+
+	override := filepath.Join(dir, "override.sock")
+	cmd = exec.Command(binary, "-config", config, "-socket", override)
+	cmd.Dir = dir
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitForSocket(t, cmd, override)
+	_ = cmd.Process.Signal(os.Interrupt)
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("overridden WAF shutdown: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "relative.sock")); !os.IsNotExist(err) {
+		t.Fatalf("config socket unexpectedly created: %v", err)
+	}
+
+	for name, data := range map[string]string{
+		"malformed":            `{"socket":`,
+		"unknown":              `{"socket":"x.sock","unexpected":true}`,
+		"trailing":             `{"socket":"x.sock"} {}`,
+		"null":                 `null`,
+		"nft_queue_size_zero":  `{"socket":"x.sock","nft_queue_size":0}`,
+		"nft_queue_size_large": `{"socket":"x.sock","nft_queue_size":1000001}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := os.WriteFile(config, []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command(binary, "-config", config).CombinedOutput()
+			if err == nil {
+				t.Fatalf("startup accepted invalid config: %s", out)
+			}
+		})
+	}
+}
+
+func TestStartupBotLimitsFalseOverridesConfig(t *testing.T) {
+	dir := t.TempDir()
+	binary, config := filepath.Join(dir, "waf"), filepath.Join(dir, "config.json")
+	buildWAF(t, binary)
+	if err := os.WriteFile(config, []byte(`{"socket":"waf.sock","bot_limits":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(binary, "-config", config, "-bot-limits=false")
+	cmd.Dir = dir
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	socket := filepath.Join(dir, "waf.sock")
+	waitForSocket(t, cmd, socket)
+	client := unixHTTPClient(socket)
+	for i := 0; i < 3; i++ {
+		req, _ := http.NewRequest(http.MethodGet, "http://waf/check", nil)
+		req.Header.Set("X-WAF-Client-IP", "192.0.2.9")
+		req.Header.Set("X-WAF-Path", "/asset")
+		req.Header.Set("User-Agent", "curl/8.0")
+		resp, err := client.Do(req)
+		if err != nil {
+			_ = cmd.Process.Kill()
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			_ = cmd.Process.Kill()
+			t.Fatalf("request %d got %d; explicit false did not override JSON", i+1, resp.StatusCode)
+		}
+	}
+	_ = cmd.Process.Signal(os.Interrupt)
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("WAF shutdown: %v", err)
+	}
+}
+
+func buildWAF(t *testing.T, binary string) {
+	t.Helper()
+	build := exec.CommandContext(t.Context(), "go", "build", "-buildvcs=false", "-o", binary, "../cmd/waf")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build waf: %v\n%s", err, output)
+	}
+}
+
+func waitForSocket(t *testing.T, cmd *exec.Cmd, socket string) {
+	t.Helper()
+	t.Cleanup(func() {
+		if cmd.ProcessState == nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	})
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if info, err := os.Stat(socket); err == nil && info.Mode()&os.ModeSocket != 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("WAF did not create socket %s", socket)
+}
+
+func unixHTTPClient(socket string) *http.Client {
+	return &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+	}}}
 }
