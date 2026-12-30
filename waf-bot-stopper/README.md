@@ -11,7 +11,16 @@ printf '%s\n' "$waf_run/waf.sock"
 "$waf_run/logban" -socket "$waf_run/waf.sock" -allowlist ./allowlist.txt
 ```
 
-`-socket PATH` is required. Its parent directory must already exist, and the WAF process needs permission to write there. For Nginx access, use a dedicated directory owned by the WAF account with group access for Nginx, and start the WAF with a restrictive umask that allows the shared group to connect, such as `0007`. The WAF reads `allowlist.txt` at startup. Put one IPv4 address or prefix per line. Restart to apply changes.
+A socket path is required. Its parent directory must already exist, and the WAF process needs permission to write there. For Nginx access, use a dedicated directory owned by the WAF account with group access for Nginx, and start the WAF with a restrictive umask that allows the shared group to connect, such as `0007`. The WAF reads `allowlist.txt` at startup. Put one IPv4 address or prefix per line. Restart to apply changes.
+
+For regular startup, copy the example and edit the values for your installation:
+
+```sh
+cp config.example.json config.json
+./logban -config config.json
+```
+
+The JSON fields are `socket`, `allowlist`, `bot_limits`, `nft_set`, and `nft_queue_size`. Relative paths are resolved from the working directory. Explicit flags override config values. `config.json` is ignored by Git.
 
 To check the listener from a second terminal, substitute the printed socket path:
 
@@ -20,7 +29,7 @@ curl -i --unix-socket /path/to/waf.sock \
   -H 'X-WAF-Client-IP: 192.0.2.7' -H 'X-WAF-Path: /' http://localhost/check
 ```
 
-The first request from a non-allowlisted IP waits up to one second. A burst of 21 requests to `/` within ten seconds starts a one-hour RAM ban and returns 503 to pending requests. PASS returns `X-Accel-Redirect: @waf_php`.
+The first request from a non-allowlisted IPv4 address waits up to one second. A burst of 21 requests to `/` within ten seconds starts a one-hour RAM ban and returns 503 to pending requests. Native IPv6 passes after metadata validation and appears in statistics. PASS returns `X-Accel-Redirect: @waf_php`.
 
 Stop the foreground process with Ctrl+C, or send SIGTERM to its PID. On normal shutdown the process releases its socket path so the next start can reuse it.
 
@@ -59,7 +68,9 @@ Start the WAF, validate the Nginx configuration with `nginx -t`, and verify GET,
 
 Enable bot rate caps with `-bot-limits`. The windows are one, three, and ten seconds. BOT caps are 2, 8, and 30 requests. BAI caps are 5, 20, and 75. BSE caps are 15, 60, and 225. Each group is counted separately across the process. Attempts that receive 429 still count in longer windows. Browsers have no rate cap.
 
-Use `-nft-set blocked_v4` to send new bans to a preconfigured IPv4 timeout set named `blocked_v4` in the `inet waf` table. The process must have permission to add elements. Scope the set's consuming rules to the intended HTTP listeners. The default uses RAM bans only.
+Set `"nft_set": "blocked_v4"` in the config, or pass `-nft-set blocked_v4`, to send new bans to a preconfigured IPv4 timeout set named `blocked_v4` in the `inet waf` table. The process must have permission to add elements. Scope the set's consuming rules to the intended HTTP listeners. An empty set name uses RAM bans only.
+
+The nftables worker has a queue with a default capacity of 1,000,000 actions. Set `nft_queue_size` to an integer from 1 through 1,000,000 to reduce the capacity. The default queue reserves about 46 MiB of heap on amd64 when nftables is enabled. If it fills up, the WAF logs `nftables queue full` and the affected ban remains active in RAM. The kernel set has its own capacity.
 
 ## Tests
 

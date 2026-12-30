@@ -30,41 +30,35 @@ func main() {
 		}
 		return
 	}
-	socket := flag.String("socket", "", "Unix socket path in a directory restricted to the WAF and Nginx")
-	allowlistPath := flag.String("allowlist", "", "IPv4 allowlist file")
-	botLimits := flag.Bool("bot-limits", false, "Enable User-Agent bot quotas")
-	nftSet := flag.String("nft-set", "", "Existing IPv4 timeout set in the inet waf table")
-	flag.Parse()
-	if *socket == "" || flag.NArg() != 0 {
-		log.Fatal("usage: waf -socket PATH")
+	cfg, err := readStartupConfig(flag.CommandLine, os.Args[1:])
+	if err != nil {
+		log.Fatal(err)
 	}
 
 	stop, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
 	var allowlist []netip.Prefix
-	if *allowlistPath != "" {
-		var err error
-		allowlist, err = waf.LoadAllowlist(*allowlistPath)
+	if cfg.Allowlist != "" {
+		allowlist, err = waf.LoadAllowlist(cfg.Allowlist)
 		if err != nil {
 			log.Fatal(err)
 		}
 	}
 	var onBan func(netip.Addr, time.Duration)
-	if *nftSet != "" {
-		var err error
-		onBan, err = startNFTables(stop, *nftSet)
+	if cfg.NFTSet != "" {
+		onBan, err = startNFTables(stop, cfg.NFTSet, cfg.NFTQueueSize)
 		if err != nil {
 			log.Fatal(err)
 		}
 	}
-	listener, err := net.Listen("unix", *socket)
+	listener, err := net.Listen("unix", cfg.Socket)
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer listener.Close()
 
-	handler := waf.NewHandler(allowlist, onBan, *botLimits)
+	handler := waf.NewHandler(allowlist, onBan, cfg.BotLimits)
 	go func() {
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()

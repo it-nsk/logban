@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-func startNFTables(ctx context.Context, set string) (func(netip.Addr, time.Duration), error) {
+func startNFTables(ctx context.Context, set string, queueSize int) (func(netip.Addr, time.Duration), error) {
 	if !regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`).MatchString(set) {
 		return nil, fmt.Errorf("invalid nftables set name %q", set)
 	}
@@ -24,7 +24,7 @@ func startNFTables(ctx context.Context, set string) (func(netip.Addr, time.Durat
 		ip    netip.Addr
 		until time.Time
 	}
-	queue := make(chan ban, 256)
+	queue := make(chan ban, queueSize)
 	go func() {
 		for {
 			select {

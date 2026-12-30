@@ -174,7 +174,7 @@ func (s *requestStats) snapshot(from, to, now time.Time, activeBans map[string]t
 				IP: record.ip.String(), StartedAt: at, ExpiresAt: at.Add(ddosBanDuration),
 			})
 		}
-		if !record.ip.Is4() {
+		if !record.ip.IsValid() {
 			continue
 		}
 		address := record.ip.String()
