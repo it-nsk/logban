@@ -1,0 +1,78 @@
+# /page исключает правило главной. Проверять по времени PASS на WAF.
+# BRO: при превышении 30 за секунду нет 429 по сегодняшней политике.
+rate_bro:
+  sequence:
+    - request: &warm {client: A, path: /page, ua: BRO}
+    - sleep: 1100ms
+    - request: {client: A, path: /page, ua: BRO, count: 31}
+
+# BSE: ожидаются 15 PASS и один 429, проверить Retry-After.
+rate_bse:
+  request: {client: A, path: /page, ua: BSE, count: 16}
+
+# BAI: 5 PASS и один 429.
+rate_bai:
+  request: {client: A, path: /page, ua: BAI, count: 6}
+
+# BOT: 2 PASS и один 429.
+rate_bot:
+  request: &three {client: A, path: /page, ua: BOT, count: 3}
+
+# Два независимых IP делят квоту BOT. Суммарно 2 PASS за секунду.
+rate_group:
+  parallel:
+    - request: &two {client: A, path: /page, ua: BOT, count: 2}
+    - request: {client: B, path: /page, ua: BOT, count: 2}
+
+# Исчерпание BOT не влияет на BSE и BAI. Проверить статусы всех групп.
+rate_isolation:
+  sequence:
+    - request: *three
+    - parallel:
+        - request: {client: A, path: /page, ua: BSE}
+        - request: {client: A, path: /page, ua: BAI}
+
+# После освобождения секундного окна снова доступны два PASS.
+rate_recovery:
+  sequence:
+    - request: *three
+    - sleep: 1100ms
+    - request: *two
+
+# Сопоставить решения вокруг границ 1, 3 и 10 секунд с временем первого
+# PASS. Для длинных окон нужны различимые квоты и журнал rule.
+rate_windows:
+  sequence:
+    - request: *two
+    - parallel:
+        - sequence: [{sleep: 900ms}, {request: &bot {client: A, path: /page, ua: BOT}}]
+        - sequence: [{sleep: 1100ms}, {request: *two}]
+        - sequence: [{sleep: 2900ms}, {request: *bot}]
+        - sequence: [{sleep: 3100ms}, {request: *two}]
+        - sequence: [{sleep: 9900ms}, {request: *bot}]
+        - sequence: [{sleep: 10100ms}, {request: *two}]
+
+# Предзаполнить часть общей квоты с B, пока новый A ждёт 1 с.
+# По порядку решений WAF проверить приоритет BRO, BSE, BAI, BOT.
+# При отключённой общей квоте проверить только независимые лимиты.
+rate_priority:
+  sequence:
+    - request: {client: B, path: /page, ua: BRO}
+    - sleep: 1100ms
+    - parallel:
+        - request: *two
+        - request: {client: A, path: /page, ua: BAI, count: 4}
+        - request: {client: A, path: /page, ua: BSE, count: 10}
+        - request: {client: A, path: /page, ua: BRO, count: 4}
+        - sequence:
+            - sleep: 500ms
+            - request: {client: B, path: /page, ua: BRO, count: 20}
+
+# Отказ на 600 мс не должен занять место в новом окне на 1100 мс.
+rate_rejected:
+  sequence:
+    - request: *two
+    - sleep: 600ms
+    - request: *bot
+    - sleep: 500ms
+    - request: *two

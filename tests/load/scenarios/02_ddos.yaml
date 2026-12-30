@@ -1,0 +1,52 @@
+# Только на изолированном WAF с заглушкой. Профиль: больше 20 GET / за 10 с.
+# 19 обращений. В логах нет бана, проверить PASS и H1 каждого ответа.
+ddos_below:
+  request: {client: A, path: /, ua: BRO, count: 19}
+
+# Ровно 20. Очередь заполнена, но нет ни бана, ни отказа capacity.queue.
+ddos_boundary:
+  request: &twenty {client: A, path: /, ua: BRO, count: 20}
+
+# После PASS двадцати запросов следующий в том же окне вызывает бан.
+ddos_above:
+  sequence:
+    - request: *twenty
+    - request: &one {client: A, path: /, ua: BRO}
+
+# Новый IP, все запросы до первого PASS. Проверить по X-Test-Id:
+# ни один не дошёл до бэкенда, очередь проснулась досрочно, бан один.
+ddos_during_wait:
+  request: {client: A, path: /, ua: BRO, count: 21}
+
+# Сначала сделать IP известным без обращения к главной. Проверить бан
+# на главной и отсутствие повторного ожидания. Ранние PASS допустимы.
+ddos_known_ip:
+  sequence:
+    - request: &page {client: A, path: /page, ua: BRO}
+    - request: *twenty
+    - request: *one
+
+# Первое обращение выпадает из окна. Проверить отсутствие бана на последнем.
+ddos_window:
+  sequence:
+    - request: *one
+    - sleep: 11s
+    - request: *twenty
+
+# Query не меняет путь. Последний запрос должен попасть под правило главной.
+ddos_query:
+  sequence:
+    - request: *twenty
+    - request: {client: A, path: '/?test=1', ua: BRO}
+
+# /page не увеличивает счётчик главной. Проверить PASS и оба H1.
+ddos_other_path:
+  sequence:
+    - request: *page
+    - request: *twenty
+
+# После бана A запрос с независимого IP B проходит с обычным ожиданием.
+ddos_isolation:
+  sequence:
+    - request: {client: A, path: /, ua: BRO, count: 21}
+    - request: {client: B, path: /, ua: BRO}

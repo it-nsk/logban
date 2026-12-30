@@ -1,0 +1,33 @@
+# A заранее в whitelist. Первый GET проходит без задержки, проверить H1.
+whitelist_wait:
+  request: &one {client: A, path: /, ua: BRO}
+
+# A в whitelist. Нет бана и ожидания, все запросы есть у заглушки.
+whitelist_ddos:
+  request: &burst {client: A, path: /, ua: BRO, count: 21}
+
+# A в whitelist. Проверить, применяется ли к исключению квота BOT.
+whitelist_rate:
+  request: {client: A, path: /page, ua: BOT, count: 3}
+
+# A изначально вне списка. После добавления не должно быть бана.
+whitelist_add:
+  sequence:
+    - request: *one
+    - pause: "Добавьте A в whitelist стенда и примените список."
+    - request: *burst
+
+# A был в списке. После удаления правило DDoS снова должно действовать.
+whitelist_remove:
+  sequence:
+    - request: *one
+    - pause: "Удалите A из whitelist стенда и примените список."
+    - request: *burst
+
+# A вне списка. Проверить, удаляется ли при добавлении уже действующий бан
+# и запись в nftables. Зафиксировать результат до истечения TTL.
+whitelist_blocked:
+  sequence:
+    - request: *burst
+    - pause: "Добавьте заблокированный A в whitelist стенда и примените список."
+    - request: *one

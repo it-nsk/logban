@@ -1,0 +1,16 @@
+# Адрес изолированного стенда и таймаут одного curl в секундах.
+target: http://127.0.0.1:8080
+timeout: 10
+# Для проверки разных IP назначить B отдельный прокси стенда в config.local.yaml.
+clients:
+  A: direct
+  B: null
+agents:
+  BRO: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
+  BSE: "Googlebot/2.1"
+  BAI: "GPTBot/1.0"
+  BOT: "TestCrawler/1.0"
+# Указать реальный заголовок каждой тестовой страницы.
+h1:
+  /: "Главная"
+  /page: "Страница"

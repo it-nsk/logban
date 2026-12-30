@@ -1,0 +1,50 @@
+# Новый IP. Замерить задержку до первого байта, сравнить с known_ip.
+new_ip:
+  request: &first {client: A, path: /, ua: BRO}
+
+# Первый GET ждёт, второй проходит сразу. Сравнить TTFB, статус и H1.
+known_ip:
+  sequence:
+    - request: *first
+    - request: *first
+
+# Все три запроса ждут одновременно. Проверить разброс finished_ms.
+parallel_wait:
+  request: {client: A, path: /, ua: BRO, count: 3}
+
+# Один дедлайн от первого GET. TTFB уменьшается, finished_ms близки.
+# Последний запрос после PASS должен пройти без новой паузы.
+staggered_wait:
+  sequence:
+    - parallel:
+        - request: *first
+        - sequence:
+            - sleep: 200ms
+            - request: *first
+        - sequence:
+            - sleep: 500ms
+            - request: *first
+    - request: *first
+
+# Два новых IP. B начал позже и должен закончить позже примерно на 500 мс.
+independent_wait:
+  parallel:
+    - request: *first
+    - sequence:
+        - sleep: 500ms
+        - request: {client: B, path: /, ua: BRO}
+
+# Первый curl отменяется до PASS (код 28). Второй сохраняет исходный дедлайн.
+wait_cancel:
+  parallel:
+    - request: {client: A, path: /, ua: BRO, timeout: 0.3}
+    - sequence:
+        - sleep: 100ms
+        - request: *first
+
+# При TTL простоя 30 мин второй GET снова ждёт. Проверить TTFB обоих.
+known_expiration:
+  sequence:
+    - request: *first
+    - sleep: 31m
+    - request: *first

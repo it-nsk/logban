@@ -1,0 +1,43 @@
+# Перед каждым тестом чистое состояние. Для временных проверок TTL бана 60 с.
+# Проверить немедленный отказ WAF либо DROP по счётчикам nftables.
+active_block:
+  sequence:
+    - request: &burst {client: A, path: /, ua: BRO, count: 21}
+    - request: &probe {client: A, path: /, ua: BRO, timeout: 2}
+
+# Другой путь также закрыт. В журнале бэкенда нет /page.
+block_all_paths:
+  sequence:
+    - request: *burst
+    - request: {client: A, path: /page, ua: BRO, timeout: 2}
+
+# После TTL запрос снова проходит. Сопоставить время бана и PASS.
+block_timeout:
+  sequence:
+    - request: *burst
+    - sleep: 62s
+    - request: &normal {client: A, path: /, ua: BRO}
+
+# Запрос в середине срока. Проверить, сдвинулся ли срок снятия бана.
+block_extension:
+  sequence:
+    - request: *burst
+    - sleep: 30s
+    - request: *probe
+    - sleep: 32s
+    - request: *normal
+
+# После разблокировки подтвердить PASS и второй отдельный бан в статистике.
+block_repeat:
+  sequence:
+    - request: *burst
+    - sleep: 62s
+    - request: *normal
+    - request: {client: A, path: /, ua: BRO, count: 20}
+
+# Перезапуск во время бана. Сравнить состояние nftables и памяти WAF.
+block_restart:
+  sequence:
+    - request: *burst
+    - pause: "Перезапустите тестовый WAF до истечения бана и дождитесь готовности."
+    - request: *probe
